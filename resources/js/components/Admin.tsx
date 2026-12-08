@@ -5,25 +5,30 @@ export type Workspace = { id: number; name: string };
 
 export type Page<T> = { data: T[]; prev_page_url: string | null; next_page_url: string | null };
 
-const sections = [
+export const adminSections = [
     { path: 'products', label: 'Productos' },
     { path: 'categories', label: 'Categorías' },
     { path: 'price-lists', label: 'Listas de precios' },
+    { path: 'links', label: 'Enlaces' },
     { path: 'members', label: 'Miembros' },
     { path: 'imports', label: 'Importar' },
 ];
+
+const sections = adminSections;
 
 export function AdminShell({
     workspace,
     section,
     title,
     action,
+    navSections,
     children,
 }: {
     workspace?: Workspace;
     section?: string;
     title: string;
     action?: ReactNode;
+    navSections?: { path: string; label: string }[];
     children: ReactNode;
 }) {
     const { status } = usePage<{ status?: string }>().props;
@@ -37,7 +42,7 @@ export function AdminShell({
                 </div>
                 {workspace && (
                     <nav className="admin-width admin-nav" aria-label="Administración">
-                        {sections.map(({ path, label }) => (
+                        {(navSections ?? sections).map(({ path, label }) => (
                             <Link
                                 key={path}
                                 href={adminUrl(workspace, path)}

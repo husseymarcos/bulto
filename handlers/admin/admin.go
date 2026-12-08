@@ -20,7 +20,7 @@ func Index(r *web.Request) *web.Response {
 	}
 
 	memberships, err := model.Query[models.WorkspaceMember]().
-		WhereEq("user_id", user.ID).WhereEq("active", true).WhereEq("role", models.RoleAdmin).
+		WhereEq("user_id", user.ID).WhereEq("active", true).
 		With("workspace").OrderBy("id").Get(r)
 	if err != nil {
 		return web.Fail(err)
@@ -31,7 +31,26 @@ func Index(r *web.Request) *web.Response {
 			workspaces = append(workspaces, *membership.Workspace)
 		}
 	}
-	return inertia.Render("Admin/Workspaces", inertia.Props{"workspaces": workspaces})
+	return inertia.Render("Admin/Workspaces", inertia.Props{"workspaces": workspaces, "memberships": memberships})
+}
+
+// MemberWorkspace resolves the route workspace for any active member, admin
+// or rep. Non-members answer 404 so tenants can't probe each other's IDs.
+func MemberWorkspace(r *web.Request) (models.Workspace, models.WorkspaceMember, error) {
+	var member models.WorkspaceMember
+	workspace, err := model.FromRoute[models.Workspace](r, "workspace")
+	if err != nil {
+		return workspace, member, err
+	}
+	user := models.CurrentUser(r)
+	if user == nil {
+		return workspace, member, auth.Deny("Iniciá sesión para continuar.")
+	}
+	member, err = models.ActiveMember(r, user.ID, workspace.ID)
+	if db.IsNotFound(err) {
+		return workspace, member, auth.DenyAsNotFound()
+	}
+	return workspace, member, err
 }
 
 func Workspace(r *web.Request) (models.Workspace, error) {

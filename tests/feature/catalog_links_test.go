@@ -1,0 +1,376 @@
+package feature_test
+
+import (
+	"fmt"
+	"strconv"
+	"testing"
+	"time"
+
+	"go.laravel.com/hash"
+	"go.laravel.com/laraveltest"
+	"go.laravel.com/model"
+
+	"app/database/factories"
+	"app/models"
+	"app/tests"
+)
+
+type linksSetup struct {
+	client    *laraveltest.Client
+	workspace models.Workspace
+	admin     models.WorkspaceMember
+	rep       models.WorkspaceMember
+	otherRep  models.WorkspaceMember
+	list      models.PriceList
+	products  []models.Product
+	base      string
+}
+
+func newLinksSetup(t *testing.T) linksSetup {
+	t.Helper()
+	raw := tests.New(t)
+	logo := "brand/logo.png"
+	workspace := raw.Create(factories.Workspace, func(ws *models.Workspace) { ws.LogoPath = &logo })
+	admin := raw.Create(factories.WorkspaceMember.Recycle(workspace).State(factories.Admin))
+	rep := raw.Create(factories.WorkspaceMember.Recycle(workspace))
+	otherRep := raw.Create(factories.WorkspaceMember.Recycle(workspace))
+	list := raw.Create(factories.PriceList.Recycle(workspace), func(pl *models.PriceList) {
+		pl.Name = "Mayorista"
+		pl.ShowPrices = true
+	})
+	products := make([]models.Product, 0, 6)
+	for i := range 6 {
+		product := raw.Create(factories.Product.Recycle(workspace), func(p *models.Product) {
+			p.SKU = fmt.Sprintf("SKU-%d", i+1)
+			p.Name = fmt.Sprintf("Producto %d", i+1)
+		})
+		products = append(products, product)
+	}
+	return linksSetup{
+		client: raw, workspace: workspace, admin: admin, rep: rep, otherRep: otherRep,
+		list: list, products: products, base: fmt.Sprintf("/admin/%d", workspace.ID),
+	}
+}
+
+func (s linksSetup) repClient() *laraveltest.Client {
+	return s.client.ActingAs(s.rep.User)
+}
+
+func (s linksSetup) productIDs() []int64 {
+	ids := make([]int64, 0, len(s.products))
+	for _, product := range s.products {
+		ids = append(ids, product.ID)
+	}
+	return ids
+}
+
+func (s linksSetup) form() map[string]any {
+	return map[string]any{
+		"title": "Selección para el cliente", "client_label": "Ferretería Sur",
+		"price_list_id": s.list.ID, "scope": "curated", "product_ids": s.productIDs(),
+		"pin": nil, "expires_at": nil, "active": true,
+	}
+}
+
+func (s linksSetup) createLink(t *testing.T, mutate func(*models.CatalogLink)) models.CatalogLink {
+	t.Helper()
+	link := models.CatalogLink{
+		WorkspaceID: s.workspace.ID, CreatedByMemberID: s.rep.ID, PriceListID: s.list.ID,
+		Token: "test-token-" + strconv.FormatInt(time.Now().UnixNano(), 36),
+		Title: "Catálogo Sur", Scope: models.ScopeFull, Active: true,
+	}
+	if mutate != nil {
+		mutate(&link)
+	}
+	if err := model.Create(s.client.Context(), &link); err != nil {
+		t.Fatal(err)
+	}
+	return link
+}
+
+func TestRepCreatesCuratedLinkAndOnlyOwnerManagesIt(t *testing.T) {
+	s := newLinksSetup(t)
+	ctx := s.client.Context()
+	links := s.base + "/links"
+
+	s.repClient().PostJSON(links, s.form()).AssertRedirect(links)
+	link, err := model.Query[models.CatalogLink]().WhereEq("workspace_id", s.workspace.ID).Sole(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if link.CreatedByMemberID != s.rep.ID || len(link.Token) != 64 {
+		t.Fatalf("link = %+v", link)
+	}
+	picks, err := model.Query[models.CatalogLinkProduct]().WhereEq("catalog_link_id", link.ID).Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(picks) != 6 {
+		t.Fatalf("picks = %d, want 6", len(picks))
+	}
+
+	repView := s.repClient()
+	repView.Get(links).AssertInertia("Admin/Links").
+		AssertProp("links.data.0.title", "Selección para el cliente").
+		AssertProp("member_role", "rep")
+	repView.Get(fmt.Sprintf("%s/%d/edit", links, link.ID)).AssertInertia("Admin/Links").
+		AssertProp("link_product_ids.0", s.products[0].ID)
+
+	otherView := s.client.ActingAs(s.otherRep.User)
+	otherView.Get(links).AssertInertia("Admin/Links").AssertPropMissing("links.data.0")
+	otherView.Get(fmt.Sprintf("%s/%d/edit", links, link.ID)).AssertNotFound()
+	otherView.PutJSON(fmt.Sprintf("%s/%d", links, link.ID), s.form()).AssertNotFound()
+	otherView.DeleteJSON(fmt.Sprintf("%s/%d", links, link.ID)).AssertNotFound()
+
+	s.client.ActingAs(s.admin.User).Get(links).AssertInertia("Admin/Links").
+		AssertProp("links.data.0.title", "Selección para el cliente")
+	s.client.NewBrowser().Get(links).AssertForbidden()
+}
+
+func TestLinkFormValidatesPicksListAndExpiry(t *testing.T) {
+	s := newLinksSetup(t)
+	links := s.base + "/links"
+	rep := s.repClient()
+
+	form := s.form()
+	form["product_ids"] = s.productIDs()[:4]
+	rep.PostJSON(links, form).AssertUnprocessable().AssertInvalid("product_ids")
+
+	foreign := s.client.Create(factories.Product)
+	form = s.form()
+	form["product_ids"] = append(s.productIDs()[:5], foreign.ID)
+	rep.PostJSON(links, form).AssertUnprocessable().AssertInvalid("product_ids")
+
+	inactive := s.client.Create(factories.Product.Recycle(s.workspace), func(p *models.Product) {
+		p.Active = false
+	})
+	form = s.form()
+	form["product_ids"] = append(s.productIDs()[:4], inactive.ID, s.products[5].ID)
+	rep.PostJSON(links, form).AssertUnprocessable().AssertInvalid("product_ids")
+
+	form = s.form()
+	form["price_list_id"] = foreign.WorkspaceID
+	rep.PostJSON(links, form).AssertUnprocessable().AssertInvalid("price_list_id")
+
+	form = s.form()
+	form["expires_at"] = time.Now().Add(-time.Hour).Format(time.RFC3339)
+	rep.PostJSON(links, form).AssertUnprocessable().AssertInvalid("expires_at")
+
+	form = s.form()
+	form["pin"] = "12"
+	rep.PostJSON(links, form).AssertUnprocessable().AssertInvalid("pin")
+
+	form = s.form()
+	form["scope"] = "full"
+	form["product_ids"] = []int64{}
+	rep.PostJSON(links, form).AssertRedirect(links)
+}
+
+func TestPublicCatalogShowsProductsPricesAndOGTags(t *testing.T) {
+	s := newLinksSetup(t)
+	ctx := s.client.Context()
+	link := s.createLink(t, nil)
+	tier := s.client.Create(factories.PackagingTier.Recycle(s.workspace).
+		For("product", s.products[0]), func(tier *models.PackagingTier) {
+		tier.Label = "Caja x12"
+		tier.UnitsPerPack = 12
+	})
+	if err := model.Create(ctx, &models.PriceListItem{
+		WorkspaceID: s.workspace.ID, PriceListID: s.list.ID,
+		PackagingTierID: tier.ID, UnitPriceCents: 123456,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	guest := s.client.NewBrowser()
+	guest.Get("/c/"+link.Token).AssertOK().
+		AssertInertia("Catalog/Show").
+		AssertProp("locked", false).
+		AssertProp("workspace.name", s.workspace.Name).
+		AssertProp("products.0.name", s.products[0].Name).
+		AssertProp("products.0.tiers.0.label", "Caja x12").
+		AssertProp("products.0.tiers.0.unit_price_cents", "123456").
+		AssertTitle("Catálogo Sur · Laravel").
+		AssertMeta("og:title", "Catálogo Sur · Laravel").
+		AssertMeta("og:description", s.workspace.Name+" · Precios por embalaje para mayoristas").
+		AssertMeta("og:image", "http://example.com/brand/logo.png").
+		AssertPropMissing("link.client_label")
+}
+
+func TestPublicCatalogHidesPricesAndProductsListsWithoutPrices(t *testing.T) {
+	s := newLinksSetup(t)
+	noPrices := s.client.Create(factories.PriceList.Recycle(s.workspace), func(pl *models.PriceList) {
+		pl.Name = "Sin precios"
+		pl.ShowPrices = false
+	})
+	link := s.createLink(t, func(link *models.CatalogLink) { link.PriceListID = noPrices.ID })
+	tier := s.client.Create(factories.PackagingTier.Recycle(s.workspace).For("product", s.products[0]))
+
+	s.client.NewBrowser().Get("/c/"+link.Token).AssertOK().
+		AssertInertia("Catalog/Show").
+		AssertProp("show_prices", false).
+		AssertProp("products.0.tiers.0.id", tier.ID).
+		AssertProp("products.0.tiers.0.hidden", true).
+		AssertProp("products.0.tiers.0.unit_price_cents", nil)
+}
+
+func TestPINProtectedLinkRequiresUnlockBeforeShowingProducts(t *testing.T) {
+	s := newLinksSetup(t)
+	links := s.base + "/links"
+	form := s.form()
+	form["pin"] = "2468"
+	s.repClient().PostJSON(links, form).AssertRedirect(links)
+
+	link, err := model.Query[models.CatalogLink]().WhereEq("workspace_id", s.workspace.ID).Sole(s.client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if link.PinHash == nil || *link.PinHash == "2468" {
+		t.Fatalf("pin must be stored hashed, got %v", link.PinHash)
+	}
+
+	guest := s.client.NewBrowser()
+	guest.Get("/c/"+link.Token).AssertOK().
+		AssertInertia("Catalog/Show").
+		AssertProp("locked", true).
+		AssertPropMissing("products").
+		AssertPropMissing("link.client_label").
+		AssertMeta("og:title", "Selección para el cliente · Laravel")
+	guest.PostJSON("/c/"+link.Token+"/unlock", map[string]any{"pin": "0000"}).
+		AssertUnprocessable().AssertInvalid("pin")
+	guest.Get("/c/"+link.Token).AssertInertia("Catalog/Show").AssertProp("locked", true)
+
+	guest.PostJSON("/c/"+link.Token+"/unlock", map[string]any{"pin": "2468"}).
+		AssertRedirect("/c/" + link.Token)
+	guest.Get("/c/"+link.Token).AssertOK().
+		AssertInertia("Catalog/Show").
+		AssertProp("locked", false).
+		AssertProp("products.0.name", s.products[0].Name)
+
+	// An update without a PIN keeps it; clear_pin removes it and the link
+	// then opens without unlock.
+	keepForm := s.form()
+	s.repClient().PutJSON(fmt.Sprintf("%s/%d", links, link.ID), keepForm).AssertRedirect(links)
+	kept, err := model.Find[models.CatalogLink](s.client.Context(), link.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept.PinHash == nil {
+		t.Fatal("update without a PIN must keep the current PIN")
+	}
+	clearForm := s.form()
+	clearForm["clear_pin"] = true
+	s.repClient().PutJSON(fmt.Sprintf("%s/%d", links, link.ID), clearForm).AssertRedirect(links)
+	updated, err := model.Find[models.CatalogLink](s.client.Context(), link.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.PinHash != nil {
+		t.Fatal("cleared PIN must be stored as null")
+	}
+	guest.Get("/c/"+link.Token).AssertInertia("Catalog/Show").
+		AssertProp("locked", false).
+		AssertProp("products.0.name", s.products[0].Name)
+}
+
+func TestUnavailableLinksReturnNotFound(t *testing.T) {
+	s := newLinksSetup(t)
+	past := time.Now().Add(-time.Hour)
+	expired := s.createLink(t, func(link *models.CatalogLink) { link.ExpiresAt = &past })
+	inactive := s.createLink(t, func(link *models.CatalogLink) { link.Active = false })
+	revoked := s.createLink(t, nil)
+	s.repClient().DeleteJSON(fmt.Sprintf("%s/links/%d", s.base, revoked.ID)).
+		AssertRedirect(s.base + "/links")
+
+	guest := s.client.NewBrowser()
+	guest.Get("/c/" + expired.Token).AssertNotFound()
+	guest.Get("/c/" + inactive.Token).AssertNotFound()
+	guest.Get("/c/" + revoked.Token).AssertNotFound()
+	guest.Get("/c/no-such-token").AssertNotFound()
+	guest.PostJSON("/c/"+expired.Token+"/unlock", map[string]any{"pin": "1234"}).AssertNotFound()
+}
+
+func TestRepCanRevokeAndReactivateOwnLink(t *testing.T) {
+	s := newLinksSetup(t)
+	link := s.createLink(t, nil)
+	links := s.base + "/links"
+	rep := s.repClient()
+
+	rep.DeleteJSON(fmt.Sprintf("%s/%d", links, link.ID)).AssertRedirect(links)
+	updated, err := model.Find[models.CatalogLink](s.client.Context(), link.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Active {
+		t.Fatal("revoked link must be inactive")
+	}
+	s.client.NewBrowser().Get("/c/" + link.Token).AssertNotFound()
+
+	form := s.form()
+	form["scope"] = "full"
+	form["product_ids"] = []int64{}
+	form["title"] = "Catálogo Sur"
+	rep.PutJSON(fmt.Sprintf("%s/%d", links, link.ID), form).AssertRedirect(links)
+	updated, err = model.Find[models.CatalogLink](s.client.Context(), link.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !updated.Active {
+		t.Fatal("reactivated link must be active")
+	}
+	s.client.NewBrowser().Get("/c/" + link.Token).AssertOK()
+}
+
+func TestLockedLinkWithoutLogoUsesFallbackOGImage(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	workspace := client.Create(factories.Workspace)
+	rep := client.Create(factories.WorkspaceMember.Recycle(workspace))
+	list := client.Create(factories.PriceList.Recycle(workspace))
+	pinHash, err := hash.Make(ctx, "2468")
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := models.CatalogLink{
+		WorkspaceID: workspace.ID, CreatedByMemberID: rep.ID, PriceListID: list.ID,
+		Token: "locked-no-logo", Title: "Catálogo privado", ClientLabel: new("Secreto"),
+		Scope: models.ScopeFull, Active: true, PinHash: &pinHash,
+	}
+	if err := model.Create(ctx, &link); err != nil {
+		t.Fatal(err)
+	}
+
+	client.NewBrowser().Get("/c/"+link.Token).AssertOK().
+		AssertInertia("Catalog/Show").
+		AssertProp("locked", true).
+		AssertPropMissing("link.client_label").
+		AssertTitle("Catálogo privado · Laravel").
+		AssertMeta("og:title", "Catálogo privado · Laravel").
+		AssertMeta("og:description", workspace.Name+" · Catálogo mayorista privado").
+		AssertMeta("og:image", "http://example.com/og-default.png")
+}
+
+func TestExpiredLinkEditCanKeepItsExpiry(t *testing.T) {
+	s := newLinksSetup(t)
+	past := time.Now().Add(-2 * time.Hour).Truncate(time.Minute)
+	link := s.createLink(t, func(link *models.CatalogLink) { link.ExpiresAt = &past })
+	links := s.base + "/links"
+	rep := s.repClient()
+
+	form := s.form()
+	form["scope"] = "full"
+	form["product_ids"] = []int64{}
+	form["title"] = "Renombrado"
+	form["expires_at"] = past.Format(time.RFC3339)
+	rep.PutJSON(fmt.Sprintf("%s/%d", links, link.ID), form).AssertRedirect(links)
+	updated, err := model.Find[models.CatalogLink](s.client.Context(), link.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Title != "Renombrado" {
+		t.Fatalf("title = %q, want Renombrado", updated.Title)
+	}
+
+	form["expires_at"] = past.Add(-time.Hour).Format(time.RFC3339)
+	rep.PutJSON(fmt.Sprintf("%s/%d", links, link.ID), form).AssertUnprocessable().AssertInvalid("expires_at")
+}

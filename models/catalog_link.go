@@ -40,6 +40,12 @@ type CatalogLink struct {
 	CatalogEvents   []CatalogEvent       `json:"catalog_events,omitzero" model:"has_many"`
 }
 
+// AvailableAt reports whether buyers can open the link at t: it must be
+// active and, when an expiry is set, not yet expired.
+func (l CatalogLink) AvailableAt(t time.Time) bool {
+	return l.Active && (l.ExpiresAt == nil || l.ExpiresAt.After(t))
+}
+
 // CatalogLinksVisibleTo limits a query to the links a member may see: every
 // link in the workspace for admins, and only their own links for reps.
 func CatalogLinksVisibleTo(member WorkspaceMember) func(*model.Builder[CatalogLink]) *model.Builder[CatalogLink] {

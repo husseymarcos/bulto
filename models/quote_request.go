@@ -28,6 +28,7 @@ type QuoteItem struct {
 	Packs           int64  `json:"packs"`
 	UnitPriceCents  int64  `json:"unit_price_cents"`
 	LineTotalCents  int64  `json:"line_total_cents"`
+	PricesHidden    bool   `json:"prices_hidden"`
 }
 
 type QuoteRequest struct {

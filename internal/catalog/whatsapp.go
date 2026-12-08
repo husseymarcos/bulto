@@ -9,11 +9,13 @@ import (
 
 var ErrInvalidPhone = errors.New("catalog: invalid WhatsApp phone number")
 
-// Order is what the buyer sends to their rep.
+// Order is what the buyer sends to their rep. Reference, when set, lets the
+// rep match the message to the logged quote request.
 type Order struct {
 	Quote     *Quote
 	BuyerName string
 	BuyerNote string
+	Reference string
 }
 
 // WhatsAppMessage renders the order as a structured Spanish summary using
@@ -29,6 +31,9 @@ func (o Order) WhatsAppMessage() (string, error) {
 		fmt.Fprintf(&b, " de %s", name)
 	}
 	b.WriteString("\n")
+	if ref := strings.TrimSpace(o.Reference); ref != "" {
+		fmt.Fprintf(&b, "Ref: %s\n", ref)
+	}
 	for i, l := range o.Quote.Lines {
 		sub, err := l.Subtotal()
 		if err != nil {

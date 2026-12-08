@@ -10,6 +10,7 @@ import (
 
 	"app/handlers/admin"
 	"app/handlers/catalog"
+	buyerquotes "app/handlers/catalog/quotes"
 	"app/handlers/imports"
 	"app/handlers/links"
 	"app/handlers/members"
@@ -18,6 +19,7 @@ import (
 	"app/handlers/products"
 	"app/handlers/products/categories"
 	"app/handlers/products/images"
+	"app/handlers/quotes"
 	"app/handlers/welcome"
 )
 
@@ -64,8 +66,13 @@ func Web(route *routing.Router, cfg *config.Config) {
 	manage.Put("/links/{link}", links.Update)
 	manage.Delete("/links/{link}", links.Destroy)
 
+	manage.Get("/quotes", quotes.Index).Name("quotes.index")
+	manage.Put("/quotes/{quote}", quotes.Update)
+
 	route.Get("/c/{token}", catalog.Show).Name("catalog.show")
 	route.Post("/c/{token}/unlock", catalog.Unlock).Name("catalog.unlock").
+		Middleware(middleware.ThrottlePerMinute(10))
+	route.Post("/c/{token}/quotes", buyerquotes.Store).Name("catalog.quotes.store").
 		Middleware(middleware.ThrottlePerMinute(10))
 
 	route.Fallback(func(*web.Request) *web.Response {

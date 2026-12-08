@@ -14,6 +14,7 @@ func TestWhatsAppMessage(t *testing.T) {
 		pl    PriceList
 		buyer string
 		note  string
+		ref   string
 		want  string
 	}{
 		{
@@ -38,7 +39,28 @@ Nota: Entregar el martes
 `,
 		},
 		{
+			name:  "reference line after the header",
+			pl:    priced,
+			buyer: "Ana",
+			ref:   " Pedido #42 · Catálogo Sur ",
+			want: `*Nuevo pedido* de Ana
+Ref: Pedido #42 · Catálogo Sur
+
+1. *LED-9W* · Lámpara LED 9W
+   2 × Caja x12 = 24 u.
+   US$ 1,99 c/u · Subtotal: US$ 47,76
+
+2. *TOR-6* · Tornillo 6mm
+   2 × Bulto x48 = 96 u.
+   US$ 1,50 c/u · Subtotal: US$ 144,00
+
+Total unidades: 120
+*Total: US$ 191,76*
+`,
+		},
+		{
 			name: "hidden prices, no buyer or note",
+			ref:  "   ",
 			pl:   hidden,
 			note: "   ",
 			want: `*Nuevo pedido*
@@ -65,7 +87,7 @@ Total unidades: 120
 			if _, err := q.Add("TOR-6", "Tornillo 6mm", bulto, 2); err != nil {
 				t.Fatal(err)
 			}
-			got, err := Order{Quote: q, BuyerName: tt.buyer, BuyerNote: tt.note}.WhatsAppMessage()
+			got, err := Order{Quote: q, BuyerName: tt.buyer, BuyerNote: tt.note, Reference: tt.ref}.WhatsAppMessage()
 			if err != nil {
 				t.Fatal(err)
 			}

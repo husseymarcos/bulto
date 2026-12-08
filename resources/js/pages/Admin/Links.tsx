@@ -98,7 +98,13 @@ export default function Links({
     products: Product[];
 }) {
     const url = adminUrl(workspace, 'links');
-    const navSections = member_role === 'rep' ? [{ path: 'links', label: 'Enlaces' }] : undefined;
+    const navSections =
+        member_role === 'rep'
+            ? [
+                  { path: 'links', label: 'Enlaces' },
+                  { path: 'quotes', label: 'Pedidos' },
+              ]
+            : undefined;
 
     return (
         <AdminShell

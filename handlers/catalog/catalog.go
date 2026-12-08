@@ -32,14 +32,14 @@ func (f *unlockForm) Rules() validation.Rules {
 // prompt until the visitor submits the PIN; products and prices never
 // reach the page before that.
 func Show(r *web.Request) *web.Response {
-	link, workspace, priceList, ok, err := available(r)
+	link, workspace, priceList, ok, err := Available(r)
 	if err != nil {
 		return web.Fail(err)
 	}
 	if !ok {
 		return web.Abort(http.StatusNotFound)
 	}
-	locked := link.PinHash != nil && !unlocked(r, link)
+	locked := link.PinHash != nil && !Unlocked(r, link)
 	props := inertia.Props{
 		"workspace":   workspace,
 		"link":        buyerLinkView(link),
@@ -55,6 +55,11 @@ func Show(r *web.Request) *web.Response {
 			return web.Fail(err)
 		}
 		props["products"] = products
+		categories, err := buyerCategories(r, link, products)
+		if err != nil {
+			return web.Fail(err)
+		}
+		props["categories"] = categories
 		if len(products) > 0 && products[0].ThumbURL != nil {
 			image = *products[0].ThumbURL
 		}
@@ -64,7 +69,7 @@ func Show(r *web.Request) *web.Response {
 }
 
 func Unlock(r *web.Request) *web.Response {
-	link, _, _, ok, err := available(r)
+	link, _, _, ok, err := Available(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -107,7 +112,7 @@ func unlockKey(link models.CatalogLink) string {
 	return fmt.Sprintf("catalog_unlock_%d", link.ID)
 }
 
-func unlocked(r *web.Request, link models.CatalogLink) bool {
+func Unlocked(r *web.Request, link models.CatalogLink) bool {
 	if link.PinHash == nil {
 		return true
 	}
@@ -115,9 +120,9 @@ func unlocked(r *web.Request, link models.CatalogLink) bool {
 	return ok && link.PinHash != nil && value == *link.PinHash
 }
 
-// available loads the link for the route token and reports whether buyers
+// Available loads the link for the route token and reports whether buyers
 // may open it right now.
-func available(r *web.Request) (models.CatalogLink, models.Workspace, models.PriceList, bool, error) {
+func Available(r *web.Request) (models.CatalogLink, models.Workspace, models.PriceList, bool, error) {
 	var link models.CatalogLink
 	var workspace models.Workspace
 	var priceList models.PriceList
@@ -169,6 +174,7 @@ type buyerTier struct {
 
 type buyerProduct struct {
 	ID          int64       `json:"id"`
+	CategoryID  *int64      `json:"category_id"`
 	SKU         string      `json:"sku"`
 	Name        string      `json:"name"`
 	Description *string     `json:"description"`
@@ -211,7 +217,7 @@ func buyerProducts(r *web.Request, link models.CatalogLink, priceList models.Pri
 			prices[item.PackagingTierID] = item.UnitPriceCents
 		}
 	}
-	thumbs, err := firstThumbs(r, ids)
+	thumbs, err := firstThumbs(r, link.WorkspaceID, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -240,7 +246,7 @@ func buyerProducts(r *web.Request, link models.CatalogLink, priceList models.Pri
 	out := make([]buyerProduct, 0, len(products))
 	for _, product := range products {
 		row := buyerProduct{
-			ID: product.ID, SKU: product.SKU, Name: product.Name,
+			ID: product.ID, CategoryID: product.CategoryID, SKU: product.SKU, Name: product.Name,
 			Description: product.Description, StockStatus: string(product.StockStatus),
 			ThumbURL: thumbs[product.ID], Tiers: tiersByProduct[product.ID],
 		}
@@ -248,6 +254,37 @@ func buyerProducts(r *web.Request, link models.CatalogLink, priceList models.Pri
 			row.Tiers = []buyerTier{}
 		}
 		out = append(out, row)
+	}
+	return out, nil
+}
+
+type buyerCategory struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+// buyerCategories lists only the categories that have a product on this
+// link, so buyers never see empty filters.
+func buyerCategories(r *web.Request, link models.CatalogLink, products []buyerProduct) ([]buyerCategory, error) {
+	seen := map[int64]bool{}
+	ids := []int64{}
+	for _, product := range products {
+		if product.CategoryID != nil && !seen[*product.CategoryID] {
+			seen[*product.CategoryID] = true
+			ids = append(ids, *product.CategoryID)
+		}
+	}
+	if len(ids) == 0 {
+		return []buyerCategory{}, nil
+	}
+	rows, err := model.Query[models.Category]().WhereEq("workspace_id", link.WorkspaceID).
+		WhereIn("id", ids).OrderBy("sort_order").OrderBy("name").OrderBy("id").Get(r)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]buyerCategory, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, buyerCategory{ID: row.ID, Name: row.Name})
 	}
 	return out, nil
 }
@@ -287,13 +324,14 @@ func catalogProducts(r *web.Request, link models.CatalogLink) ([]models.Product,
 	return ordered, nil
 }
 
-func firstThumbs(r *web.Request, productIDs []int64) (map[int64]*string, error) {
+func firstThumbs(r *web.Request, workspaceID int64, productIDs []int64) (map[int64]*string, error) {
 	thumbs := make(map[int64]*string, len(productIDs))
 	if len(productIDs) == 0 {
 		return thumbs, nil
 	}
 	images, err := model.Query[models.ProductImage]().
-		WhereIn("product_id", productIDs).OrderBy("sort_order").OrderBy("id").Get(r)
+		WhereEq("workspace_id", workspaceID).WhereIn("product_id", productIDs).
+		OrderBy("sort_order").OrderBy("id").Get(r)
 	if err != nil {
 		return nil, err
 	}

@@ -1,5 +1,5 @@
 import { Form } from '@inertiajs/react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { formatMoney } from '../../lib/money';
 
 type Tier = {
@@ -37,6 +37,22 @@ function normalize(value: string) {
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
         .toLowerCase();
+}
+
+// track sends one buyer-intent beacon. The server deduplicates per buyer
+// session cookie, so firing generously is safe; failures are ignored
+// because analytics must never break the catalog.
+function track(token: string, eventType: string, extra?: { product_id?: number; query?: string }) {
+    const csrf = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') ?? '';
+    fetch(`/c/${token}/events`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            ...(csrf ? { 'X-CSRF-TOKEN': csrf } : {}),
+        },
+        body: JSON.stringify({ event_type: eventType, ...extra }),
+        keepalive: true,
+    }).catch(() => undefined);
 }
 
 function cents(value: string | number | null | undefined): bigint {
@@ -111,6 +127,42 @@ export default function Show({
 
     const lineTotal = (tier: Tier, packs: number) =>
         cents(tier.unit_price_cents) * BigInt(tier.units_per_pack) * BigInt(packs);
+
+    const seenViews = useRef(new Set<number>());
+
+    useEffect(() => {
+        track(link.token, 'link_open');
+    }, [link.token]);
+
+    useEffect(() => {
+        if (locked) return;
+        const observer = new IntersectionObserver(
+            (entries) => {
+                for (const entry of entries) {
+                    if (!entry.isIntersecting) continue;
+                    const id = Number((entry.target as HTMLElement).dataset.productId);
+                    if (!id || seenViews.current.has(id)) continue;
+                    seenViews.current.add(id);
+                    observer.unobserve(entry.target);
+                    track(link.token, 'product_view', { product_id: id });
+                }
+            },
+            { threshold: 0.25 },
+        );
+        document.querySelectorAll<HTMLElement>('[data-product-id]').forEach((el) => observer.observe(el));
+        return () => observer.disconnect();
+        // Refresh whenever the visible set changes: search and category
+        // filters unmount cards, and remounted cards are new elements the
+        // previous observer never saw. seenViews prevents recounting.
+    }, [link.token, locked, visible]);
+
+    useEffect(() => {
+        if (locked) return;
+        const term = query.trim();
+        if (term.length < 2) return;
+        const timer = setTimeout(() => track(link.token, 'search', { query: term }), 600);
+        return () => clearTimeout(timer);
+    }, [link.token, locked, query]);
 
     return (
         <div className="buyer-shell" lang="es-AR">
@@ -208,7 +260,7 @@ export default function Show({
                                 ) : (
                                     <ul className="buyer-products">
                                         {visible.map((product) => (
-                                            <li key={product.id} className="buyer-product">
+                                            <li key={product.id} className="buyer-product" data-product-id={product.id}>
                                                 {product.thumb_url && (
                                                     <img src={product.thumb_url} alt="" loading="lazy" />
                                                 )}

@@ -12,6 +12,7 @@ export const adminSections = [
     { path: 'price-lists', label: 'Listas de precios' },
     { path: 'links', label: 'Enlaces' },
     { path: 'quotes', label: 'Pedidos' },
+    { path: 'analytics', label: 'Analítica' },
     { path: 'members', label: 'Miembros' },
     { path: 'imports', label: 'Importar' },
 ];

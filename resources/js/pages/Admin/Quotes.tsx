@@ -59,6 +59,7 @@ export default function Quotes({
             ? [
                   { path: 'links', label: 'Enlaces' },
                   { path: 'quotes', label: 'Pedidos' },
+                  { path: 'analytics', label: 'Analítica' },
               ]
             : undefined;
 

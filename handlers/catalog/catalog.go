@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"go.laravel.com/cookie"
 	"go.laravel.com/db"
 	"go.laravel.com/hash"
 	"go.laravel.com/head"
@@ -65,7 +66,16 @@ func Show(r *web.Request) *web.Response {
 		}
 	}
 	mergeHead(r, link, workspace, image, !locked)
-	return inertia.Render("Catalog/Show", props)
+	resp := inertia.Render("Catalog/Show", props)
+	if !locked && link.PinHash != nil {
+		// Buyers who unlocked through the session before the beacon
+		// existed hold no unlock cookie yet; issue it here so their
+		// product views keep recording.
+		resp = resp.WithCookie(cookie.Session(unlockCookieName(link), *link.PinHash))
+	}
+	// Every catalog visit carries the buyer session cookie the analytics
+	// beacon deduplicates on.
+	return ensureBuyerCookie(r, resp)
 }
 
 func Unlock(r *web.Request) *web.Response {
@@ -87,9 +97,12 @@ func Unlock(r *web.Request) *web.Response {
 		return web.Fail(Invalid("pin", "PIN incorrecto."))
 	}
 	// Store the current hash so changing or clearing the PIN relocks the
-	// link for sessions that unlocked under the old PIN.
+	// link for sessions that unlocked under the old PIN. The cookie mirrors
+	// it for the session-free analytics beacon, which cannot read the
+	// session without aging its flash data (see routes/web.go).
 	r.Session().Put(unlockKey(link), *link.PinHash)
-	return web.RedirectRoute("catalog.show", "token", link.Token)
+	return web.RedirectRoute("catalog.show", "token", link.Token).
+		WithCookie(cookie.Session(unlockCookieName(link), *link.PinHash))
 }
 
 // buyerLink is the only link shape buyers receive: the internal
@@ -110,6 +123,10 @@ func Invalid(field, message string) error {
 
 func unlockKey(link models.CatalogLink) string {
 	return fmt.Sprintf("catalog_unlock_%d", link.ID)
+}
+
+func unlockCookieName(link models.CatalogLink) string {
+	return fmt.Sprintf("bulto_unlock_%d", link.ID)
 }
 
 func Unlocked(r *web.Request, link models.CatalogLink) bool {

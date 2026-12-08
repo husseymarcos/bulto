@@ -103,6 +103,7 @@ export default function Links({
             ? [
                   { path: 'links', label: 'Enlaces' },
                   { path: 'quotes', label: 'Pedidos' },
+                  { path: 'analytics', label: 'Analítica' },
               ]
             : undefined;
 

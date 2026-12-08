@@ -12,3 +12,307 @@
         'Segoe UI Symbol', 'Noto Color Emoji';
     --font-serif: 'Instrument Serif', ui-serif, Georgia, serif;
 }
+
+@layer components {
+    .admin-shell {
+        --admin-ink: #172534;
+        --admin-muted: #4c6075;
+        --admin-accent: #294f85;
+        --admin-line: #c8d6e5;
+        --admin-paper: #f0f5fb;
+        background: var(--admin-paper);
+        color: var(--admin-ink);
+        min-height: 100vh;
+    }
+
+    .admin-width {
+        width: min(100% - 2rem, 72rem);
+        margin-inline: auto;
+    }
+    .admin-header {
+        background: var(--admin-ink);
+        color: #fff;
+    }
+    .admin-brand {
+        display: flex;
+        align-items: baseline;
+        gap: 1rem;
+        padding-block: 1rem;
+    }
+    .admin-brand a {
+        font-size: 1.5rem;
+        font-weight: 600;
+        text-decoration: none;
+    }
+    .admin-brand span {
+        border-inline-start: 1px solid #657b90;
+        padding-inline-start: 1rem;
+        overflow-wrap: anywhere;
+    }
+    .admin-nav {
+        display: flex;
+        gap: 0.25rem 1.5rem;
+        flex-wrap: wrap;
+    }
+    .admin-nav a {
+        color: #dce9f7;
+        border-bottom: 3px solid transparent;
+        padding-block: 0.65rem;
+        text-decoration: none;
+    }
+    .admin-nav a[aria-current] {
+        color: #fff;
+        border-color: #a8cbff;
+    }
+    .admin-main {
+        padding-block: clamp(1.5rem, 5vw, 3.25rem);
+    }
+    .admin-heading {
+        display: flex;
+        align-items: baseline;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 1rem;
+        margin-bottom: 1.5rem;
+    }
+    .admin-heading h1 {
+        font-size: clamp(2rem, 5vw, 3.5rem);
+        line-height: 1.06;
+        letter-spacing: -0.045em;
+        font-weight: 600;
+        overflow-wrap: anywhere;
+    }
+    .admin-main h2 {
+        font-size: 1.15rem;
+        line-height: 1.3;
+        font-weight: 600;
+    }
+    .admin-main a {
+        color: var(--admin-accent);
+        text-decoration: underline;
+        text-underline-offset: 0.18em;
+    }
+    .admin-shell :focus-visible {
+        outline: 2px solid #477fce;
+        outline-offset: 3px;
+    }
+    .admin-notice {
+        background: #dbe9f9;
+        border-inline-start: 3px solid var(--admin-accent);
+        padding: 0.75rem 1rem;
+        margin-bottom: 1rem;
+    }
+    .admin-context,
+    .admin-empty {
+        color: var(--admin-muted);
+    }
+    .admin-empty {
+        padding-block: 1rem;
+    }
+
+    .admin-table-wrap {
+        overflow-x: auto;
+    }
+    .admin-table {
+        width: 100%;
+        min-width: 34rem;
+        text-align: start;
+    }
+    .admin-table thead {
+        background: #dbe6f3;
+        text-align: start;
+    }
+    .admin-table td,
+    .admin-table th {
+        padding: 0.8rem 1rem;
+        text-align: start;
+        border-bottom: 1px solid var(--admin-line);
+    }
+    .admin-table tbody,
+    .admin-register {
+        background: #fff;
+    }
+    .admin-table tbody th {
+        font-weight: 400;
+        overflow-wrap: anywhere;
+    }
+    .admin-main small {
+        display: block;
+        color: var(--admin-muted);
+        font-size: 0.8rem;
+        overflow-wrap: anywhere;
+    }
+    .admin-register li {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 1rem;
+        padding: 0.9rem 1rem;
+        border-bottom: 1px solid var(--admin-line);
+        overflow-wrap: anywhere;
+    }
+
+    .admin-split {
+        display: grid;
+        gap: 1.5rem;
+        align-items: start;
+    }
+    .admin-editor {
+        display: grid;
+        max-width: 54rem;
+        gap: 1rem;
+    }
+    .admin-panel {
+        display: grid;
+        gap: 1rem;
+        background: #fff;
+        border: 1px solid var(--admin-line);
+        border-radius: 0.35rem;
+        padding: clamp(1rem, 3vw, 1.5rem);
+        min-width: 0;
+    }
+    .admin-fields {
+        display: grid;
+        gap: 1rem;
+    }
+    .admin-field {
+        display: grid;
+        gap: 0.3rem;
+        min-width: 0;
+    }
+    .admin-field label,
+    .admin-toggle {
+        font-size: 0.875rem;
+        font-weight: 500;
+    }
+    .admin-field input,
+    .admin-field select,
+    .admin-field textarea {
+        border: 1px solid #8299b3;
+        border-radius: 0.25rem;
+        padding: 0.5rem 0.65rem;
+        min-height: 2.5rem;
+        width: 100%;
+        background: #fff;
+    }
+    .admin-field [aria-invalid] {
+        border-color: #a53139;
+    }
+    .admin-field input::placeholder {
+        color: var(--admin-muted);
+    }
+    .admin-toggle {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        min-height: 2rem;
+    }
+    .admin-toggle input {
+        width: 1rem;
+        height: 1rem;
+        accent-color: var(--admin-accent);
+    }
+    .admin-error {
+        color: #a53139;
+        font-size: 0.875rem;
+    }
+    .admin-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.65rem 1rem;
+    }
+    .admin-pagination {
+        margin-top: 1rem;
+    }
+    .admin-delete {
+        margin-top: 1.5rem;
+    }
+    .admin-tier,
+    .admin-price-row {
+        display: grid;
+        align-items: end;
+        gap: 0.65rem 1rem;
+        padding-block: 0.75rem;
+        border-top: 1px solid var(--admin-line);
+    }
+    .admin-tier button,
+    .admin-price-row button,
+    .admin-panel > button,
+    .admin-delete button {
+        justify-self: start;
+    }
+    .admin-price-register {
+        margin-top: 1rem;
+        border-top: 1px solid var(--admin-line);
+    }
+    .admin-price-register section {
+        background: #fff;
+        padding: 0 1rem;
+        border: 1px solid var(--admin-line);
+        border-top: 0;
+    }
+    .admin-price-product {
+        padding-block: 0.85rem;
+        overflow-wrap: anywhere;
+    }
+    .admin-price-row {
+        overflow-wrap: anywhere;
+    }
+
+    .admin-main .admin-primary,
+    .admin-secondary,
+    .admin-danger {
+        display: inline-flex;
+        align-items: center;
+        font-weight: 600;
+        border: 1px solid transparent;
+        border-radius: 0.25rem;
+        min-height: 2.5rem;
+        padding: 0.45rem 0.85rem;
+        text-decoration: none;
+        cursor: pointer;
+    }
+    .admin-main .admin-primary {
+        background: var(--admin-accent);
+        color: #fff;
+    }
+    .admin-secondary {
+        background: #f0f5fb;
+        border-color: var(--admin-line);
+        color: var(--admin-accent);
+    }
+    .admin-danger {
+        color: #a53139;
+        border-color: #e7c5c8;
+        background: #fff;
+    }
+    .admin-primary:hover {
+        filter: brightness(0.9);
+    }
+    .admin-secondary:hover {
+        background: #dbe6f3;
+    }
+    .admin-danger:hover {
+        background: #fff3f4;
+    }
+    .admin-main button:disabled {
+        opacity: 0.6;
+        cursor: default;
+    }
+
+    @media (min-width: 44rem) {
+        .admin-split {
+            grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+        }
+        .admin-fields {
+            grid-template-columns: 1fr 1fr;
+        }
+        .admin-tier {
+            grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+        }
+        .admin-price-row {
+            grid-template-columns: minmax(0, 1fr) minmax(0, 16rem) auto;
+        }
+    }
+}

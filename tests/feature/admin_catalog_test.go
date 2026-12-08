@@ -1,0 +1,205 @@
+package feature_test
+
+import (
+	"fmt"
+	"math"
+	"strconv"
+	"testing"
+
+	"go.laravel.com/laraveltest"
+	"go.laravel.com/model"
+
+	"app/database/factories"
+	"app/models"
+	"app/tests"
+)
+
+func TestAdminManagesCategoriesAndProductPackaging(t *testing.T) {
+	client, workspace, base := adminCatalog(t)
+	ctx := client.Context()
+	categories, products := base+"/categories", base+"/products"
+
+	client.PostJSON(categories, map[string]any{"name": "  Bazar  ", "slug": "BAZAR"}).AssertRedirect(categories)
+	category, err := model.Query[models.Category]().WhereEq("workspace_id", workspace.ID).Sole(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	categoryURL := fmt.Sprintf("%s/%d", categories, category.ID)
+	client.Get(categories).AssertInertia("Admin/Categories").AssertProp("categories.0.name", "Bazar")
+	client.Get(categoryURL+"/edit").AssertInertia("Admin/Categories").AssertProp("category.slug", "bazar")
+	client.PutJSON(categoryURL, map[string]any{"name": "Cocina", "slug": "cocina"}).AssertRedirect(categories)
+	client.PostJSON(categories, map[string]any{"name": "Otra categoría", "slug": "cocina"}).AssertUnprocessable().AssertInvalid("slug")
+
+	form := map[string]any{
+		"category_id": strconv.FormatInt(category.ID, 10), "sku": "TAZA-12", "name": "Taza",
+		"description": "Cerámica", "stock_status": "low_stock", "active": false,
+		"tiers": []map[string]any{
+			{"id": 0, "label": "Unidad", "units_per_pack": "1", "min_packs": "1"},
+			{"id": 0, "label": "Caja x12", "units_per_pack": "12", "min_packs": "2"},
+			{"id": 0, "label": "Bulto x48", "units_per_pack": "48", "min_packs": "1"},
+		},
+	}
+	client.Get(products + "/create").AssertInertia("Admin/ProductEditor")
+	client.PostJSON(products, form).AssertRedirect(products)
+	product, err := model.Query[models.Product]().WhereEq("workspace_id", workspace.ID).
+		WhereEq("sku", "TAZA-12").With("packaging_tiers").Sole(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(product.PackagingTiers) != 3 {
+		t.Fatalf("packaging tiers = %d, want 3", len(product.PackagingTiers))
+	}
+	productURL := fmt.Sprintf("%s/%d", products, product.ID)
+	client.Get(products).AssertInertia("Admin/Products").AssertProp("products.data.0.active", false)
+	client.Get(productURL+"/edit").AssertInertia("Admin/ProductEditor").
+		AssertProp("product.packaging_tiers.1.min_packs", 2).AssertProp("product.category_id", category.ID)
+	client.PostJSON(products, form).AssertUnprocessable().AssertInvalid("sku")
+	client.DeleteJSON(categoryURL).AssertUnprocessable().AssertInvalid("delete")
+
+	box, err := model.Query[models.PackagingTier]().WhereEq("product_id", product.ID).WhereEq("label", "Caja x12").Sole(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := client.Create(factories.PriceList.Recycle(workspace))
+	item := models.PriceListItem{WorkspaceID: workspace.ID, PriceListID: list.ID, PackagingTierID: box.ID, UnitPriceCents: 345}
+	if err := model.Create(ctx, &item); err != nil {
+		t.Fatal(err)
+	}
+
+	form["name"], form["active"], form["category_id"] = "Taza blanca", true, nil
+	form["tiers"] = []map[string]any{{"id": box.ID, "label": "Caja", "units_per_pack": 12, "min_packs": 1}}
+	client.PutJSON(productURL, form).AssertRedirect(products)
+	client.Get(productURL+"/edit").AssertInertia("Admin/ProductEditor").
+		AssertProp("product.name", "Taza blanca").AssertProp("product.active", true).
+		AssertProp("product.packaging_tiers.0.id", box.ID).AssertPropMissing("product.packaging_tiers.1")
+	if _, err := model.Find[models.PriceListItem](ctx, item.ID); err != nil {
+		t.Fatalf("price on the retained tier: %v", err)
+	}
+
+	form["name"] = "No se debe guardar"
+	form["tiers"] = []map[string]any{{"id": box.ID, "label": "Caja", "units_per_pack": 0, "min_packs": 1}}
+	client.PutJSON(productURL, form).AssertUnprocessable().AssertInvalid("tiers.0.units_per_pack")
+	form["tiers"] = []map[string]any{{"id": product.PackagingTiers[0].ID + 100000, "label": "Caja", "units_per_pack": 12, "min_packs": 1}}
+	client.PutJSON(productURL, form).AssertUnprocessable().AssertInvalid("tiers.0.id")
+	client.Get(productURL+"/edit").AssertInertia("Admin/ProductEditor").AssertProp("product.name", "Taza blanca")
+	client.DeleteJSON(categoryURL).AssertRedirect(categories)
+	client.DeleteJSON(productURL).AssertRedirect(products)
+	client.Get(productURL + "/edit").AssertNotFound()
+}
+
+func TestAdminManagesPriceListsAndExactTierPrices(t *testing.T) {
+	client, workspace, base := adminCatalog(t)
+	ctx := client.Context()
+	tier := client.Create(factories.PackagingTier.Recycle(workspace))
+	previous := client.Create(factories.PriceList.Recycle(workspace), func(list *models.PriceList) {
+		list.IsDefault = true
+	})
+	lists := base + "/price-lists"
+	form := map[string]any{"name": "Lista Mayorista", "currency": "USD", "show_prices": true, "is_default": true}
+	client.WithoutRedirects().PostJSON(lists, form).AssertFound()
+	list, err := model.Query[models.PriceList]().WhereEq("workspace_id", workspace.ID).WhereEq("is_default", true).Sole(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list.ID == previous.ID || list.Name != "Lista Mayorista" {
+		t.Fatalf("unexpected default price list: %+v", list)
+	}
+	listURL := fmt.Sprintf("%s/%d", lists, list.ID)
+	pricesURL := listURL + "/prices"
+	priceURL := fmt.Sprintf("%s/%d", pricesURL, tier.ID)
+	prop := fmt.Sprintf("prices.%d.0.unit_price_cents", tier.ProductID)
+	client.Get(lists).AssertInertia("Admin/PriceLists")
+	client.Get(listURL+"/edit").AssertInertia("Admin/PriceLists").AssertProp("list.currency", "USD")
+	client.From(pricesURL).PutJSON(priceURL, map[string]any{"unit_price_cents": strconv.FormatInt(math.MaxInt64, 10)}).
+		AssertRedirectBack()
+	client.Get(pricesURL).AssertInertia("Admin/Prices").AssertProp(prop, strconv.FormatInt(math.MaxInt64, 10))
+	client.PutJSON(priceURL, map[string]any{"unit_price_cents": "9223372036854775808"}).AssertUnprocessable().AssertInvalid("unit_price_cents")
+	client.PutJSON(priceURL, map[string]any{"unit_price_cents": "-1"}).AssertUnprocessable().AssertInvalid("unit_price_cents")
+	client.PutJSON(priceURL, map[string]any{}).AssertUnprocessable().AssertInvalid("unit_price_cents")
+
+	form["name"], form["show_prices"], form["is_default"] = "Sin precios", false, false
+	client.PutJSON(listURL, form).AssertRedirect(pricesURL)
+	client.Get(pricesURL).AssertInertia("Admin/Prices").AssertProp("list.show_prices", false).
+		AssertProp("list.is_default", false).AssertProp(prop, strconv.FormatInt(math.MaxInt64, 10))
+	form["currency"] = "ARS"
+	client.PutJSON(listURL, form).AssertUnprocessable().AssertInvalid("currency")
+	client.From(pricesURL).PutJSON(priceURL, map[string]any{"unit_price_cents": "0"}).AssertRedirectBack()
+	client.Get(pricesURL).AssertInertia("Admin/Prices").AssertProp(prop, "0")
+	client.From(pricesURL).PutJSON(priceURL, map[string]any{"unit_price_cents": nil}).AssertRedirectBack()
+	client.Get(pricesURL).AssertInertia("Admin/Prices").AssertProp(prop, nil)
+	client.PutJSON(listURL, form).AssertRedirect(pricesURL)
+	client.Get(pricesURL).AssertInertia("Admin/Prices").AssertProp("list.currency", "ARS")
+	client.DeleteJSON(listURL).AssertRedirect(lists)
+	client.Get(pricesURL).AssertNotFound()
+}
+
+func TestAdminManagesExistingAccountMemberships(t *testing.T) {
+	client, workspace, base := adminCatalog(t)
+	person := client.Create(factories.User, func(user *models.User) { user.Email = "rep@example.test" })
+	members := base + "/members"
+	form := map[string]any{"email": person.Email, "role": "rep", "active": true, "whatsapp_number": "+5491123456789"}
+	client.PostJSON(members, form).AssertRedirect(members)
+	member, err := model.Query[models.WorkspaceMember]().WhereEq("user_id", person.ID).WhereEq("workspace_id", workspace.ID).Sole(client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	memberURL := fmt.Sprintf("%s/%d", members, member.ID)
+	client.Get(members).AssertInertia("Admin/Members")
+	client.Get(memberURL+"/edit").AssertInertia("Admin/Members").AssertProp("member.whatsapp_number", "+5491123456789")
+	client.PostJSON(members, form).AssertUnprocessable().AssertInvalid("email")
+	client.PutJSON(memberURL, map[string]any{"role": "owner", "active": true, "whatsapp_number": "no"}).
+		AssertUnprocessable().AssertInvalid("role", "whatsapp_number")
+
+	adminMember, err := model.Query[models.WorkspaceMember]().WhereEq("workspace_id", workspace.ID).
+		WhereEq("role", models.RoleAdmin).Sole(client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.DeleteJSON(fmt.Sprintf("%s/%d", members, adminMember.ID)).AssertUnprocessable().AssertInvalid("delete")
+
+	client.PutJSON(memberURL, map[string]any{"role": "admin", "active": false, "whatsapp_number": nil}).AssertRedirect(members)
+	client.Get(memberURL+"/edit").AssertInertia("Admin/Members").AssertProp("member.role", "admin").
+		AssertProp("member.active", false).AssertProp("member.whatsapp_number", nil)
+	client.DeleteJSON(memberURL).AssertRedirect(members)
+	client.Get(memberURL + "/edit").AssertNotFound()
+}
+
+func TestAdminCatalogDeniesRepsAndCrossWorkspaceReferences(t *testing.T) {
+	client, workspace, base := adminCatalog(t)
+	rep := client.Create(factories.WorkspaceMember.Recycle(workspace))
+	repClient := client.ActingAs(rep.User)
+	otherCategory := client.Create(factories.Category)
+	otherTier := client.Create(factories.PackagingTier)
+	otherProductURL := fmt.Sprintf("%s/products/%d", base, otherTier.ProductID)
+	otherList := client.Create(factories.PriceList)
+	otherMember := client.Create(factories.WorkspaceMember)
+	list := client.Create(factories.PriceList.Recycle(workspace))
+
+	repClient.Get(base + "/products").AssertForbidden()
+	for _, resource := range []string{"categories", "products", "price-lists", "members"} {
+		repClient.PostJSON(base+"/"+resource, map[string]any{}).AssertForbidden()
+	}
+	repClient.Get(fmt.Sprintf("/admin/%d/products", otherCategory.WorkspaceID)).AssertNotFound()
+	client.NewBrowser().Get(base + "/products").AssertForbidden()
+	client.Get(fmt.Sprintf("/admin/%d/products", otherCategory.WorkspaceID)).AssertNotFound()
+	client.Get(otherProductURL + "/edit").AssertNotFound()
+	client.PutJSON(otherProductURL, map[string]any{}).AssertNotFound()
+	client.DeleteJSON(fmt.Sprintf("%s/categories/%d", base, otherCategory.ID)).AssertNotFound()
+	client.Get(fmt.Sprintf("%s/price-lists/%d/prices", base, otherList.ID)).AssertNotFound()
+	client.Get(fmt.Sprintf("%s/members/%d/edit", base, otherMember.ID)).AssertNotFound()
+	client.PutJSON(fmt.Sprintf("%s/price-lists/%d/prices/%d", base, list.ID, otherTier.ID), map[string]any{
+		"unit_price_cents": "12",
+	}).AssertNotFound()
+	client.PostJSON(base+"/products", map[string]any{
+		"category_id": otherCategory.ID, "sku": "X", "name": "X", "stock_status": "in_stock", "active": true,
+		"tiers": []map[string]any{{"label": "Unidad", "units_per_pack": 1, "min_packs": 1}},
+	}).AssertUnprocessable().AssertInvalid("category_id")
+}
+
+func adminCatalog(t *testing.T) (*laraveltest.Client, models.Workspace, string) {
+	t.Helper()
+	client := tests.New(t)
+	workspace := client.Create(factories.Workspace)
+	admin := client.Create(factories.WorkspaceMember.Recycle(workspace).State(factories.Admin))
+	return client.ActingAs(admin.User), workspace, fmt.Sprintf("/admin/%d", workspace.ID)
+}

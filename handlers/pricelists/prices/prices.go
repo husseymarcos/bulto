@@ -47,19 +47,25 @@ func Index(r *web.Request) *web.Response {
 	for _, product := range products.Items() {
 		productIDs = append(productIDs, product.ID)
 	}
-	tiers, err := admin.Scoped[models.PackagingTier](workspace).WhereIn("product_id", productIDs).
-		OrderBy("sort_order").OrderBy("id").Get(r)
-	if err != nil {
-		return web.Fail(err)
+	var tiers []models.PackagingTier
+	if len(productIDs) > 0 {
+		tiers, err = admin.Scoped[models.PackagingTier](workspace).WhereIn("product_id", productIDs).
+			OrderBy("sort_order").OrderBy("id").Get(r)
+		if err != nil {
+			return web.Fail(err)
+		}
 	}
 	tierIDs := make([]int64, 0, len(tiers))
 	for _, tier := range tiers {
 		tierIDs = append(tierIDs, tier.ID)
 	}
-	items, err := admin.Scoped[models.PriceListItem](workspace).WhereEq("price_list_id", list.ID).
-		WhereIn("packaging_tier_id", tierIDs).Get(r)
-	if err != nil {
-		return web.Fail(err)
+	var items []models.PriceListItem
+	if len(tierIDs) > 0 {
+		items, err = admin.Scoped[models.PriceListItem](workspace).WhereEq("price_list_id", list.ID).
+			WhereIn("packaging_tier_id", tierIDs).Get(r)
+		if err != nil {
+			return web.Fail(err)
+		}
 	}
 	amounts := make(map[int64]*string, len(items))
 	for _, item := range items {

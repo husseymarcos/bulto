@@ -14,6 +14,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/handlers/admin"
+	"app/handlers/products/images"
 	"app/models"
 )
 
@@ -125,8 +126,15 @@ func editor(r *web.Request, workspace models.Workspace, product *models.Product)
 	if err != nil {
 		return web.Fail(err)
 	}
+	var productImages []images.View
+	if product != nil {
+		productImages, err = images.Views(r, workspace, *product)
+		if err != nil {
+			return web.Fail(err)
+		}
+	}
 	return inertia.Render("Admin/ProductEditor", inertia.Props{
-		"workspace": workspace, "product": product, "categories": categories,
+		"workspace": workspace, "product": product, "categories": categories, "images": productImages,
 	})
 }
 

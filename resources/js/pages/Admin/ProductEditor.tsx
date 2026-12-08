@@ -1,0 +1,265 @@
+import { Link, useForm } from '@inertiajs/react';
+import { useRef, type SubmitEvent } from 'react';
+import { AdminShell, DeleteRecord, Field, adminUrl, type Workspace } from '../../components/Admin';
+import { stockLabels } from './Products';
+
+type Tier = { id: number; label: string; units_per_pack: number; min_packs: number };
+type CatalogProduct = {
+    id: number;
+    category_id: number | null;
+    sku: string;
+    name: string;
+    description: string | null;
+    stock_status: keyof typeof stockLabels;
+    active: boolean;
+    packaging_tiers?: Tier[];
+};
+
+type TierInput = { key: number; id: number; label: string; units_per_pack: string; min_packs: string };
+
+function toTierInput(tier: Tier, key: number): TierInput {
+    return { ...tier, key, units_per_pack: String(tier.units_per_pack), min_packs: String(tier.min_packs) };
+}
+
+export default function ProductEditor({
+    workspace,
+    product,
+    categories,
+}: {
+    workspace: Workspace;
+    product: CatalogProduct | null;
+    categories: { id: number; name: string }[];
+}) {
+    const url = adminUrl(workspace, 'products');
+    const initialTiers =
+        product?.packaging_tiers ?? (product ? [] : [{ id: 0, label: 'Unidad', units_per_pack: 1, min_packs: 1 }]);
+    const nextKey = useRef(initialTiers.length);
+    const form = useForm({
+        category_id: product?.category_id ? String(product.category_id) : '',
+        sku: product?.sku ?? '',
+        name: product?.name ?? '',
+        description: product?.description ?? '',
+        stock_status: product?.stock_status ?? 'in_stock',
+        active: product?.active ?? true,
+        tiers: initialTiers.map(toTierInput),
+    });
+    const { data, errors, setData, processing } = form;
+
+    function updateTier(key: number, field: 'label' | 'units_per_pack' | 'min_packs', value: string) {
+        setData(
+            'tiers',
+            data.tiers.map((tier) => (tier.key === key ? { ...tier, [field]: value } : tier)),
+        );
+    }
+
+    function submit(event: SubmitEvent) {
+        event.preventDefault();
+        form.transform((values) => ({
+            ...values,
+            category_id: values.category_id || null,
+            description: values.description || null,
+            tiers: values.tiers.map(({ id, label, units_per_pack, min_packs }) => ({
+                id,
+                label,
+                units_per_pack,
+                min_packs,
+            })),
+        }));
+        if (product) form.put(`${url}/${product.id}`);
+        else form.post(url);
+    }
+
+    return (
+        <AdminShell
+            workspace={workspace}
+            section="products"
+            title={product ? product.name : 'Nuevo producto'}
+            action={<Link href={url}>Volver a productos</Link>}
+        >
+            <form className="admin-editor" onSubmit={submit}>
+                <section className="admin-panel" aria-labelledby="product-details">
+                    <h2 id="product-details">Datos del producto</h2>
+                    <div className="admin-fields">
+                        <Field label="Nombre" error={errors.name}>
+                            {(input) => (
+                                <input
+                                    {...input}
+                                    required
+                                    maxLength={255}
+                                    value={data.name}
+                                    onChange={(event) => setData('name', event.target.value)}
+                                />
+                            )}
+                        </Field>
+                        <Field label="SKU" error={errors.sku}>
+                            {(input) => (
+                                <input
+                                    {...input}
+                                    required
+                                    maxLength={255}
+                                    value={data.sku}
+                                    onChange={(event) => setData('sku', event.target.value)}
+                                />
+                            )}
+                        </Field>
+                        <Field label="Categoría" error={errors.category_id}>
+                            {(input) => (
+                                <select
+                                    {...input}
+                                    value={data.category_id}
+                                    onChange={(event) => setData('category_id', event.target.value)}
+                                >
+                                    <option value="">Sin categoría</option>
+                                    {categories.map((category) => (
+                                        <option key={category.id} value={category.id}>
+                                            {category.name}
+                                        </option>
+                                    ))}
+                                </select>
+                            )}
+                        </Field>
+                        <Field label="Stock" error={errors.stock_status}>
+                            {(input) => (
+                                <select
+                                    {...input}
+                                    value={data.stock_status}
+                                    onChange={(event) => {
+                                        const value = event.target.value;
+                                        if (value === 'in_stock' || value === 'low_stock' || value === 'out_of_stock')
+                                            setData('stock_status', value);
+                                    }}
+                                >
+                                    {Object.entries(stockLabels).map(([value, label]) => (
+                                        <option key={value} value={value}>
+                                            {label}
+                                        </option>
+                                    ))}
+                                </select>
+                            )}
+                        </Field>
+                    </div>
+                    <Field label="Descripción" error={errors.description}>
+                        {(input) => (
+                            <textarea
+                                {...input}
+                                rows={3}
+                                value={data.description}
+                                onChange={(event) => setData('description', event.target.value)}
+                            />
+                        )}
+                    </Field>
+                    <label className="admin-toggle">
+                        <input
+                            type="checkbox"
+                            checked={data.active}
+                            onChange={(event) => setData('active', event.target.checked)}
+                        />{' '}
+                        Producto activo
+                    </label>
+                </section>
+                <section className="admin-panel" aria-labelledby="product-tiers">
+                    <h2 id="product-tiers">Presentaciones</h2>
+                    {errors.tiers && (
+                        <p className="admin-error" role="alert">
+                            {errors.tiers}
+                        </p>
+                    )}
+                    {data.tiers.map((tier, index) => (
+                        <fieldset className="admin-tier" key={tier.key}>
+                            <legend className="sr-only">Presentación {index + 1}</legend>
+                            <Field label="Presentación" error={errors[`tiers.${index}.label`]}>
+                                {(input) => (
+                                    <input
+                                        {...input}
+                                        required
+                                        maxLength={255}
+                                        placeholder="Caja x12"
+                                        value={tier.label}
+                                        onChange={(event) => updateTier(tier.key, 'label', event.target.value)}
+                                    />
+                                )}
+                            </Field>
+                            <Field label="Unidades por pack" error={errors[`tiers.${index}.units_per_pack`]}>
+                                {(input) => (
+                                    <input
+                                        {...input}
+                                        type="number"
+                                        min={1}
+                                        max={2147483647}
+                                        required
+                                        value={tier.units_per_pack}
+                                        onChange={(event) => updateTier(tier.key, 'units_per_pack', event.target.value)}
+                                    />
+                                )}
+                            </Field>
+                            <Field label="Mínimo de packs" error={errors[`tiers.${index}.min_packs`]}>
+                                {(input) => (
+                                    <input
+                                        {...input}
+                                        type="number"
+                                        min={1}
+                                        max={2147483647}
+                                        required
+                                        value={tier.min_packs}
+                                        onChange={(event) => updateTier(tier.key, 'min_packs', event.target.value)}
+                                    />
+                                )}
+                            </Field>
+                            <button
+                                type="button"
+                                className="admin-danger"
+                                onClick={() => {
+                                    if (
+                                        tier.id &&
+                                        !window.confirm(
+                                            'Al guardar, se eliminará esta presentación con sus precios. ¿Quitar presentación?',
+                                        )
+                                    )
+                                        return;
+                                    form.clearErrors();
+                                    setData(
+                                        'tiers',
+                                        data.tiers.filter((row) => row.key !== tier.key),
+                                    );
+                                }}
+                            >
+                                Quitar
+                            </button>
+                            {errors[`tiers.${index}.id`] && (
+                                <p className="admin-error" role="alert">
+                                    {errors[`tiers.${index}.id`]}
+                                </p>
+                            )}
+                        </fieldset>
+                    ))}
+                    <button
+                        type="button"
+                        className="admin-secondary"
+                        onClick={() => {
+                            const key = nextKey.current++;
+                            setData('tiers', [
+                                ...data.tiers,
+                                toTierInput({ id: 0, label: '', units_per_pack: 1, min_packs: 1 }, key),
+                            ]);
+                        }}
+                    >
+                        Agregar presentación
+                    </button>
+                </section>
+                <div className="admin-actions">
+                    <button className="admin-primary" type="submit" disabled={processing}>
+                        Guardar producto
+                    </button>
+                    <Link href={url}>Cancelar</Link>
+                </div>
+            </form>
+            {product && (
+                <DeleteRecord
+                    url={`${url}/${product.id}`}
+                    label="Eliminar producto"
+                    message="¿Eliminar este producto, sus presentaciones y sus precios?"
+                />
+            )}
+        </AdminShell>
+    );
+}

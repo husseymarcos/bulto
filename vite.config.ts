@@ -5,7 +5,8 @@ import react from '@vitejs/plugin-react';
 import laravel from 'laravel-vite-plugin';
 import { defineConfig, lazyPlugins } from 'vite-plus';
 
-export default defineConfig({
+export default defineConfig(({ isSsrBuild }) => ({
+    build: { manifest: !isSsrBuild },
     lint: {
         ignorePatterns: ['public/**', 'bootstrap/ssr/**', 'storage/**'],
         options: { denyWarnings: true, typeAware: true, typeCheck: true },
@@ -31,4 +32,4 @@ export default defineConfig({
         host: 'localhost',
         watch: { ignored: ['**/storage/**'] },
     },
-});
+}));

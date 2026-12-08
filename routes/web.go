@@ -4,11 +4,14 @@ import (
 	"net/http"
 
 	"go.laravel.com/config"
+	"go.laravel.com/middleware"
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
 	"app/handlers/admin"
+	"app/handlers/catalog"
 	"app/handlers/imports"
+	"app/handlers/links"
 	"app/handlers/members"
 	"app/handlers/pricelists"
 	"app/handlers/pricelists/prices"
@@ -54,6 +57,16 @@ func Web(route *routing.Router, cfg *config.Config) {
 
 	manage.Get("/imports", imports.Index).Name("imports.index")
 	manage.Post("/imports", imports.Store)
+
+	manage.Get("/links", links.Index).Name("links.index")
+	manage.Post("/links", links.Store)
+	manage.Get("/links/{link}/edit", links.Edit)
+	manage.Put("/links/{link}", links.Update)
+	manage.Delete("/links/{link}", links.Destroy)
+
+	route.Get("/c/{token}", catalog.Show).Name("catalog.show")
+	route.Post("/c/{token}/unlock", catalog.Unlock).Name("catalog.unlock").
+		Middleware(middleware.ThrottlePerMinute(10))
 
 	route.Fallback(func(*web.Request) *web.Response {
 		return web.Abort(http.StatusNotFound)

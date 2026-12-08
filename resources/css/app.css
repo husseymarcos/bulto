@@ -35,14 +35,23 @@
     }
     .admin-brand {
         display: flex;
-        align-items: baseline;
+        align-items: center;
         gap: 1rem;
         padding-block: 1rem;
     }
     .admin-brand a {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.6rem;
         font-size: 1.5rem;
         font-weight: 600;
         text-decoration: none;
+    }
+    .admin-brand-icon {
+        width: 2rem;
+        height: 2rem;
+        flex-shrink: 0;
+        border-radius: 0.45rem;
     }
     .admin-brand span {
         border-inline-start: 1px solid #657b90;

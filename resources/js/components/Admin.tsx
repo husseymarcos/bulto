@@ -1,5 +1,6 @@
 import { Form, Head, Link, usePage } from '@inertiajs/react';
 import { useId, type ReactNode } from 'react';
+import bultoIcon from '../../images/bulto-icon.webp';
 
 export type Workspace = { id: number; name: string };
 
@@ -38,7 +39,10 @@ export function AdminShell({
             <Head title={title} />
             <header className="admin-header">
                 <div className="admin-width admin-brand">
-                    <Link href="/admin">Bulto</Link>
+                    <Link href="/admin">
+                        <img src={bultoIcon} alt="" className="admin-brand-icon" />
+                        Bulto
+                    </Link>
                     {workspace && <span>{workspace.name}</span>}
                 </div>
                 {workspace && (

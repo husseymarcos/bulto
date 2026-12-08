@@ -8,11 +8,13 @@ import (
 	"go.laravel.com/web"
 
 	"app/handlers/admin"
+	"app/handlers/imports"
 	"app/handlers/members"
 	"app/handlers/pricelists"
 	"app/handlers/pricelists/prices"
 	"app/handlers/products"
 	"app/handlers/products/categories"
+	"app/handlers/products/images"
 	"app/handlers/welcome"
 )
 
@@ -24,9 +26,11 @@ func Web(route *routing.Router, cfg *config.Config) {
 	manage.Get("/products", products.Index).Name("products.index")
 	manage.Get("/products/create", products.Create)
 	manage.Post("/products", products.Store)
-	manage.Get("/products/{product}/edit", products.Edit)
+	manage.Get("/products/{product}/edit", products.Edit).Name("products.edit")
 	manage.Put("/products/{product}", products.Update)
 	manage.Delete("/products/{product}", products.Destroy)
+	manage.Post("/products/{product}/images", images.Store)
+	manage.Delete("/products/{product}/images/{image}", images.Destroy)
 
 	manage.Get("/categories", categories.Index).Name("categories.index")
 	manage.Post("/categories", categories.Store)
@@ -47,6 +51,9 @@ func Web(route *routing.Router, cfg *config.Config) {
 	manage.Get("/members/{member}/edit", members.Edit)
 	manage.Put("/members/{member}", members.Update)
 	manage.Delete("/members/{member}", members.Destroy)
+
+	manage.Get("/imports", imports.Index).Name("imports.index")
+	manage.Post("/imports", imports.Store)
 
 	route.Fallback(func(*web.Request) *web.Response {
 		return web.Abort(http.StatusNotFound)

@@ -10,6 +10,7 @@ const sections = [
     { path: 'categories', label: 'Categorías' },
     { path: 'price-lists', label: 'Listas de precios' },
     { path: 'members', label: 'Miembros' },
+    { path: 'imports', label: 'Importar' },
 ];
 
 export function AdminShell({

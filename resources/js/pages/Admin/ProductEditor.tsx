@@ -1,4 +1,4 @@
-import { Link, useForm } from '@inertiajs/react';
+import { Link, router, useForm } from '@inertiajs/react';
 import { useRef, type SubmitEvent } from 'react';
 import { AdminShell, DeleteRecord, Field, adminUrl, type Workspace } from '../../components/Admin';
 import { stockLabels } from './Products';
@@ -21,14 +21,18 @@ function toTierInput(tier: Tier, key: number): TierInput {
     return { ...tier, key, units_per_pack: String(tier.units_per_pack), min_packs: String(tier.min_packs) };
 }
 
+type ProductImage = { id: number; url: string; thumb_url: string };
+
 export default function ProductEditor({
     workspace,
     product,
     categories,
+    images = [],
 }: {
     workspace: Workspace;
     product: CatalogProduct | null;
     categories: { id: number; name: string }[];
+    images?: ProductImage[];
 }) {
     const url = adminUrl(workspace, 'products');
     const initialTiers =
@@ -44,6 +48,7 @@ export default function ProductEditor({
         tiers: initialTiers.map(toTierInput),
     });
     const { data, errors, setData, processing } = form;
+    const imageUpload = useForm({ image: null as File | null });
 
     function updateTier(key: number, field: 'label' | 'units_per_pack' | 'min_packs', value: string) {
         setData(
@@ -253,6 +258,64 @@ export default function ProductEditor({
                     <Link href={url}>Cancelar</Link>
                 </div>
             </form>
+            {product && (
+                <section className="admin-panel" aria-labelledby="product-images">
+                    <h2 id="product-images">Fotos</h2>
+                    {images.length > 0 && (
+                        <div className="admin-fields">
+                            {images.map((image) => (
+                                <figure key={image.id}>
+                                    <img src={image.thumb_url} alt="" width={160} />
+                                    <figcaption>
+                                        <button
+                                            type="button"
+                                            className="admin-danger"
+                                            onClick={() => {
+                                                if (window.confirm('¿Eliminar esta foto del producto?'))
+                                                    router.delete(`${url}/${product.id}/images/${image.id}`);
+                                            }}
+                                        >
+                                            Eliminar
+                                        </button>
+                                    </figcaption>
+                                </figure>
+                            ))}
+                        </div>
+                    )}
+                    <form
+                        className="admin-fields"
+                        onSubmit={(event) => {
+                            event.preventDefault();
+                            imageUpload.post(`${url}/${product.id}/images`, {
+                                forceFormData: true,
+                                preserveScroll: true,
+                            });
+                        }}
+                    >
+                        <Field label="Subir foto" error={imageUpload.errors.image}>
+                            {(input) => (
+                                <input
+                                    {...input}
+                                    type="file"
+                                    accept="image/*"
+                                    required
+                                    onChange={(event) => imageUpload.setData('image', event.target.files?.[0] ?? null)}
+                                />
+                            )}
+                        </Field>
+                        <button
+                            className="admin-secondary"
+                            type="submit"
+                            disabled={imageUpload.processing || !imageUpload.data.image}
+                        >
+                            Subir foto
+                        </button>
+                    </form>
+                    <p className="admin-muted">
+                        La miniatura web optimizada se genera en segundo plano después de subir.
+                    </p>
+                </section>
+            )}
             {product && (
                 <DeleteRecord
                     url={`${url}/${product.id}`}

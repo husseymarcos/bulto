@@ -18,4 +18,5 @@ var All = []db.Migration{
 	{Name: "2026_12_08_100009_create_catalog_link_products_table", Run: createCatalogLinkProductsTable},
 	{Name: "2026_12_08_100010_create_quote_requests_table", Run: createQuoteRequestsTable},
 	{Name: "2026_12_08_100011_create_catalog_events_table", Run: createCatalogEventsTable},
+	{Name: "2026_12_08_100012_create_catalog_imports_table", Run: createCatalogImportsTable},
 }

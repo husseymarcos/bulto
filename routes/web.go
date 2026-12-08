@@ -3,12 +3,15 @@ package routes
 import (
 	"net/http"
 
+	"go.laravel.com/auth"
 	"go.laravel.com/config"
+	"go.laravel.com/inertia"
 	"go.laravel.com/middleware"
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
 	"app/handlers/admin"
+	"app/handlers/analytics"
 	"app/handlers/catalog"
 	buyerquotes "app/handlers/catalog/quotes"
 	"app/handlers/imports"
@@ -21,6 +24,7 @@ import (
 	"app/handlers/products/images"
 	"app/handlers/quotes"
 	"app/handlers/welcome"
+	"app/models"
 )
 
 func Web(route *routing.Router, cfg *config.Config) {
@@ -69,11 +73,21 @@ func Web(route *routing.Router, cfg *config.Config) {
 	manage.Get("/quotes", quotes.Index).Name("quotes.index")
 	manage.Put("/quotes/{quote}", quotes.Update)
 
+	manage.Get("/analytics", analytics.Index).Name("analytics.index")
+
 	route.Get("/c/{token}", catalog.Show).Name("catalog.show")
 	route.Post("/c/{token}/unlock", catalog.Unlock).Name("catalog.unlock").
 		Middleware(middleware.ThrottlePerMinute(10))
 	route.Post("/c/{token}/quotes", buyerquotes.Store).Name("catalog.quotes.store").
 		Middleware(middleware.ThrottlePerMinute(10))
+	// The beacon runs without a session: StartSession ages flash data on
+	// every request, so a beacon landing between a quote POST and its
+	// redirect would consume the flashed WhatsApp receipt. Cookie
+	// encryption stays so the buyer-session and unlock cookies decrypt.
+	route.Post("/c/{token}/events", catalog.RecordEvent).Name("catalog.events.store").
+		Middleware(middleware.ThrottlePerMinute(120)).
+		Without(middleware.StartSession{}, middleware.ValidateCSRFToken{},
+			auth.Session[models.User]{}, inertia.Middleware{})
 
 	route.Fallback(func(*web.Request) *web.Response {
 		return web.Abort(http.StatusNotFound)

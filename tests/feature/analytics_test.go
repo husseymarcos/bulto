@@ -191,7 +191,9 @@ func TestRepCannotProbeAnotherRepsLinkThroughTheFilter(t *testing.T) {
 func TestAnalyticsHonorsDateRanges(t *testing.T) {
 	s := newAnalyticsSetup(t)
 	admin := s.client.ActingAs(s.admin.User)
-	today := time.Now().UTC().Truncate(24 * time.Hour)
+	// The handler reads dates in Buenos Aires time (UTC-3), so "today" must too.
+	now := time.Now().In(time.FixedZone("ART", -3*60*60))
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 
 	wide := fmt.Sprintf("?from=%s&to=%s",
 		today.AddDate(0, 0, -40).Format("2006-01-02"), today.Format("2006-01-02"))

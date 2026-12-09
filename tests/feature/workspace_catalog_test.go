@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"go.laravel.com/auth"
+	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
 
@@ -73,7 +74,7 @@ func TestTheDatabaseRejectsReferencesAcrossWorkspaces(t *testing.T) {
 	}
 	for name, create := range cases {
 		t.Run(name, func(t *testing.T) {
-			if err := create(); err == nil || !strings.Contains(err.Error(), "foreign key") {
+			if err := create(); db.FailureOf(err) != db.ForeignKeyViolation {
 				t.Fatalf("Create error = %v, want a foreign key violation", err)
 			}
 		})

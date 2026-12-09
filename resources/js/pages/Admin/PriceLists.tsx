@@ -1,5 +1,6 @@
 import { Form, Link } from '@inertiajs/react';
 import { AdminShell, DeleteRecord, Field, adminUrl, type Workspace } from '../../components/Admin';
+import { Button, Select, TextInput } from '../../components/ui';
 
 export type PriceList = {
     id: number;
@@ -69,7 +70,7 @@ export default function PriceLists({
                             <h2>{list ? 'Datos de la lista' : 'Nueva lista'}</h2>
                             <Field label="Nombre" error={errors.name}>
                                 {(input) => (
-                                    <input
+                                    <TextInput
                                         {...input}
                                         name="name"
                                         required
@@ -81,10 +82,10 @@ export default function PriceLists({
                             </Field>
                             <Field label="Moneda" error={errors.currency}>
                                 {(input) => (
-                                    <select {...input} name="currency" defaultValue={list?.currency ?? 'ARS'}>
+                                    <Select {...input} name="currency" defaultValue={list?.currency ?? 'ARS'}>
                                         <option value="ARS">ARS</option>
                                         <option value="USD">USD</option>
-                                    </select>
+                                    </Select>
                                 )}
                             </Field>
                             <label className="admin-toggle">
@@ -96,9 +97,9 @@ export default function PriceLists({
                                 Usar como lista predeterminada
                             </label>
                             <div className="admin-actions">
-                                <button className="admin-primary" type="submit" disabled={processing}>
+                                <Button variant="primary" type="submit" disabled={processing}>
                                     Guardar lista
-                                </button>
+                                </Button>
                                 {list && <Link href={`${url}/${list.id}/prices`}>Editar precios</Link>}
                             </div>
                         </>

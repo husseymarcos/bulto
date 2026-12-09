@@ -8,6 +8,7 @@ import {
     type Page,
     type Workspace,
 } from '../../components/Admin';
+import { Button, Select, TextInput } from '../../components/ui';
 
 type Member = {
     id: number;
@@ -81,20 +82,22 @@ export default function Members({
                                 <p className="admin-context">{member.user.email}</p>
                             ) : (
                                 <Field label="Correo de la cuenta" error={errors.email}>
-                                    {(input) => <input {...input} name="email" type="email" required maxLength={255} />}
+                                    {(input) => (
+                                        <TextInput {...input} name="email" type="email" required maxLength={255} />
+                                    )}
                                 </Field>
                             )}
                             <Field label="Rol" error={errors.role}>
                                 {(input) => (
-                                    <select {...input} name="role" defaultValue={member?.role ?? 'rep'}>
+                                    <Select {...input} name="role" defaultValue={member?.role ?? 'rep'}>
                                         <option value="rep">Vendedor</option>
                                         <option value="admin">Administrador</option>
-                                    </select>
+                                    </Select>
                                 )}
                             </Field>
                             <Field label="WhatsApp con código de país" error={errors.whatsapp_number}>
                                 {(input) => (
-                                    <input
+                                    <TextInput
                                         {...input}
                                         type="tel"
                                         name="whatsapp_number"
@@ -109,9 +112,9 @@ export default function Members({
                                 activo
                             </label>
                             <div className="admin-actions">
-                                <button className="admin-primary" type="submit" disabled={processing}>
+                                <Button variant="primary" type="submit" disabled={processing}>
                                     Guardar miembro
-                                </button>
+                                </Button>
                             </div>
                         </>
                     )}

@@ -1,6 +1,7 @@
 import { Form, Link } from '@inertiajs/react';
 import { AdminShell, Field, Pagination, adminUrl, type Page, type Workspace } from '../../components/Admin';
 import type { PriceList } from './PriceLists';
+import { Button, TextInput } from '../../components/ui';
 
 type Product = { id: number; name: string; sku: string };
 type TierPrice = { id: number; label: string; units_per_pack: number; unit_price_cents: string | null };
@@ -60,7 +61,7 @@ export default function Prices({
                                             error={errors.unit_price_cents}
                                         >
                                             {(input) => (
-                                                <input
+                                                <TextInput
                                                     {...input}
                                                     name="unit_price_cents"
                                                     inputMode="numeric"
@@ -71,13 +72,9 @@ export default function Prices({
                                                 />
                                             )}
                                         </Field>
-                                        <button
-                                            className="admin-secondary"
-                                            type="submit"
-                                            disabled={processing || !isDirty}
-                                        >
+                                        <Button variant="secondary" type="submit" disabled={processing || !isDirty}>
                                             Guardar
-                                        </button>
+                                        </Button>
                                     </>
                                 )}
                             </Form>

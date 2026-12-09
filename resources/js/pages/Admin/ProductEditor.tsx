@@ -2,6 +2,7 @@ import { Link, router, useForm } from '@inertiajs/react';
 import { useRef, type SubmitEvent } from 'react';
 import { AdminShell, DeleteRecord, Field, adminUrl, type Workspace } from '../../components/Admin';
 import { stockLabels } from './Products';
+import { Button, Select, Textarea, TextInput } from '../../components/ui';
 
 type Tier = { id: number; label: string; units_per_pack: number; min_packs: number };
 type CatalogProduct = {
@@ -87,7 +88,7 @@ export default function ProductEditor({
                     <div className="admin-fields">
                         <Field label="Nombre" error={errors.name}>
                             {(input) => (
-                                <input
+                                <TextInput
                                     {...input}
                                     required
                                     maxLength={255}
@@ -98,7 +99,7 @@ export default function ProductEditor({
                         </Field>
                         <Field label="SKU" error={errors.sku}>
                             {(input) => (
-                                <input
+                                <TextInput
                                     {...input}
                                     required
                                     maxLength={255}
@@ -109,7 +110,7 @@ export default function ProductEditor({
                         </Field>
                         <Field label="Categoría" error={errors.category_id}>
                             {(input) => (
-                                <select
+                                <Select
                                     {...input}
                                     value={data.category_id}
                                     onChange={(event) => setData('category_id', event.target.value)}
@@ -120,12 +121,12 @@ export default function ProductEditor({
                                             {category.name}
                                         </option>
                                     ))}
-                                </select>
+                                </Select>
                             )}
                         </Field>
                         <Field label="Stock" error={errors.stock_status}>
                             {(input) => (
-                                <select
+                                <Select
                                     {...input}
                                     value={data.stock_status}
                                     onChange={(event) => {
@@ -139,13 +140,13 @@ export default function ProductEditor({
                                             {label}
                                         </option>
                                     ))}
-                                </select>
+                                </Select>
                             )}
                         </Field>
                     </div>
                     <Field label="Descripción" error={errors.description}>
                         {(input) => (
-                            <textarea
+                            <Textarea
                                 {...input}
                                 rows={3}
                                 value={data.description}
@@ -174,7 +175,7 @@ export default function ProductEditor({
                             <legend className="sr-only">Presentación {index + 1}</legend>
                             <Field label="Presentación" error={errors[`tiers.${index}.label`]}>
                                 {(input) => (
-                                    <input
+                                    <TextInput
                                         {...input}
                                         required
                                         maxLength={255}
@@ -186,7 +187,7 @@ export default function ProductEditor({
                             </Field>
                             <Field label="Unidades por pack" error={errors[`tiers.${index}.units_per_pack`]}>
                                 {(input) => (
-                                    <input
+                                    <TextInput
                                         {...input}
                                         type="number"
                                         min={1}
@@ -199,7 +200,7 @@ export default function ProductEditor({
                             </Field>
                             <Field label="Mínimo de packs" error={errors[`tiers.${index}.min_packs`]}>
                                 {(input) => (
-                                    <input
+                                    <TextInput
                                         {...input}
                                         type="number"
                                         min={1}
@@ -210,9 +211,9 @@ export default function ProductEditor({
                                     />
                                 )}
                             </Field>
-                            <button
+                            <Button
                                 type="button"
-                                className="admin-danger"
+                                variant="danger"
                                 onClick={() => {
                                     if (
                                         tier.id &&
@@ -229,7 +230,7 @@ export default function ProductEditor({
                                 }}
                             >
                                 Quitar
-                            </button>
+                            </Button>
                             {errors[`tiers.${index}.id`] && (
                                 <p className="admin-error" role="alert">
                                     {errors[`tiers.${index}.id`]}
@@ -237,9 +238,9 @@ export default function ProductEditor({
                             )}
                         </fieldset>
                     ))}
-                    <button
+                    <Button
                         type="button"
-                        className="admin-secondary"
+                        variant="secondary"
                         onClick={() => {
                             const key = nextKey.current++;
                             setData('tiers', [
@@ -249,12 +250,12 @@ export default function ProductEditor({
                         }}
                     >
                         Agregar presentación
-                    </button>
+                    </Button>
                 </section>
                 <div className="admin-actions">
-                    <button className="admin-primary" type="submit" disabled={processing}>
+                    <Button variant="primary" type="submit" disabled={processing}>
                         Guardar producto
-                    </button>
+                    </Button>
                     <Link href={url}>Cancelar</Link>
                 </div>
             </form>
@@ -267,16 +268,16 @@ export default function ProductEditor({
                                 <figure key={image.id}>
                                     <img src={image.thumb_url} alt="" width={160} />
                                     <figcaption>
-                                        <button
+                                        <Button
                                             type="button"
-                                            className="admin-danger"
+                                            variant="danger"
                                             onClick={() => {
                                                 if (window.confirm('¿Eliminar esta foto del producto?'))
                                                     router.delete(`${url}/${product.id}/images/${image.id}`);
                                             }}
                                         >
                                             Eliminar
-                                        </button>
+                                        </Button>
                                     </figcaption>
                                 </figure>
                             ))}
@@ -303,13 +304,13 @@ export default function ProductEditor({
                                 />
                             )}
                         </Field>
-                        <button
-                            className="admin-secondary"
+                        <Button
+                            variant="secondary"
                             type="submit"
                             disabled={imageUpload.processing || !imageUpload.data.image}
                         >
                             Subir foto
-                        </button>
+                        </Button>
                     </form>
                     <p className="admin-muted">
                         La miniatura web optimizada se genera en segundo plano después de subir.

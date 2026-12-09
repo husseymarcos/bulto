@@ -33,6 +33,8 @@ export function DitherDragon() {
         if (!out || !scene) return;
 
         const dragon = new Image();
+        // In dev the sprite comes from the Vite origin; without CORS, Safari taints the canvas and getImageData throws.
+        dragon.crossOrigin = 'anonymous';
         dragon.src = dragonSrc;
         const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         const sparks = Array.from({ length: 40 }, () => ({

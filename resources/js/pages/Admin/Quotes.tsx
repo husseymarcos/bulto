@@ -1,6 +1,7 @@
 import { Form, Link } from '@inertiajs/react';
 import { AdminShell, Pagination, adminUrl, type Page, type Workspace } from '../../components/Admin';
 import { formatMoney } from '../../lib/money';
+import { Button, buttonClass, QuoteStatusBadge, Select } from '../../components/ui';
 
 type QuoteItem = {
     product_id: number;
@@ -71,7 +72,7 @@ export default function Quotes({
                         key={entry.value || 'all'}
                         href={entry.value ? `${url}?status=${entry.value}` : url}
                         aria-current={filter === entry.value ? 'page' : undefined}
-                        className={filter === entry.value ? 'admin-primary' : 'admin-secondary'}
+                        className={filter === entry.value ? buttonClass('primary') : buttonClass('secondary')}
                     >
                         {entry.label}
                     </Link>
@@ -93,9 +94,7 @@ export default function Quotes({
                                     <small>
                                         {quote.catalog_link?.title ?? 'Enlace'} · Vendedor:{' '}
                                         {quote.rep_member?.user?.name ?? '—'} ·{' '}
-                                        <span className={`admin-quote-status admin-quote-status-${quote.status}`}>
-                                            {statusLabels[quote.status]}
-                                        </span>
+                                        <QuoteStatusBadge status={quote.status} />
                                     </small>
                                     {quote.buyer_note && <small>Nota: {quote.buyer_note}</small>}
                                 </div>
@@ -124,16 +123,16 @@ export default function Quotes({
                                 {({ errors, processing }) => (
                                     <>
                                         <label htmlFor={`status-${quote.id}`}>Estado</label>
-                                        <select id={`status-${quote.id}`} name="status" defaultValue={quote.status}>
+                                        <Select id={`status-${quote.id}`} name="status" defaultValue={quote.status}>
                                             {Object.entries(statusLabels).map(([value, label]) => (
                                                 <option key={value} value={value}>
                                                     {label}
                                                 </option>
                                             ))}
-                                        </select>
-                                        <button type="submit" className="admin-secondary" disabled={processing}>
+                                        </Select>
+                                        <Button type="submit" variant="secondary" disabled={processing}>
                                             Guardar estado
-                                        </button>
+                                        </Button>
                                         {errors.status && (
                                             <p className="admin-error" role="alert">
                                                 {errors.status}

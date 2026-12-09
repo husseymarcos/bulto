@@ -9,6 +9,7 @@ import {
     type Page,
     type Workspace,
 } from '../../components/Admin';
+import { Button, buttonClass, Select, TextInput } from '../../components/ui';
 
 type PriceList = { id: number; name: string; currency: string; show_prices: boolean };
 type Product = { id: number; name: string; sku: string };
@@ -42,11 +43,11 @@ function ShareButtons({ token, title }: { token: string; title: string }) {
     };
     return (
         <span className="admin-actions">
-            <button className="admin-secondary" type="button" onClick={copy}>
+            <Button variant="secondary" type="button" onClick={copy}>
                 {copied ? '¡Copiado!' : 'Copiar enlace'}
-            </button>
+            </Button>
             <a
-                className="admin-secondary"
+                className={buttonClass('secondary')}
                 href={`https://wa.me/?text=${encodeURIComponent(`${title}: ${url}`)}`}
                 target="_blank"
                 rel="noreferrer"
@@ -54,7 +55,7 @@ function ShareButtons({ token, title }: { token: string; title: string }) {
                 Compartir por WhatsApp
             </a>
             {showUrl && (
-                <input
+                <TextInput
                     readOnly
                     value={url}
                     aria-label="Enlace del catálogo"
@@ -216,12 +217,18 @@ function LinkForm({
                     <h2>{link ? 'Editar enlace' : 'Nuevo enlace'}</h2>
                     <Field label="Título para el comprador" error={errors.title}>
                         {(input) => (
-                            <input {...input} name="title" required maxLength={255} defaultValue={link?.title ?? ''} />
+                            <TextInput
+                                {...input}
+                                name="title"
+                                required
+                                maxLength={255}
+                                defaultValue={link?.title ?? ''}
+                            />
                         )}
                     </Field>
                     <Field label="Cliente (opcional, solo interno)" error={errors.client_label}>
                         {(input) => (
-                            <input
+                            <TextInput
                                 {...input}
                                 name="client_label"
                                 maxLength={255}
@@ -232,7 +239,7 @@ function LinkForm({
                     </Field>
                     <Field label="Lista de precios" error={errors.price_list_id}>
                         {(input) => (
-                            <select
+                            <Select
                                 {...input}
                                 name="price_list_id"
                                 required
@@ -243,12 +250,12 @@ function LinkForm({
                                         {list.name} ({list.currency})
                                     </option>
                                 ))}
-                            </select>
+                            </Select>
                         )}
                     </Field>
                     <Field label="Tipo de catálogo">
                         {(input) => (
-                            <select
+                            <Select
                                 {...input}
                                 name="scope"
                                 value={scope}
@@ -256,7 +263,7 @@ function LinkForm({
                             >
                                 <option value="full">Catálogo completo</option>
                                 <option value="curated">Selección de productos</option>
-                            </select>
+                            </Select>
                         )}
                     </Field>
                     {scope === 'curated' && (
@@ -284,7 +291,7 @@ function LinkForm({
                         error={errors.pin}
                     >
                         {(input) => (
-                            <input
+                            <TextInput
                                 {...input}
                                 name="pin"
                                 type="password"
@@ -301,7 +308,7 @@ function LinkForm({
                     )}
                     <Field label="Vencimiento (opcional)" error={errors.expires_at}>
                         {(input) => (
-                            <input
+                            <TextInput
                                 {...input}
                                 name="expires_at"
                                 type="datetime-local"
@@ -313,9 +320,9 @@ function LinkForm({
                         <input type="checkbox" name="active" defaultChecked={link?.active ?? true} /> Enlace activo
                     </label>
                     <div className="admin-actions">
-                        <button className="admin-primary" type="submit" disabled={processing}>
+                        <Button variant="primary" type="submit" disabled={processing}>
                             Guardar enlace
-                        </button>
+                        </Button>
                     </div>
                 </>
             )}

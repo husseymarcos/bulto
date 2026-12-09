@@ -106,17 +106,14 @@ export default function Dashboard({
 }
 
 function Card({ children, className = '' }: { children: ReactNode; className?: string }) {
-    return (
-        <section className={`min-w-0 rounded-2xl border border-white/5 bg-neutral-900 p-5 sm:p-6 ${className}`}>
-            {children}
-        </section>
-    );
+    return <section className={`gloss min-w-0 rounded-xl bg-neutral-900 p-5 sm:p-6 ${className}`}>{children}</section>;
 }
 
 function Delta({ value, suffix = '' }: { value: number | null; suffix?: string }) {
     if (value === null) {
         return (
-            <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-300">
+            <span className="gloss inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-neutral-200">
+                <span className="size-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_var(--color-emerald-400)]" />
                 Nuevo{suffix}
             </span>
         );
@@ -292,7 +289,7 @@ function RevenueCard({ revenue }: { revenue: Revenue }) {
                                     }}
                                 />
                                 <div
-                                    className="pointer-events-none absolute top-2 z-10 rounded-xl border border-white/10 bg-neutral-800/95 px-3 py-2 text-xs shadow-xl"
+                                    className="gloss-raised pointer-events-none absolute top-2 z-10 rounded-lg px-3 py-2 text-xs"
                                     style={
                                         shown > points.length / 2
                                             ? { right: `${100 - (x(shown) / width) * 100}%`, marginRight: 12 }
@@ -424,7 +421,7 @@ function QuotesCard({
             ) : (
                 <ul className="mt-4 grid grid-cols-2 gap-3">
                     {current.rows.map((row, i) => (
-                        <li key={`${i}-${row.label}`} className="min-w-0 rounded-xl border border-white/10 p-4">
+                        <li key={`${i}-${row.label}`} className="gloss min-w-0 rounded-lg p-4">
                             <span className={`mb-3 block h-1 w-6 rounded-full ${shades[i % shades.length]}`} />
                             <p className="truncate text-sm text-neutral-400">{row.label}</p>
                             <p className="mt-1 text-2xl font-semibold text-white tabular-nums">

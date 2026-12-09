@@ -47,7 +47,7 @@ export default function Login() {
                 ¿No tenés cuenta?{' '}
                 <Link
                     href="/register"
-                    className="font-medium text-white underline underline-offset-4 hover:text-emerald-300"
+                    className="font-medium text-white underline underline-offset-4 hover:text-neutral-300"
                 >
                     Crear cuenta
                 </Link>

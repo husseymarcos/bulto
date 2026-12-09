@@ -162,15 +162,14 @@ export function SegmentedControl<T extends string>({
     onChange: (value: T) => void;
 }) {
     return (
-        <div role="radiogroup" aria-label={label} className="gloss-inset inline-flex gap-0.5 rounded-[10px] p-[3px]">
+        <div role="group" aria-label={label} className="gloss-inset inline-flex gap-0.5 rounded-[10px] p-[3px]">
             {options.map((option) => {
                 const on = option.value === value;
                 return (
                     <button
                         key={option.value}
                         type="button"
-                        role="radio"
-                        aria-checked={on}
+                        aria-pressed={on}
                         onClick={() => onChange(option.value)}
                         className={`inline-flex h-7 cursor-pointer items-center gap-2 rounded-[7px] px-3 text-sm transition ${focus} ${
                             on ? 'gloss-raised text-white' : 'text-neutral-400 hover:text-neutral-100'

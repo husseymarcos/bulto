@@ -56,7 +56,7 @@
     .admin-main :focus-visible {
         @apply outline-2 outline-offset-2 outline-emerald-400;
     }
-    .admin-main input:focus-visible,
+    .admin-main input:not([type='checkbox']):focus-visible,
     .admin-main select:focus-visible,
     .admin-main textarea:focus-visible {
         @apply outline-none;

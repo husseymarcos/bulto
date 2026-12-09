@@ -23,13 +23,9 @@ export function AuthLayout({ title, subtitle, children }: { title: string; subti
                     <p className="mt-2 text-center text-sm text-neutral-400">{subtitle}</p>
                     <div className="mt-8">{children}</div>
                 </main>
-                <footer className="text-center text-xs text-neutral-600">Bulto · Catálogos mayoristas privados</footer>
             </div>
             <aside className="relative hidden flex-1 overflow-hidden border-l border-white/5 bg-[#030a06] lg:block">
                 <DitherDragon />
-                <p className="absolute top-6 right-6 left-6 font-mono text-[11px] tracking-[0.2em] text-emerald-300/70 uppercase">
-                    Unidad · Caja · Bulto
-                </p>
             </aside>
         </div>
     );
@@ -50,11 +46,11 @@ export function AuthInput({
                 id={id}
                 aria-invalid={error ? true : undefined}
                 aria-describedby={error ? `${id}-error` : undefined}
-                className="h-11 rounded-full border border-white/10 bg-neutral-900 px-4 text-sm text-white placeholder:text-neutral-600 focus:border-emerald-400/60 focus:ring-2 focus:ring-emerald-400/20 focus:outline-none aria-invalid:border-red-400/70"
+                className="gloss-inset h-10 rounded-lg bg-neutral-950 px-3 text-sm text-white transition placeholder:text-neutral-600 focus:shadow-[inset_0_0_0_1px_var(--color-emerald-400)] focus:outline-none aria-invalid:shadow-[inset_0_0_0_1px_var(--color-red-400)]"
                 {...input}
             />
             {error && (
-                <p id={`${id}-error`} className="px-4 text-xs text-red-400">
+                <p id={`${id}-error`} className="px-1 text-xs text-red-400">
                     {error}
                 </p>
             )}
@@ -67,7 +63,7 @@ export function AuthSubmit({ processing, children }: { processing: boolean; chil
         <button
             type="submit"
             disabled={processing}
-            className="mt-2 h-11 rounded-full bg-white text-sm font-semibold text-neutral-950 transition hover:bg-emerald-200 disabled:opacity-60"
+            className="gloss-light mt-2 h-10 cursor-pointer rounded-lg text-sm font-medium text-neutral-950 transition hover:brightness-95 active:translate-y-px disabled:opacity-60"
         >
             {children}
         </button>

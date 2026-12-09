@@ -1,6 +1,7 @@
 import { useForm } from '@inertiajs/react';
 import type { SubmitEvent } from 'react';
 import { AdminShell, Field, adminUrl, type Page, type Workspace } from '../../components/Admin';
+import { Button, Select } from '../../components/ui';
 
 type PriceList = { id: number; name: string; currency: string };
 type RowError = { row: number; sku?: string; message: string };
@@ -59,7 +60,7 @@ export default function Import({
                         </Field>
                         <Field label="Lista de precios destino" error={errors.price_list_id}>
                             {(input) => (
-                                <select
+                                <Select
                                     {...input}
                                     required
                                     value={data.price_list_id}
@@ -71,15 +72,15 @@ export default function Import({
                                             {list.name} ({list.currency})
                                         </option>
                                     ))}
-                                </select>
+                                </Select>
                             )}
                         </Field>
                     </div>
                 </section>
                 <div className="admin-actions">
-                    <button className="admin-primary" type="submit" disabled={processing || !data.file}>
+                    <Button variant="primary" type="submit" disabled={processing || !data.file}>
                         Importar
-                    </button>
+                    </Button>
                 </div>
             </form>
             <section className="admin-panel" aria-labelledby="import-history">

@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import bultoIcon from '../../images/bulto-icon.webp';
+import { Button } from './ui';
 
 export type Workspace = { id: number; name: string };
 
@@ -113,16 +114,17 @@ export function AdminShell({
             />
 
             <div className="min-w-0 flex-1 lg:py-2 lg:pr-2">
-                <main className="admin-main min-h-full bg-neutral-900/60 px-4 py-6 sm:px-6 lg:rounded-2xl lg:border lg:border-white/5 lg:px-8">
+                <main className="admin-main min-h-full bg-neutral-900/60 px-4 py-6 sm:px-6 lg:gloss lg:rounded-xl lg:px-8">
                     <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
                         <h1 className="text-xl font-semibold tracking-tight text-white">{title}</h1>
                         {action}
                     </div>
                     {status && (
                         <p
-                            className="mb-4 rounded-xl border border-emerald-500/20 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-200"
+                            className="gloss mb-4 flex items-center gap-2.5 rounded-lg px-4 py-3 text-sm text-neutral-200"
                             role="status"
                         >
+                            <span className="size-1.5 shrink-0 rounded-full bg-emerald-400 shadow-[0_0_6px_var(--color-emerald-400)]" />
                             {status}
                         </p>
                     )}
@@ -217,7 +219,7 @@ function Sidebar({
             </div>
 
             {workspace && !narrow && (
-                <label className="flex items-center gap-2 rounded-xl border border-white/5 bg-neutral-900 px-3 py-2 text-sm text-neutral-400 focus-within:border-white/20">
+                <label className="gloss-inset flex h-9 items-center gap-2 rounded-lg px-3 text-sm text-neutral-500 focus-within:shadow-[inset_0_0_0_1px_var(--color-emerald-400)]">
                     <Search className="size-4 shrink-0" />
                     <input
                         ref={search}
@@ -227,7 +229,7 @@ function Sidebar({
                         aria-label="Buscar sección"
                         className="min-w-0 flex-1 bg-transparent text-neutral-100 placeholder:text-neutral-500 focus:outline-none"
                     />
-                    <kbd className="rounded-md border border-white/10 px-1.5 text-[11px] text-neutral-500">⌘K</kbd>
+                    <kbd className="gloss rounded-[5px] px-1.5 font-mono text-[11px] text-neutral-400">⌘K</kbd>
                 </label>
             )}
 
@@ -247,9 +249,9 @@ function Sidebar({
                                     onClick={onClose}
                                     aria-current={current ? 'page' : undefined}
                                     title={narrow ? label : undefined}
-                                    className={`flex items-center gap-3 rounded-xl px-3 py-2 text-sm transition-colors ${
+                                    className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${
                                         current
-                                            ? 'bg-neutral-800/80 text-white'
+                                            ? 'gloss-raised text-white'
                                             : 'text-neutral-400 hover:bg-white/5 hover:text-neutral-100'
                                     }`}
                                 >
@@ -269,9 +271,9 @@ function Sidebar({
                         onClick={onClose}
                         aria-current={!workspace ? 'page' : undefined}
                         title={narrow ? 'Espacios de trabajo' : undefined}
-                        className={`flex items-center gap-3 rounded-xl px-3 py-2 text-sm ${
+                        className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm ${
                             !workspace
-                                ? 'bg-neutral-800/80 text-white'
+                                ? 'gloss-raised text-white'
                                 : 'text-neutral-400 hover:bg-white/5 hover:text-neutral-100'
                         }`}
                     >
@@ -282,7 +284,7 @@ function Sidebar({
             </nav>
 
             {workspace && !narrow && (
-                <div className="rounded-2xl border border-white/5 bg-neutral-900 p-4">
+                <div className="gloss rounded-xl bg-neutral-900 p-4">
                     <p className="mb-3 text-xs font-medium text-neutral-500">Accesos rápidos</p>
                     <ul className="grid gap-2 border-l border-white/10 pl-3 text-sm">
                         {isAdmin && (
@@ -310,9 +312,9 @@ function Sidebar({
 
             {auth?.user && (
                 <div
-                    className={`flex items-center gap-3 rounded-xl border border-white/5 bg-neutral-900 p-2.5 ${narrow ? 'lg:flex-col' : ''}`}
+                    className={`gloss flex items-center gap-3 rounded-xl bg-neutral-900 p-2.5 ${narrow ? 'lg:flex-col' : ''}`}
                 >
-                    <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-emerald-500/15 text-sm font-semibold text-emerald-300">
+                    <span className="gloss-raised grid size-9 shrink-0 place-items-center rounded-lg text-sm font-semibold text-neutral-100">
                         {initials(auth.user.name)}
                     </span>
                     {!narrow && (
@@ -401,9 +403,9 @@ export function DeleteRecord({ url, label, message }: { url: string; label: stri
         >
             {({ errors, processing }) => (
                 <>
-                    <button className="admin-danger" type="submit" disabled={processing}>
+                    <Button variant="danger" type="submit" disabled={processing}>
                         {label}
-                    </button>
+                    </Button>
                     {errors.delete && (
                         <p className="admin-error" role="alert">
                             {errors.delete}

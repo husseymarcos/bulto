@@ -1,5 +1,6 @@
 import { Form, Link } from '@inertiajs/react';
 import { AdminShell, adminUrl, type Workspace } from '../../components/Admin';
+import { Button, buttonClass, Select, TextInput } from '../../components/ui';
 
 type Totals = {
     opens: number;
@@ -158,7 +159,7 @@ export default function Analytics({
                                 key={preset.days}
                                 href={`${url}?${withLink(params)}`}
                                 aria-current={spanDays === preset.days ? 'page' : undefined}
-                                className={spanDays === preset.days ? 'admin-primary' : 'admin-secondary'}
+                                className={spanDays === preset.days ? buttonClass('primary') : buttonClass('secondary')}
                             >
                                 {preset.label}
                             </Link>
@@ -168,7 +169,7 @@ export default function Analytics({
                 <Form action={url} method="get" className="admin-actions analytics-range">
                     <div className="admin-field">
                         <label htmlFor="analytics-from">Desde</label>
-                        <input
+                        <TextInput
                             id="analytics-from"
                             name="from"
                             type="date"
@@ -184,7 +185,7 @@ export default function Analytics({
                     </div>
                     <div className="admin-field">
                         <label htmlFor="analytics-to">Hasta</label>
-                        <input
+                        <TextInput
                             id="analytics-to"
                             name="to"
                             type="date"
@@ -200,7 +201,7 @@ export default function Analytics({
                     </div>
                     <div className="admin-field">
                         <label htmlFor="analytics-link">Enlace</label>
-                        <select id="analytics-link" name="link_id" defaultValue={link_id}>
+                        <Select id="analytics-link" name="link_id" defaultValue={link_id}>
                             <option value={0}>Todos los enlaces</option>
                             {links.map((link) => (
                                 <option key={link.id} value={link.id}>
@@ -208,11 +209,11 @@ export default function Analytics({
                                     {link.client_label ? ` · ${link.client_label}` : ''}
                                 </option>
                             ))}
-                        </select>
+                        </Select>
                     </div>
-                    <button type="submit" className="admin-primary">
+                    <Button type="submit" variant="primary">
                         Aplicar
-                    </button>
+                    </Button>
                 </Form>
             </div>
 

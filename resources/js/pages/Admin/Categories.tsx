@@ -1,5 +1,6 @@
 import { Form, Link } from '@inertiajs/react';
 import { AdminShell, DeleteRecord, Field, adminUrl, type Workspace } from '../../components/Admin';
+import { Button, TextInput } from '../../components/ui';
 
 type Category = { id: number; name: string; slug: string };
 
@@ -51,7 +52,7 @@ export default function Categories({
                             <h2>{category ? 'Datos de la categoría' : 'Nueva categoría'}</h2>
                             <Field label="Nombre" error={errors.name}>
                                 {(input) => (
-                                    <input
+                                    <TextInput
                                         {...input}
                                         name="name"
                                         required
@@ -62,7 +63,7 @@ export default function Categories({
                             </Field>
                             <Field label="Identificador" error={errors.slug}>
                                 {(input) => (
-                                    <input
+                                    <TextInput
                                         {...input}
                                         name="slug"
                                         required
@@ -73,9 +74,9 @@ export default function Categories({
                                 )}
                             </Field>
                             <div className="admin-actions">
-                                <button className="admin-primary" type="submit" disabled={processing}>
+                                <Button variant="primary" type="submit" disabled={processing}>
                                     Guardar categoría
-                                </button>
+                                </Button>
                             </div>
                         </>
                     )}

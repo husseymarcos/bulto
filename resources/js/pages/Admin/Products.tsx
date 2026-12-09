@@ -1,5 +1,6 @@
 import { Link } from '@inertiajs/react';
 import { AdminShell, Pagination, adminUrl, type Page, type Workspace } from '../../components/Admin';
+import { buttonClass } from '../../components/ui';
 
 export const stockLabels = {
     in_stock: 'En stock',
@@ -24,7 +25,7 @@ export default function Products({ workspace, products }: { workspace: Workspace
             section="products"
             title="Productos"
             action={
-                <Link className="admin-primary" href={`${url}/create`}>
+                <Link className={buttonClass('primary')} href={`${url}/create`}>
                     Nuevo producto
                 </Link>
             }

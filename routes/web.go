@@ -15,6 +15,7 @@ import (
 	"app/handlers/catalog"
 	buyerquotes "app/handlers/catalog/quotes"
 	"app/handlers/dashboard"
+	"app/handlers/designsystem"
 	"app/handlers/imports"
 	"app/handlers/links"
 	"app/handlers/members"
@@ -42,6 +43,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 
 	route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
 		route.Get("/admin", admin.Index).Name("dashboard")
+		route.Get("/admin/ui", designsystem.Show).Name("design-system")
 		route.Post("/logout", sessions.Destroy).Name("logout")
 
 		manage := route.Prefix("/admin/{workspace}").Name("admin.")

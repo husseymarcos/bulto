@@ -21,7 +21,7 @@ boards is direction only; final mascot art needs a professional redraw
   checked 2026-12-08; $44/yr renewal accepted — if Bulto is still in
   use after year one, the renewal is a success cost). Deployment
   direction: Kamal on the already-owned VPS (web + worker roles,
-  Postgres accessory TBD in the deployment round).
+  SQLite database file on a persistent volume, no database accessory).
 - **Audience order:** wholesaler owners/admins first, sales reps second,
   end buyers third (trust-clean, no decoration).
 - **Language:** neutral Latin American Spanish in the product

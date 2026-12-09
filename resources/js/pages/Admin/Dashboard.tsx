@@ -41,8 +41,8 @@ function compactMoney(cents: number, currency: string) {
     return `${prefix}${Math.round(value)}`;
 }
 
-function change(current: number, previous: number) {
-    if (previous === 0) return current === 0 ? 0 : 100;
+function change(current: number, previous: number): number | null {
+    if (previous === 0) return current === 0 ? 0 : null;
     return Math.round(((current - previous) / previous) * 1000) / 10;
 }
 
@@ -113,7 +113,14 @@ function Card({ children, className = '' }: { children: ReactNode; className?: s
     );
 }
 
-function Delta({ value, suffix = '' }: { value: number; suffix?: string }) {
+function Delta({ value, suffix = '' }: { value: number | null; suffix?: string }) {
+    if (value === null) {
+        return (
+            <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-300">
+                Nuevo{suffix}
+            </span>
+        );
+    }
     const up = value >= 0;
     const Icon = up ? ArrowUp : ArrowDown;
     return (
@@ -162,7 +169,7 @@ function StatCard({
                         {diff >= 0 ? '+' : '−'}
                         {format(Math.abs(diff))}
                     </span>{' '}
-                    vs semana anterior
+                    vs 7 días anteriores
                 </span>
             </p>
         </Card>
@@ -404,7 +411,7 @@ function QuotesCard({
                     {current.rows.map((row, i) =>
                         row.quotes > 0 ? (
                             <span
-                                key={row.label}
+                                key={`${i}-${row.label}`}
                                 className={`rounded-full ${shades[i % shades.length]}`}
                                 style={{ flexGrow: row.quotes }}
                             />
@@ -417,7 +424,7 @@ function QuotesCard({
             ) : (
                 <ul className="mt-4 grid grid-cols-2 gap-3">
                     {current.rows.map((row, i) => (
-                        <li key={row.label} className="min-w-0 rounded-xl border border-white/10 p-4">
+                        <li key={`${i}-${row.label}`} className="min-w-0 rounded-xl border border-white/10 p-4">
                             <span className={`mb-3 block h-1 w-6 rounded-full ${shades[i % shades.length]}`} />
                             <p className="truncate text-sm text-neutral-400">{row.label}</p>
                             <p className="mt-1 text-2xl font-semibold text-white tabular-nums">

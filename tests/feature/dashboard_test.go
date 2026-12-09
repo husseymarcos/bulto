@@ -34,6 +34,7 @@ func TestDashboardComparesThisWeekAndScopesRepsToTheirQuotes(t *testing.T) {
 	quote(repLink, 30_000, models.QuoteClosed, now.AddDate(0, 0, -2))
 	quote(otherLink, 50_000, models.QuoteContacted, now.AddDate(0, 0, -1))
 	quote(otherLink, 20_000, models.QuoteNew, now.AddDate(0, 0, -10))
+	quote(repLink, 0, models.QuoteNew, now.Add(-2*time.Hour))
 	for i := range 4 {
 		event := models.CatalogEvent{
 			WorkspaceID: s.workspace.ID, CatalogLinkID: repLink.ID, EventType: models.EventLinkOpen,
@@ -46,21 +47,33 @@ func TestDashboardComparesThisWeekAndScopesRepsToTheirQuotes(t *testing.T) {
 	}
 
 	s.client.ActingAs(s.admin.User).Get(s.base).AssertOK().AssertInertia("Admin/Dashboard").
-		AssertProp("kpis.quotes.current", 3).
+		AssertProp("kpis.quotes.current", 4).
 		AssertProp("kpis.quotes.previous", 1).
-		AssertProp("kpis.conversion.current", 75).
+		AssertProp("kpis.conversion.current", 100).
 		AssertProp("kpis.average.current", 30_000).
 		AssertProp("revenue.total_cents", 110_000).
-		AssertProp("statuses.0.quotes", 2).
+		AssertProp("statuses.0.quotes", 3).
 		AssertProp("statuses.1.quotes", 1).
 		AssertProp("statuses.2.quotes", 1)
 
 	s.repClient().Get(s.base).AssertOK().
 		AssertProp("member_role", "rep").
-		AssertProp("kpis.quotes.current", 2).
-		AssertProp("kpis.conversion.current", 50).
+		AssertProp("kpis.quotes.current", 3).
+		AssertProp("kpis.conversion.current", 75).
+		AssertProp("kpis.average.current", 20_000).
 		AssertProp("revenue.total_cents", 40_000).
-		AssertProp("by_link.0.quotes", 2)
+		AssertProp("by_link.0.quotes", 3)
+
+	for i := range 6 {
+		quote(s.createLink(t, func(link *models.CatalogLink) {
+			link.Token = fmt.Sprintf("extra-%d", i)
+			link.Title = fmt.Sprintf("Extra %d", i)
+		}), 1_000, models.QuoteNew, now.Add(-time.Hour))
+	}
+	s.repClient().Get(s.base).AssertOK().
+		AssertProp("by_link.0.quotes", 3).
+		AssertProp("by_link.3.label", "Otros").
+		AssertProp("by_link.3.quotes", 4)
 
 	stranger := s.client.Create(factories.WorkspaceMember)
 	s.client.ActingAs(stranger.User).Get(s.base).AssertNotFound()

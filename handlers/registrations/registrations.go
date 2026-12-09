@@ -58,7 +58,7 @@ func Store(r *web.Request) *web.Response {
 		}
 		workspace = models.Workspace{
 			Name:            form.Company,
-			Slug:            str.Slug(str.ASCII(form.Company)) + "-" + strings.ToLower(str.Random(6)),
+			Slug:            slugPrefix(form.Company) + "-" + strings.ToLower(str.Random(6)),
 			DefaultCurrency: models.ARS,
 		}
 		if err := model.Create(ctx, &workspace); err != nil {
@@ -78,4 +78,12 @@ func Store(r *web.Request) *web.Response {
 	}
 
 	return web.RedirectRoute("admin.dashboard", "workspace", workspace.ID)
+}
+
+func slugPrefix(company string) string {
+	slug := str.Slug(str.ASCII(company))
+	if len(slug) > 200 {
+		slug = strings.TrimRight(slug[:200], "-")
+	}
+	return slug
 }

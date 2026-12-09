@@ -132,7 +132,7 @@ func Show(r *web.Request) *web.Response {
 		if !at.Before(tomorrow) {
 			continue
 		}
-		sameCurrency := quote.Currency == workspace.DefaultCurrency
+		sameCurrency := quote.Currency == workspace.DefaultCurrency && quote.TotalCents > 0
 
 		switch {
 		case !at.Before(weekAgo):
@@ -212,7 +212,7 @@ func percent(part, whole int64) int64 {
 	if whole == 0 {
 		return 0
 	}
-	return min(part*100/whole, 100)
+	return part * 100 / whole
 }
 
 func average(total, count int64) int64 {
@@ -238,7 +238,11 @@ func top(counts map[int64]int64, names map[int64]string) []share {
 		return out[i].Label < out[j].Label
 	})
 	if len(out) > breakdownSize {
-		out = out[:breakdownSize]
+		rest := share{Label: "Otros"}
+		for _, row := range out[breakdownSize-1:] {
+			rest.Quotes += row.Quotes
+		}
+		out = append(out[:breakdownSize-1], rest)
 	}
 	return out
 }

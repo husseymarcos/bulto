@@ -180,7 +180,7 @@ func TestAdminCatalogDeniesRepsAndCrossWorkspaceReferences(t *testing.T) {
 		repClient.PostJSON(base+"/"+resource, map[string]any{}).AssertForbidden()
 	}
 	repClient.Get(fmt.Sprintf("/admin/%d/products", otherCategory.WorkspaceID)).AssertNotFound()
-	client.NewBrowser().Get(base + "/products").AssertForbidden()
+	client.NewBrowser().Get(base + "/products").AssertRedirect("/login")
 	client.Get(fmt.Sprintf("/admin/%d/products", otherCategory.WorkspaceID)).AssertNotFound()
 	client.Get(otherProductURL + "/edit").AssertNotFound()
 	client.PutJSON(otherProductURL, map[string]any{}).AssertNotFound()

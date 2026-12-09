@@ -25,6 +25,10 @@ func Index(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	if len(memberships) == 1 {
+		return web.RedirectRoute("admin.dashboard", "workspace", memberships[0].WorkspaceID)
+	}
+
 	workspaces := make([]models.Workspace, 0, len(memberships))
 	for _, membership := range memberships {
 		if membership.Workspace != nil {

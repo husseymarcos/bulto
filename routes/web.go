@@ -14,6 +14,7 @@ import (
 	"app/handlers/analytics"
 	"app/handlers/catalog"
 	buyerquotes "app/handlers/catalog/quotes"
+	"app/handlers/dashboard"
 	"app/handlers/imports"
 	"app/handlers/links"
 	"app/handlers/members"
@@ -23,57 +24,71 @@ import (
 	"app/handlers/products/categories"
 	"app/handlers/products/images"
 	"app/handlers/quotes"
+	"app/handlers/registrations"
+	"app/handlers/sessions"
 	"app/handlers/welcome"
 	"app/models"
 )
 
 func Web(route *routing.Router, cfg *config.Config) {
 	route.Get("/", welcome.Show)
-	route.Get("/admin", admin.Index).Name("admin.index")
 
-	manage := route.Prefix("/admin/{workspace}").Name("admin.")
-	manage.Get("/products", products.Index).Name("products.index")
-	manage.Get("/products/create", products.Create)
-	manage.Post("/products", products.Store)
-	manage.Get("/products/{product}/edit", products.Edit).Name("products.edit")
-	manage.Put("/products/{product}", products.Update)
-	manage.Delete("/products/{product}", products.Destroy)
-	manage.Post("/products/{product}/images", images.Store)
-	manage.Delete("/products/{product}/images/{image}", images.Destroy)
+	route.Middleware(auth.RedirectIfAuthenticated{}).Group(func(route *routing.Router) {
+		route.Get("/login", sessions.Create).Name("login")
+		route.Post("/login", sessions.Store).Middleware(middleware.ThrottlePerMinute(20))
+		route.Get("/register", registrations.Create).Name("register")
+		route.Post("/register", registrations.Store).Middleware(middleware.ThrottlePerMinute(10))
+	})
 
-	manage.Get("/categories", categories.Index).Name("categories.index")
-	manage.Post("/categories", categories.Store)
-	manage.Get("/categories/{category}/edit", categories.Edit)
-	manage.Put("/categories/{category}", categories.Update)
-	manage.Delete("/categories/{category}", categories.Destroy)
+	route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
+		route.Get("/admin", admin.Index).Name("dashboard")
+		route.Post("/logout", sessions.Destroy).Name("logout")
 
-	manage.Get("/price-lists", pricelists.Index).Name("price-lists.index")
-	manage.Post("/price-lists", pricelists.Store)
-	manage.Get("/price-lists/{list}/edit", pricelists.Edit)
-	manage.Put("/price-lists/{list}", pricelists.Update)
-	manage.Delete("/price-lists/{list}", pricelists.Destroy)
-	manage.Get("/price-lists/{list}/prices", prices.Index).Name("prices.index")
-	manage.Put("/price-lists/{list}/prices/{tier}", prices.Update)
+		manage := route.Prefix("/admin/{workspace}").Name("admin.")
+		manage.Get("", dashboard.Show).Name("dashboard")
+		manage.Get("/products", products.Index).Name("products.index")
+		manage.Get("/products/create", products.Create)
+		manage.Post("/products", products.Store)
+		manage.Get("/products/{product}/edit", products.Edit).Name("products.edit")
+		manage.Put("/products/{product}", products.Update)
+		manage.Delete("/products/{product}", products.Destroy)
+		manage.Post("/products/{product}/images", images.Store)
+		manage.Delete("/products/{product}/images/{image}", images.Destroy)
 
-	manage.Get("/members", members.Index).Name("members.index")
-	manage.Post("/members", members.Store)
-	manage.Get("/members/{member}/edit", members.Edit)
-	manage.Put("/members/{member}", members.Update)
-	manage.Delete("/members/{member}", members.Destroy)
+		manage.Get("/categories", categories.Index).Name("categories.index")
+		manage.Post("/categories", categories.Store)
+		manage.Get("/categories/{category}/edit", categories.Edit)
+		manage.Put("/categories/{category}", categories.Update)
+		manage.Delete("/categories/{category}", categories.Destroy)
 
-	manage.Get("/imports", imports.Index).Name("imports.index")
-	manage.Post("/imports", imports.Store)
+		manage.Get("/price-lists", pricelists.Index).Name("price-lists.index")
+		manage.Post("/price-lists", pricelists.Store)
+		manage.Get("/price-lists/{list}/edit", pricelists.Edit)
+		manage.Put("/price-lists/{list}", pricelists.Update)
+		manage.Delete("/price-lists/{list}", pricelists.Destroy)
+		manage.Get("/price-lists/{list}/prices", prices.Index).Name("prices.index")
+		manage.Put("/price-lists/{list}/prices/{tier}", prices.Update)
 
-	manage.Get("/links", links.Index).Name("links.index")
-	manage.Post("/links", links.Store)
-	manage.Get("/links/{link}/edit", links.Edit)
-	manage.Put("/links/{link}", links.Update)
-	manage.Delete("/links/{link}", links.Destroy)
+		manage.Get("/members", members.Index).Name("members.index")
+		manage.Post("/members", members.Store)
+		manage.Get("/members/{member}/edit", members.Edit)
+		manage.Put("/members/{member}", members.Update)
+		manage.Delete("/members/{member}", members.Destroy)
 
-	manage.Get("/quotes", quotes.Index).Name("quotes.index")
-	manage.Put("/quotes/{quote}", quotes.Update)
+		manage.Get("/imports", imports.Index).Name("imports.index")
+		manage.Post("/imports", imports.Store)
 
-	manage.Get("/analytics", analytics.Index).Name("analytics.index")
+		manage.Get("/links", links.Index).Name("links.index")
+		manage.Post("/links", links.Store)
+		manage.Get("/links/{link}/edit", links.Edit)
+		manage.Put("/links/{link}", links.Update)
+		manage.Delete("/links/{link}", links.Destroy)
+
+		manage.Get("/quotes", quotes.Index).Name("quotes.index")
+		manage.Put("/quotes/{quote}", quotes.Update)
+
+		manage.Get("/analytics", analytics.Index).Name("analytics.index")
+	})
 
 	route.Get("/c/{token}", catalog.Show).Name("catalog.show")
 	route.Post("/c/{token}/unlock", catalog.Unlock).Name("catalog.unlock").

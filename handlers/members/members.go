@@ -168,7 +168,7 @@ func memberRedirect(r *web.Request, workspace models.Workspace, message string) 
 		return web.Fail(err)
 	}
 	if !allowed {
-		return web.RedirectRoute("admin.index").With("status", message)
+		return web.RedirectRoute("dashboard").With("status", message)
 	}
 	return web.RedirectRoute("admin.members.index", "workspace", workspace.ID).With("status", message)
 }

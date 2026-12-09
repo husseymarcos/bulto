@@ -277,7 +277,8 @@ func scopeLinks(links []models.CatalogLink, linkID int64) ([]int64, []models.Cat
 	return []int64{}, []models.CatalogLink{}
 }
 
-func rangeLocation() *time.Location {
+// Location is the calendar timezone dashboards bucket days in.
+func Location() *time.Location {
 	if loc, err := time.LoadLocation(rangeTimeZone); err == nil {
 		return loc
 	}
@@ -288,7 +289,7 @@ func rangeLocation() *time.Location {
 }
 
 func parseRange(f filters) (dateRange, error) {
-	loc := rangeLocation()
+	loc := Location()
 	now := time.Now().In(loc)
 	to := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
 	if strings.TrimSpace(f.To) != "" {

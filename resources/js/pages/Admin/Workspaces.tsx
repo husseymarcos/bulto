@@ -17,9 +17,7 @@ export default function Workspaces({ memberships }: { memberships?: Membership[]
                                 <strong>{workspace.name}</strong>
                                 <small>{role === 'admin' ? 'Administrador' : 'Vendedor'}</small>
                             </span>
-                            <Link href={adminUrl(workspace, role === 'admin' ? 'products' : 'links')}>
-                                {role === 'admin' ? 'Administrar' : 'Mis enlaces'}
-                            </Link>
+                            <Link href={adminUrl(workspace, '')}>Abrir</Link>
                         </li>
                     ))}
                 </ul>

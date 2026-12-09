@@ -45,18 +45,28 @@ Wholesalers still sell through **40MB PDF and Excel price lists on WhatsApp**. G
 # Copy environment file if not present
 cp -n .env.example .env
 
-# Run migrations
-laravel migrate
+# Generate an app key, then migrate and load demo data
+laravel key:generate
+laravel migrate:fresh --seed
 
 # Start web server, queue worker, and Vite dev server
 npm run dev
 ```
 
+The demo seed creates **Distribuidora Andina** with a priced catalog, five catalog links and
+60 days of buyer activity. Sign in at `/login` with `admin@bulto.test` (admin) or
+`vendedor@bulto.test` (rep); the password is `password`. New accounts at `/register` get a
+workspace of their own.
+
 ## Verification
 
+CI (`.github/workflows/ci.yml`) runs these on every pull request:
+
 ```sh
-go test ./...
+gofmt -l .
+DATABASE_URL=sqlite:storage/database.sqlite go test ./...
 go vet ./...
 npm run types:check
 npm run check
+npm run build
 ```

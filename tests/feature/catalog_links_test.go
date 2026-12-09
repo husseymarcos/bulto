@@ -124,7 +124,7 @@ func TestRepCreatesCuratedLinkAndOnlyOwnerManagesIt(t *testing.T) {
 
 	s.client.ActingAs(s.admin.User).Get(links).AssertInertia("Admin/Links").
 		AssertProp("links.data.0.title", "Selección para el cliente")
-	s.client.NewBrowser().Get(links).AssertForbidden()
+	s.client.NewBrowser().Get(links).AssertRedirect("/login")
 }
 
 func TestLinkFormValidatesPicksListAndExpiry(t *testing.T) {

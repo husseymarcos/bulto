@@ -293,7 +293,7 @@ func TestQuoteInboxScopesRepsUpdatesStatusAndFilters(t *testing.T) {
 	otherRep.PutJSON(fmt.Sprintf("%s/%d", inbox, quote.ID), map[string]any{"status": "contacted"}).
 		AssertNotFound()
 
-	s.client.NewBrowser().Get(inbox).AssertForbidden()
+	s.client.NewBrowser().Get(inbox).AssertRedirect("/login")
 
 	update := fmt.Sprintf("%s/%d", inbox, quote.ID)
 	rep.Get(inbox).AssertOK()

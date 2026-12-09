@@ -14,300 +14,148 @@
 }
 
 @layer components {
-    .admin-shell {
-        --admin-ink: #172534;
-        --admin-muted: #4c6075;
-        --admin-accent: #294f85;
-        --admin-line: #c8d6e5;
-        --admin-paper: #f0f5fb;
-        background: var(--admin-paper);
-        color: var(--admin-ink);
-        min-height: 100vh;
-    }
-
-    .admin-width {
-        width: min(100% - 2rem, 72rem);
-        margin-inline: auto;
-    }
-    .admin-header {
-        background: var(--admin-ink);
-        color: #fff;
-    }
-    .admin-brand {
-        display: flex;
-        align-items: center;
-        gap: 1rem;
-        padding-block: 1rem;
-    }
-    .admin-brand a {
-        display: inline-flex;
-        align-items: center;
-        gap: 0.6rem;
-        font-size: 1.5rem;
-        font-weight: 600;
-        text-decoration: none;
-    }
-    .admin-brand-icon {
-        width: 2rem;
-        height: 2rem;
-        flex-shrink: 0;
-        border-radius: 0.45rem;
-    }
-    .admin-brand span {
-        border-inline-start: 1px solid #657b90;
-        padding-inline-start: 1rem;
-        overflow-wrap: anywhere;
-    }
-    .admin-nav {
-        display: flex;
-        gap: 0.25rem 1.5rem;
-        flex-wrap: wrap;
-    }
-    .admin-nav a {
-        color: #dce9f7;
-        border-bottom: 3px solid transparent;
-        padding-block: 0.65rem;
-        text-decoration: none;
-    }
-    .admin-nav a[aria-current] {
-        color: #fff;
-        border-color: #a8cbff;
-    }
-    .admin-main {
-        padding-block: clamp(1.5rem, 5vw, 3.25rem);
-    }
-    .admin-heading {
-        display: flex;
-        align-items: baseline;
-        flex-wrap: wrap;
-        justify-content: space-between;
-        gap: 1rem;
-        margin-bottom: 1.5rem;
-    }
-    .admin-heading h1 {
-        font-size: clamp(2rem, 5vw, 3.5rem);
-        line-height: 1.06;
-        letter-spacing: -0.045em;
-        font-weight: 600;
-        overflow-wrap: anywhere;
-    }
+    /* Admin pages share these Tailwind-built pieces; the shell, dashboard and
+       auth pages use utilities directly. */
     .admin-main h2 {
-        font-size: 1.15rem;
-        line-height: 1.3;
-        font-weight: 600;
+        @apply text-base font-semibold text-white;
     }
-    .admin-main a {
-        color: var(--admin-accent);
-        text-decoration: underline;
-        text-underline-offset: 0.18em;
+    .admin-main a:not([class]) {
+        @apply text-emerald-300 underline decoration-emerald-300/30 underline-offset-4 hover:decoration-emerald-300;
     }
-    .admin-shell :focus-visible {
-        outline: 2px solid #477fce;
-        outline-offset: 3px;
+    .admin-main :focus-visible {
+        @apply outline-2 outline-offset-2 outline-emerald-400;
     }
-    .admin-notice {
-        background: #dbe9f9;
-        border-inline-start: 3px solid var(--admin-accent);
-        padding: 0.75rem 1rem;
-        margin-bottom: 1rem;
+    .admin-main small {
+        @apply block text-xs text-neutral-500 [overflow-wrap:anywhere];
+    }
+    .quick-link {
+        @apply flex items-center gap-2 text-neutral-400 hover:text-white;
     }
     .admin-context,
     .admin-empty {
-        color: var(--admin-muted);
+        @apply text-neutral-400;
     }
     .admin-empty {
-        padding-block: 1rem;
+        @apply py-4;
     }
 
     .admin-table-wrap {
-        overflow-x: auto;
+        @apply overflow-x-auto rounded-2xl border border-white/5 bg-neutral-900;
     }
     .admin-table {
-        width: 100%;
-        min-width: 34rem;
-        text-align: start;
+        @apply w-full min-w-[34rem] text-left text-sm;
     }
     .admin-table thead {
-        background: #dbe6f3;
-        text-align: start;
+        @apply text-xs font-medium text-neutral-500;
     }
     .admin-table td,
     .admin-table th {
-        padding: 0.8rem 1rem;
-        text-align: start;
-        border-bottom: 1px solid var(--admin-line);
+        @apply border-b border-white/5 px-4 py-3 text-left;
     }
-    .admin-table tbody,
-    .admin-register {
-        background: #fff;
+    .admin-table thead th {
+        @apply font-medium;
+    }
+    .admin-table tbody tr:last-child > * {
+        @apply border-b-0;
+    }
+    .admin-table tbody tr {
+        @apply transition-colors hover:bg-white/[0.02];
     }
     .admin-table tbody th {
-        font-weight: 400;
-        overflow-wrap: anywhere;
+        @apply font-normal [overflow-wrap:anywhere];
     }
-    .admin-main small {
-        display: block;
-        color: var(--admin-muted);
-        font-size: 0.8rem;
-        overflow-wrap: anywhere;
+    .admin-register {
+        @apply overflow-hidden rounded-2xl border border-white/5 bg-neutral-900;
     }
     .admin-register li {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        gap: 1rem;
-        padding: 0.9rem 1rem;
-        border-bottom: 1px solid var(--admin-line);
-        overflow-wrap: anywhere;
+        @apply flex items-center justify-between gap-4 border-b border-white/5 px-4 py-3.5 [overflow-wrap:anywhere] last:border-b-0;
     }
 
     .admin-split {
-        display: grid;
-        gap: 1.5rem;
-        align-items: start;
+        @apply grid items-start gap-6;
     }
     .admin-editor {
-        display: grid;
-        max-width: 54rem;
-        gap: 1rem;
+        @apply grid max-w-4xl gap-4;
     }
     .admin-panel {
-        display: grid;
-        gap: 1rem;
-        background: #fff;
-        border: 1px solid var(--admin-line);
-        border-radius: 0.35rem;
-        padding: clamp(1rem, 3vw, 1.5rem);
-        min-width: 0;
+        @apply grid min-w-0 gap-4 rounded-2xl border border-white/5 bg-neutral-900 p-4 sm:p-6;
     }
     .admin-fields {
-        display: grid;
-        gap: 1rem;
+        @apply grid gap-4;
     }
     .admin-field {
-        display: grid;
-        gap: 0.3rem;
-        min-width: 0;
+        @apply grid min-w-0 gap-1.5;
     }
     .admin-field label,
     .admin-toggle {
-        font-size: 0.875rem;
-        font-weight: 500;
+        @apply text-sm font-medium text-neutral-300;
     }
     .admin-field input,
     .admin-field select,
-    .admin-field textarea {
-        border: 1px solid #8299b3;
-        border-radius: 0.25rem;
-        padding: 0.5rem 0.65rem;
-        min-height: 2.5rem;
-        width: 100%;
-        background: #fff;
+    .admin-field textarea,
+    .admin-quote-update select {
+        @apply min-h-10 w-full rounded-xl border border-white/10 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-600 focus:border-emerald-400/60 focus:outline-none;
     }
     .admin-field [aria-invalid] {
-        border-color: #a53139;
-    }
-    .admin-field input::placeholder {
-        color: var(--admin-muted);
+        @apply border-red-400/70;
     }
     .admin-toggle {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-        min-height: 2rem;
+        @apply flex min-h-8 items-center gap-2;
     }
     .admin-toggle input {
-        width: 1rem;
-        height: 1rem;
-        accent-color: var(--admin-accent);
+        @apply size-4 accent-emerald-400;
     }
     .admin-error {
-        color: #a53139;
-        font-size: 0.875rem;
+        @apply text-sm text-red-400;
     }
     .admin-actions {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 0.65rem 1rem;
+        @apply flex flex-wrap items-center gap-x-4 gap-y-2.5;
     }
     .admin-pagination {
-        margin-top: 1rem;
+        @apply mt-4;
     }
     .admin-delete {
-        margin-top: 1.5rem;
+        @apply mt-6;
     }
     .admin-tier,
     .admin-price-row {
-        display: grid;
-        align-items: end;
-        gap: 0.65rem 1rem;
-        padding-block: 0.75rem;
-        border-top: 1px solid var(--admin-line);
+        @apply grid items-end gap-x-4 gap-y-2.5 border-t border-white/5 py-3;
     }
     .admin-tier button,
     .admin-price-row button,
     .admin-panel > button,
     .admin-delete button {
-        justify-self: start;
+        @apply justify-self-start;
     }
     .admin-price-register {
-        margin-top: 1rem;
-        border-top: 1px solid var(--admin-line);
+        @apply mt-4 overflow-hidden rounded-2xl border border-white/5;
     }
     .admin-price-register section {
-        background: #fff;
-        padding: 0 1rem;
-        border: 1px solid var(--admin-line);
-        border-top: 0;
+        @apply border-b border-white/5 bg-neutral-900 px-4 last:border-b-0;
     }
     .admin-price-product {
-        padding-block: 0.85rem;
-        overflow-wrap: anywhere;
+        @apply py-3.5 [overflow-wrap:anywhere];
     }
     .admin-price-row {
-        overflow-wrap: anywhere;
+        @apply [overflow-wrap:anywhere];
     }
 
     .admin-main .admin-primary,
     .admin-secondary,
     .admin-danger {
-        display: inline-flex;
-        align-items: center;
-        font-weight: 600;
-        border: 1px solid transparent;
-        border-radius: 0.25rem;
-        min-height: 2.5rem;
-        padding: 0.45rem 0.85rem;
-        text-decoration: none;
-        cursor: pointer;
+        @apply inline-flex min-h-10 cursor-pointer items-center rounded-full border border-transparent px-4 py-2 text-sm font-semibold no-underline transition-colors;
     }
     .admin-main .admin-primary {
-        background: var(--admin-accent);
-        color: #fff;
+        @apply bg-white text-neutral-950 hover:bg-emerald-200;
     }
     .admin-secondary {
-        background: #f0f5fb;
-        border-color: var(--admin-line);
-        color: var(--admin-accent);
+        @apply border-white/10 bg-neutral-900 text-neutral-100 hover:bg-neutral-800;
     }
     .admin-danger {
-        color: #a53139;
-        border-color: #e7c5c8;
-        background: #fff;
-    }
-    .admin-primary:hover {
-        filter: brightness(0.9);
-    }
-    .admin-secondary:hover {
-        background: #dbe6f3;
-    }
-    .admin-danger:hover {
-        background: #fff3f4;
+        @apply border-red-500/30 bg-transparent text-red-400 hover:bg-red-500/10;
     }
     .admin-main button:disabled {
-        opacity: 0.6;
-        cursor: default;
+        @apply cursor-default opacity-60;
     }
 
     @media (min-width: 44rem) {
@@ -325,18 +173,10 @@
         }
     }
     .admin-picker {
-        display: grid;
-        gap: 0.35rem;
-        border: 1px solid var(--admin-line);
-        border-radius: 0.35rem;
-        padding: 0.75rem 1rem;
-        max-height: 16rem;
-        overflow-y: auto;
+        @apply grid max-h-64 gap-1.5 overflow-y-auto rounded-xl border border-white/10 px-4 py-3;
     }
     .admin-picker legend {
-        font-size: 0.875rem;
-        font-weight: 500;
-        padding-inline: 0.25rem;
+        @apply px-1 text-sm font-medium text-neutral-300;
     }
 
     .buyer-shell {
@@ -681,108 +521,65 @@
         font-weight: 700;
     }
     .admin-quotes {
-        list-style: none;
-        margin: 0 0 1rem;
-        padding: 0;
-        display: grid;
-        gap: 1rem;
+        @apply m-0 mb-4 grid list-none gap-4 p-0;
     }
     .admin-quote {
-        display: grid;
-        gap: 0.75rem;
+        @apply grid gap-3;
     }
     .admin-quote-head {
-        display: flex;
-        justify-content: space-between;
-        gap: 1rem;
-        align-items: flex-start;
+        @apply flex items-start justify-between gap-4;
     }
     .admin-quote-status {
-        display: inline-block;
-        border-radius: 999px;
-        padding: 0.05rem 0.55rem;
-        font-size: 0.75rem;
-        font-weight: 600;
-        background: #dbe9f9;
-        color: var(--admin-accent);
+        @apply inline-block rounded-full bg-sky-500/15 px-2.5 py-0.5 text-xs font-semibold text-sky-300;
     }
     .admin-quote-status-contacted {
-        background: #fdf0d5;
-        color: #7a4d00;
+        @apply bg-amber-500/15 text-amber-300;
     }
     .admin-quote-status-closed {
-        background: #dcefe2;
-        color: #155c2e;
+        @apply bg-emerald-500/15 text-emerald-300;
     }
     .admin-quote-items {
-        list-style: none;
-        margin: 0;
-        padding: 0;
-        display: grid;
-        gap: 0.3rem;
+        @apply m-0 grid list-none gap-1 p-0;
     }
     .admin-quote-items li {
-        display: flex;
-        justify-content: space-between;
-        gap: 1rem;
-        border-top: 1px solid var(--admin-line);
-        padding-top: 0.3rem;
-        font-size: 0.9rem;
+        @apply flex justify-between gap-4 border-t border-white/5 pt-1 text-sm;
     }
     .admin-quote-update {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 0.5rem;
+        @apply flex flex-wrap items-center gap-2;
     }
     .admin-quote-update select {
-        border: 1px solid #8299b3;
-        border-radius: 0.25rem;
-        padding: 0.45rem 0.5rem;
-        min-height: 2.5rem;
-        background: #fff;
+        @apply w-auto;
     }
     .analytics-controls {
-        display: grid;
-        gap: 1rem;
-        margin-bottom: 1.5rem;
+        @apply mb-6 grid gap-4;
     }
     .analytics-range {
-        align-items: end;
+        @apply items-end;
     }
     .analytics-range .admin-field input,
     .analytics-range .admin-field select {
-        min-width: 11rem;
+        @apply min-w-44;
     }
     .admin-stats {
-        display: grid;
+        @apply m-0 mb-8 grid list-none gap-4 p-0;
         grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
-        gap: 1rem;
-        list-style: none;
-        margin: 0 0 2rem;
-        padding: 0;
     }
     .admin-stat {
-        gap: 0.15rem;
-        text-align: center;
+        @apply gap-0.5 text-center;
     }
     .admin-stat strong {
-        font-size: 1.6rem;
-        line-height: 1.1;
+        @apply text-2xl leading-tight font-semibold text-white;
     }
     .admin-stat span {
-        color: var(--admin-muted);
-        font-size: 0.85rem;
+        @apply text-sm text-neutral-400;
     }
     .analytics-section {
-        margin-bottom: 2rem;
+        @apply mb-8;
     }
     .analytics-section h2 {
-        font-size: 1.05rem;
-        font-weight: 600;
-        margin: 0 0 0.75rem;
+        @apply m-0 mb-3 text-base font-semibold;
     }
     .analytics-section .admin-context {
-        margin: 0 0 0.75rem;
+        @apply m-0 mb-3;
     }
 }

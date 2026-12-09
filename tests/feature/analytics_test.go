@@ -268,5 +268,5 @@ func TestAnalyticsRejectsNonMembers(t *testing.T) {
 	outsider := s.client.Create(factories.WorkspaceMember)
 
 	s.client.ActingAs(outsider.User).Get(s.url).AssertNotFound()
-	s.client.NewBrowser().Get(s.url).AssertForbidden()
+	s.client.NewBrowser().Get(s.url).AssertRedirect("/login")
 }

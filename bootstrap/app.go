@@ -30,6 +30,11 @@ func Options() laravel.Options {
 			Health:   "/up",
 		},
 		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
+			// Production runs behind Kamal's kamal-proxy on a Docker network:
+			// trust X-Forwarded-* (real IP, https scheme) only from those
+			// private ranges, never from the internet at large.
+			m.Proxies = []string{"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"}
+
 			m.Web.Append(auth.Session[models.User]{})
 
 			m.Web.Append(inertia.Middleware{

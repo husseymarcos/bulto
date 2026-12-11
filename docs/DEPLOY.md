@@ -1,8 +1,8 @@
-# Deploy — Kamal en el VPS `bulbasaur` (`bulto.link`)
+# Deploy — Kamal en el VPS `bulbasaur` (`bulto.click`)
 
 Bulto se despliega con [Kamal](https://kamal-deploy.org) (v2) en un solo VPS:
 
-- **kamal-proxy** escucha en 80/443, termina TLS con Let's Encrypt y rutea por host (`bulto.link`) con chequeo de salud en `/up`.
+- **kamal-proxy** escucha en 80/443, termina TLS con Let's Encrypt y rutea por host (`bulto.click`) con chequeo de salud en `/up`.
 - **web**: el binario Go sirviendo HTTP en el puerto 8000 del contenedor. Al arrancar corre `migrate --force` (ver `entrypoint.sh`).
 - **worker**: `./app queue:work` (imports de catálogo, optimización de imágenes).
 - **schedule**: `./app schedule:work` (hoy solo corre el `inspire` horario del scaffold; las tareas reales futuras van acá sin tocar infraestructura).
@@ -15,11 +15,19 @@ Toda la configuración está en [`config/deploy.yml`](../config/deploy.yml). El 
 
 ### 1. Dominio y DNS
 
-1. Comprá el dominio (pensado: `bulto.link`).
-2. En el panel DNS del registrador, creá:
-   - `A` — apex (`@` o el nombre vacío) → IP pública del VPS
+1. Comprá el dominio (`bulto.click`, comprado en Vercel).
+2. Vercel registra el dominio con Vercel DNS como nameservers. En Vercel → **Domains → `bulto.click` → DNS Records**, creá:
+   - `A` — nombre vacío (apex) → IP pública del VPS
    - `A` — `www` → misma IP (opcional por ahora; ver abajo)
-   - TTL 300 mientras se prueba la propagación.
+   - TTL 60–300 mientras se prueba la propagación.
+
+   El dominio **no** tiene que estar asignado a un proyecto de Vercel: si lo está, Vercel agrega sus propios registros `ALIAS`/`A` al apex que pisan el nuestro. Con la CLI es lo mismo:
+
+   ```sh
+   vercel dns add bulto.click '' A 178.105.175.165
+   vercel dns ls bulto.click
+   dig +short bulto.click        # tiene que devolver la IP del VPS
+   ```
 3. Verificá que la IP pública es la actual (puede cambiar si se recrea el VPS):
 
    ```sh
@@ -71,12 +79,12 @@ kamal setup
 kamal deploy
 ```
 
-El primer acceso es `https://bulto.link/register`: la cuenta que se crea ahí recibe su propio workspace. **No se siembra la demo en producción** (`migrate:fresh --seed` es solo local).
+El primer acceso es `https://bulto.click/register`: la cuenta que se crea ahí recibe su propio workspace. **No se siembra la demo en producción** (`migrate:fresh --seed` es solo local).
 
 ## Verificación y operación
 
 ```sh
-curl -I https://bulto.link/up                    # 200 cuando web está sano
+curl -I https://bulto.click/up                    # 200 cuando web está sano
 
 kamal app logs                                    # logs de web
 kamal app logs -r worker                          # logs del worker de colas

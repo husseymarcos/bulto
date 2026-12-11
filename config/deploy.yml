@@ -1,6 +1,6 @@
 # Bulto en Kamal sobre el VPS `bulbasaur` (alias SSH local, root).
 # Dominio: bulto.click — para cambiarlo hay que tocar `proxy.host` y
-# `env.clear.APP_URL` acá, apuntar el DNS y redeployar. Ver docs/DEPLOY.md.
+# `env.clear.APP_URL` acá, apuntar el DNS y redeployar.
 
 service: bulto
 # Kamal prepends registry.server (ghcr.io) to this name.

@@ -1,5 +1,5 @@
 # Bulto en Kamal sobre el VPS `bulbasaur` (alias SSH local, root).
-# Dominio: bulto.link — para cambiarlo hay que tocar `proxy.host` y
+# Dominio: bulto.click — para cambiarlo hay que tocar `proxy.host` y
 # `env.clear.APP_URL` acá, apuntar el DNS y redeployar. Ver docs/DEPLOY.md.
 
 service: bulto
@@ -23,7 +23,7 @@ servers:
 
 proxy:
     ssl: true
-    host: bulto.link
+    host: bulto.click
     app_port: 8000
     # With ssl: true kamal-proxy drops X-Forwarded-* unless this is set.
     # The app needs the real IP (per-IP throttling on login/catalog) and the
@@ -50,7 +50,7 @@ env:
     clear:
         APP_ENV: production
         APP_DEBUG: 'false'
-        APP_URL: https://bulto.link
+        APP_URL: https://bulto.click
         SERVER_HOST: 0.0.0.0
         SERVER_PORT: '8000'
         SERVER_SHUTDOWN_TIMEOUT: '25'

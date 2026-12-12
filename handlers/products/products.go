@@ -26,6 +26,9 @@ type productForm struct {
 	StockStatus models.StockStatus `json:"stock_status"`
 	Active      *bool              `json:"active"`
 	Tiers       []tierForm         `json:"tiers"`
+	// Image is the optional photo attached while creating a product. The
+	// edit form never sends one; photos there go through images.Store.
+	Image *web.Upload `json:"image"`
 }
 
 type tierForm struct {
@@ -43,6 +46,7 @@ func (f *productForm) Rules() validation.Rules {
 		rule.Field(&f.StockStatus, rule.Required, rule.In(models.InStock, models.LowStock, models.OutOfStock)),
 		rule.Field(&f.Active, rule.Required),
 		rule.Field(&f.Tiers, rule.Required),
+		rule.Field(&f.Image, rule.Image, rule.Max(10240)),
 	)
 }
 
@@ -159,6 +163,8 @@ func save(r *web.Request, creating bool) *web.Response {
 		return web.Fail(err)
 	}
 	workspace := access.Workspace
+	var saved models.Product
+	var upload *web.Upload
 	err = access.Write(r, func(r *web.Request) error {
 		product := models.Product{WorkspaceID: workspace.ID}
 		if !creating {
@@ -172,15 +178,23 @@ func save(r *web.Request, creating bool) *web.Response {
 		if err != nil {
 			return err
 		}
-		return saveProduct(r, access, product, form)
+		upload = form.Image
+		savedProduct, err := saveProduct(r, access, product, form)
+		saved = savedProduct
+		return err
 	})
 	if err != nil {
 		return web.Fail(err)
 	}
+	if creating && upload != nil {
+		if err := images.Attach(r, access, saved, upload); err != nil {
+			return web.Fail(err)
+		}
+	}
 	return web.RedirectRoute("admin.products.index", "workspace", workspace.ID).With("status", "Producto guardado.")
 }
 
-func saveProduct(ctx context.Context, access admin.Access, product models.Product, form productForm) error {
+func saveProduct(ctx context.Context, access admin.Access, product models.Product, form productForm) (models.Product, error) {
 	writes := catalogwrite.New(access.Workspace.ID)
 	saved, err := writes.SaveProduct(ctx, product, catalogwrite.ProductInput{
 		CategoryID:  form.CategoryID,
@@ -191,13 +205,13 @@ func saveProduct(ctx context.Context, access admin.Access, product models.Produc
 		Active:      *form.Active,
 	})
 	if errors.Is(err, catalogwrite.ErrCategoryNotFound) {
-		return admin.Invalid("category_id", "Elegí una categoría de esta empresa.")
+		return models.Product{}, admin.Invalid("category_id", "Elegí una categoría de esta empresa.")
 	}
 	if errors.Is(err, catalogwrite.ErrSKUInUse) {
-		return admin.Invalid("sku", "Ya existe un producto con ese SKU.")
+		return models.Product{}, admin.Invalid("sku", "Ya existe un producto con ese SKU.")
 	}
 	if err != nil {
-		return err
+		return models.Product{}, err
 	}
 	tiers := make([]catalogwrite.TierInput, 0, len(form.Tiers))
 	for _, tier := range form.Tiers {
@@ -208,11 +222,11 @@ func saveProduct(ctx context.Context, access admin.Access, product models.Produc
 	if _, err := writes.SetTiers(ctx, saved, tiers); err != nil {
 		var tierErr *catalogwrite.Error
 		if errors.As(err, &tierErr) && errors.Is(err, catalogwrite.ErrTierNotOnProduct) {
-			return admin.Invalid(fmt.Sprintf("tiers.%d.id", tierErr.Index), "La presentación no pertenece a este producto o está repetida.")
+			return models.Product{}, admin.Invalid(fmt.Sprintf("tiers.%d.id", tierErr.Index), "La presentación no pertenece a este producto o está repetida.")
 		}
-		return err
+		return models.Product{}, err
 	}
-	return nil
+	return saved, nil
 }
 
 func tiersFor(access admin.Access, product models.Product) *model.Builder[models.PackagingTier] {

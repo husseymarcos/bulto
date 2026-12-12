@@ -3,13 +3,17 @@ package feature_test
 import (
 	"fmt"
 	"math"
+	"net/url"
 	"strconv"
 	"testing"
 
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
+	"go.laravel.com/queuetest"
+	"go.laravel.com/webtest"
 
 	"app/database/factories"
+	"app/jobs"
 	"app/models"
 	"app/tests"
 )
@@ -194,6 +198,70 @@ func TestAdminCatalogDeniesRepsAndCrossWorkspaceReferences(t *testing.T) {
 		"category_id": otherCategory.ID, "sku": "X", "name": "X", "stock_status": "in_stock", "active": true,
 		"tiers": []map[string]any{{"label": "Unidad", "units_per_pack": 1, "min_packs": 1}},
 	}).AssertUnprocessable().AssertInvalid("category_id")
+}
+
+func TestAdminCreatesProductWithOptionalImage(t *testing.T) {
+	client, workspace, _, base := importSetup(t)
+	queued := queuetest.New(client)
+	products := base + "/products"
+	fields := func(sku string) url.Values {
+		return url.Values{
+			"sku": {sku}, "name": {"Taza"}, "description": {"Cerámica"},
+			"stock_status": {"in_stock"}, "active": {"true"},
+			"tiers[0][id]":             {"0"},
+			"tiers[0][label]":          {"Unidad"},
+			"tiers[0][units_per_pack]": {"1"},
+			"tiers[0][min_packs]":      {"1"},
+		}
+	}
+	ctx := client.Context()
+
+	client.Upload(products, fields("TAZA-IMG"),
+		webtest.FakeImage("image", "foto.png", 1200, 900)).AssertRedirect(products)
+	product, err := model.Query[models.Product]().WhereEq("workspace_id", workspace.ID).
+		WhereEq("sku", "TAZA-IMG").Sole(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	image, err := model.Query[models.ProductImage]().WhereEq("product_id", product.ID).Sole(ctx)
+	if err != nil {
+		t.Fatalf("image on created product: %v", err)
+	}
+	pushed := queued.Pushed[jobs.OptimizeProductImage]()
+	if len(pushed) != 1 {
+		t.Fatalf("pushed %d optimize jobs, want 1", len(pushed))
+	}
+	client.Attempt(jobs.OptimizeProductImage{
+		WorkspaceID: workspace.ID, ProductImageID: pushed[0].Job.ProductImageID,
+	}).AssertSucceeded()
+	thumb, err := model.Find[models.ProductImage](ctx, image.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if thumb.ThumbPath == nil {
+		t.Fatal("thumb_path not set after optimize job")
+	}
+
+	client.Upload(products, fields("TAZA-SIN-FOTO")).AssertRedirect(products)
+	plain, err := model.Query[models.Product]().WhereEq("sku", "TAZA-SIN-FOTO").Sole(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count, err := model.Query[models.ProductImage]().WhereEq("product_id", plain.ID).Count(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("images on imageless product = %d, want 0", count)
+	}
+
+	client.From(products+"/create").Upload(products, fields("TAZA-MALA"),
+		webtest.File{Field: "image", Name: "foto.png", Content: []byte("no es imagen")}).
+		AssertInertia("Admin/ProductEditor").
+		AssertProp("errors.image", "The image field must be an image.")
+	if _, err := model.Query[models.Product]().WhereEq("sku", "TAZA-MALA").First(ctx); err == nil {
+		t.Fatal("product with invalid image was created")
+	}
 }
 
 func adminCatalog(t *testing.T) (*laraveltest.Client, models.Workspace, string) {

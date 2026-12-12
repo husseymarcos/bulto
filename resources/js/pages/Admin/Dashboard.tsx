@@ -359,7 +359,7 @@ function QuotesCard({
             rows: statuses.map((s) => ({ ...s, label: statusLabels[s.label] ?? s.label })),
         },
         ...(showReps ? [{ key: 'reps', label: 'Vendedores', rows: byRep }] : []),
-        { key: 'links', label: 'Enlaces', rows: byLink },
+        { key: 'links', label: 'Links', rows: byLink },
     ];
     const [tab, setTab] = useState(tabs[0].key);
     const current = tabs.find((t) => t.key === tab) ?? tabs[0];

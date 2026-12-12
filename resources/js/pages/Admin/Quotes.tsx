@@ -76,7 +76,7 @@ export default function Quotes({
                     actions={
                         !filter && (
                             <Link className={buttonClass('primary')} href={adminUrl(workspace, 'links')}>
-                                <Link2 className="size-4" /> Compartir un enlace
+                                <Link2 className="size-4" /> Compartir un link
                             </Link>
                         )
                     }
@@ -97,7 +97,7 @@ export default function Quotes({
                                         {quote.id} · {new Date(quote.created_at).toLocaleString('es-AR')}
                                     </small>
                                     <small>
-                                        {quote.catalog_link?.title ?? 'Enlace'} · Vendedor:{' '}
+                                        {quote.catalog_link?.title ?? 'Link'} · Vendedor:{' '}
                                         {quote.rep_member?.user?.name ?? '—'} ·{' '}
                                         <QuoteStatusBadge status={quote.status} />
                                     </small>

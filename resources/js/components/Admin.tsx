@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Logo } from './Logo';
+import { Tooltip } from './Tooltip';
 import { Button } from './ui';
 
 export type Workspace = { id: number; name: string };
@@ -250,21 +251,21 @@ function Sidebar({
                             const Icon = icons[path] ?? LayoutDashboard;
                             const current = path === (section === 'dashboard' ? '' : section);
                             return (
-                                <Link
-                                    key={path}
-                                    href={adminUrl(workspace, path)}
-                                    onClick={onClose}
-                                    aria-current={current ? 'page' : undefined}
-                                    title={narrow ? label : undefined}
-                                    className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${
-                                        current
-                                            ? 'gloss-raised text-white'
-                                            : 'text-neutral-400 hover:bg-white/5 hover:text-neutral-100'
-                                    }`}
-                                >
-                                    <Icon className="size-[18px] shrink-0" strokeWidth={1.75} />
-                                    {!narrow && label}
-                                </Link>
+                                <Tooltip key={path} content={narrow ? label : undefined} side="right">
+                                    <Link
+                                        href={adminUrl(workspace, path)}
+                                        onClick={onClose}
+                                        aria-current={current ? 'page' : undefined}
+                                        className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${
+                                            current
+                                                ? 'gloss-raised text-white'
+                                                : 'text-neutral-400 hover:bg-white/5 hover:text-neutral-100'
+                                        }`}
+                                    >
+                                        <Icon className="size-[18px] shrink-0" strokeWidth={1.75} />
+                                        {!narrow && label}
+                                    </Link>
+                                </Tooltip>
                             );
                         })}
                         {items.length === 0 && <p className="px-3 text-sm text-neutral-500">Sin resultados.</p>}
@@ -274,20 +275,21 @@ function Sidebar({
                 {many_workspaces && (
                     <div className="grid gap-1">
                         {!narrow && <p className="mb-1 px-3 text-xs font-medium text-neutral-500">Sistema</p>}
-                        <Link
-                            href="/admin"
-                            onClick={onClose}
-                            aria-current={!workspace ? 'page' : undefined}
-                            title={narrow ? 'Empresas' : undefined}
-                            className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm ${
-                                !workspace
-                                    ? 'gloss-raised text-white'
-                                    : 'text-neutral-400 hover:bg-white/5 hover:text-neutral-100'
-                            }`}
-                        >
-                            <Building2 className="size-[18px] shrink-0" strokeWidth={1.75} />
-                            {!narrow && 'Empresas'}
-                        </Link>
+                        <Tooltip content={narrow ? 'Empresas' : undefined} side="right">
+                            <Link
+                                href="/admin"
+                                onClick={onClose}
+                                aria-current={!workspace ? 'page' : undefined}
+                                className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm ${
+                                    !workspace
+                                        ? 'gloss-raised text-white'
+                                        : 'text-neutral-400 hover:bg-white/5 hover:text-neutral-100'
+                                }`}
+                            >
+                                <Building2 className="size-[18px] shrink-0" strokeWidth={1.75} />
+                                {!narrow && 'Empresas'}
+                            </Link>
+                        </Tooltip>
                     </div>
                 )}
             </nav>
@@ -333,16 +335,17 @@ function Sidebar({
                         </span>
                     )}
                     <ThemePicker />
-                    <Link
-                        href="/logout"
-                        method="post"
-                        as="button"
-                        className="rounded-lg p-1.5 text-neutral-400 hover:bg-white/5 hover:text-white"
-                        aria-label="Cerrar sesión"
-                        title="Cerrar sesión"
-                    >
-                        <LogOut className="size-4" />
-                    </Link>
+                    <Tooltip content="Cerrar sesión">
+                        <Link
+                            href="/logout"
+                            method="post"
+                            as="button"
+                            className="rounded-lg p-1.5 text-neutral-400 hover:bg-white/5 hover:text-white"
+                            aria-label="Cerrar sesión"
+                        >
+                            <LogOut className="size-4" />
+                        </Link>
+                    </Tooltip>
                 </div>
             )}
         </aside>

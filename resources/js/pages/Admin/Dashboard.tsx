@@ -2,6 +2,7 @@ import { ArrowDown, ArrowUp, Info } from 'lucide-react';
 import { useId, useState, type PointerEvent, type ReactNode } from 'react';
 import { usePage } from '@inertiajs/react';
 import { AdminShell, type Shared, type Workspace } from '../../components/Admin';
+import { Tooltip } from '../../components/Tooltip';
 import { formatMoney } from '../../lib/money';
 
 type Kpi = { current: number; previous: number };
@@ -139,9 +140,11 @@ function StatCard({
                 <h2 className="flex items-center gap-1.5 text-sm text-neutral-400">
                     {label}
                     {hint && (
-                        <span title={hint}>
-                            <Info className="size-3.5" aria-label={hint} />
-                        </span>
+                        <Tooltip content={hint}>
+                            <span tabIndex={0} aria-label={hint} className="inline-flex cursor-help">
+                                <Info className="size-3.5" aria-hidden />
+                            </span>
+                        </Tooltip>
                     )}
                 </h2>
                 <Delta value={change(kpi.current, kpi.previous)} />
@@ -183,6 +186,7 @@ function RevenueCard({ revenue }: { revenue: Revenue }) {
         .map((p, i) => ({ i, date: p.date }))
         .filter(({ i }) => i % 6 === 0 || i === points.length - 1);
     const shown = active ?? null;
+    const revenueHint = `Suma de pedidos en ${revenue.currency}, últimos 30 días`;
 
     const track = (event: PointerEvent<SVGSVGElement>) => {
         const box = event.currentTarget.getBoundingClientRect();
@@ -196,9 +200,11 @@ function RevenueCard({ revenue }: { revenue: Revenue }) {
                 <div>
                     <h2 className="flex items-center gap-1.5 text-sm text-neutral-400">
                         Valor cotizado
-                        <span title={`Suma de pedidos en ${revenue.currency}, últimos 30 días`}>
-                            <Info className="size-3.5" />
-                        </span>
+                        <Tooltip content={revenueHint}>
+                            <span tabIndex={0} aria-label={revenueHint} className="inline-flex cursor-help">
+                                <Info className="size-3.5" aria-hidden />
+                            </span>
+                        </Tooltip>
                     </h2>
                     <p className="mt-1 text-3xl font-semibold tracking-tight text-white tabular-nums">
                         {formatMoney(revenue.total_cents, revenue.currency).replace(/,\d\d$/, '')}
@@ -453,17 +459,24 @@ function ActivityCard({ weeks }: { weeks: Week[] }) {
                     </li>
                 ))}
             </ul>
-            <div className="mt-6 flex h-44 items-end justify-between gap-2" role="img" aria-label="Actividad semanal">
+            <div className="mt-6 flex h-44 items-end justify-between gap-2" role="group" aria-label="Actividad semanal">
                 {weeks.map((w) => (
                     <div key={w.start} className="flex h-full flex-1 flex-col items-center gap-2">
                         <div className="flex w-full flex-1 items-end justify-center gap-0.5 sm:gap-1">
                             {series.map((s) => (
-                                <span
+                                <Tooltip
                                     key={s.key}
-                                    title={`${s.label}: ${w[s.key]}`}
-                                    className={`w-full max-w-2.5 rounded-t-sm ${s.color}`}
-                                    style={{ height: `${Math.max((w[s.key] / max) * 100, w[s.key] > 0 ? 3 : 1)}%` }}
-                                />
+                                    content={`${s.label}: ${w[s.key]}`}
+                                    className="flex flex-1 items-end justify-center self-stretch"
+                                >
+                                    <span
+                                        tabIndex={0}
+                                        className={`w-full max-w-2.5 rounded-t-sm ${s.color}`}
+                                        style={{
+                                            height: `${Math.max((w[s.key] / max) * 100, w[s.key] > 0 ? 3 : 1)}%`,
+                                        }}
+                                    />
+                                </Tooltip>
                             ))}
                         </div>
                         <span className="text-[11px] whitespace-nowrap text-neutral-500">{day(w.start)}</span>

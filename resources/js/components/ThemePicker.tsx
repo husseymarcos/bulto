@@ -1,3 +1,4 @@
+import { Tooltip } from './Tooltip';
 import { Monitor, Moon, Sun } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
@@ -21,23 +22,24 @@ export function ThemePicker() {
     const label = `Tema: ${themes[index].label}. Cambiar a ${next.label.toLowerCase()}`;
 
     return (
-        <button
-            type="button"
-            aria-label={label}
-            title={label}
-            onClick={() => apply(next.value, setTheme)}
-            className="relative grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg text-neutral-400 transition hover:bg-white/5 hover:text-white focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:outline-none active:scale-90"
-        >
-            {themes.map(({ value, Icon }) => (
-                <Icon
-                    key={value}
-                    aria-hidden
-                    className={`absolute size-4 transition duration-300 ease-out motion-reduce:transition-none ${
-                        value === theme ? 'scale-100 rotate-0 opacity-100' : 'scale-50 -rotate-90 opacity-0'
-                    }`}
-                />
-            ))}
-        </button>
+        <Tooltip content={label}>
+            <button
+                type="button"
+                aria-label={label}
+                onClick={() => apply(next.value, setTheme)}
+                className="relative grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg text-neutral-400 transition hover:bg-white/5 hover:text-white focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:outline-none active:scale-90"
+            >
+                {themes.map(({ value, Icon }) => (
+                    <Icon
+                        key={value}
+                        aria-hidden
+                        className={`absolute size-4 transition duration-300 ease-out motion-reduce:transition-none ${
+                            value === theme ? 'scale-100 rotate-0 opacity-100' : 'scale-50 -rotate-90 opacity-0'
+                        }`}
+                    />
+                ))}
+            </button>
+        </Tooltip>
     );
 }
 

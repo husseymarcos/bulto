@@ -41,7 +41,8 @@ func TestNewAccountsVerifyTheirEmailBeforeUsingTheAdmin(t *testing.T) {
 	emails.AssertQueued(func(m mails.VerifyEmail, email mail.QueuedEmail) bool {
 		return email.HasTo("ana@example.com") && email.Subject == "Confirmá tu email en Bulto" &&
 			strings.Contains(email.HTML, "Confirmar email") && strings.Contains(email.Text, m.URL) &&
-			strings.Contains(email.HTML, "© Bulto.") && !strings.Contains(email.HTML, "All rights reserved") && m.Name == "Ana"
+			strings.Contains(email.HTML, "© Bulto.") && !strings.Contains(email.HTML, "All rights reserved") &&
+			strings.Contains(email.HTML, "/icon-192.png") && !strings.Contains(email.HTML, "Laravel") && m.Name == "Ana"
 	})
 
 	client.Get(verificationPath(t, emails)).AssertRedirect(dashboard)

@@ -1,7 +1,7 @@
 import { Form, Link } from '@inertiajs/react';
 import { Tags } from 'lucide-react';
 import { AdminShell, DeleteRecord, EmptyState, Field, adminUrl, type Workspace } from '../../components/Admin';
-import { Button, Select, TextInput } from '../../components/ui';
+import { Badge, Button, buttonClass, Select, TextInput } from '../../components/ui';
 
 export type PriceList = {
     id: number;
@@ -11,6 +11,11 @@ export type PriceList = {
     is_default: boolean;
 };
 
+type PriceListSummary = PriceList & {
+    priced_products_count: number;
+    links_count: number;
+};
+
 export default function PriceLists({
     workspace,
     list,
@@ -18,7 +23,7 @@ export default function PriceLists({
 }: {
     workspace: Workspace;
     list?: PriceList;
-    lists?: PriceList[];
+    lists?: PriceListSummary[];
 }) {
     const url = adminUrl(workspace, 'price-lists');
     return (
@@ -34,18 +39,36 @@ export default function PriceLists({
                         <ul className="admin-register">
                             {lists.map((row) => (
                                 <li key={row.id}>
-                                    <div>
+                                    <div className="grid gap-2">
                                         <strong>{row.name}</strong>
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                            <Badge>{row.currency}</Badge>
+                                            <Badge tone={row.show_prices ? 'accent' : 'muted'}>
+                                                {row.show_prices ? 'Precios visibles' : 'Sin precios'}
+                                            </Badge>
+                                            {row.is_default && <Badge tone="accent">Predeterminada</Badge>}
+                                        </div>
                                         <small>
-                                            {row.currency} / {row.show_prices ? 'Precios visibles' : 'Sin precios'}
-                                            {row.is_default && ' / Predeterminada'}
+                                            {row.priced_products_count === 1
+                                                ? '1 producto con precio'
+                                                : `${row.priced_products_count} productos con precio`}
+                                            {' · '}
+                                            {row.links_count === 1 ? '1 enlace' : `${row.links_count} enlaces`}
                                         </small>
                                     </div>
                                     <div className="admin-actions">
-                                        <Link href={`${url}/${row.id}/prices`} aria-label={`Precios de ${row.name}`}>
-                                            Precios
+                                        <Link
+                                            className={buttonClass('primary')}
+                                            href={`${url}/${row.id}/prices`}
+                                            aria-label={`Editar precios de ${row.name}`}
+                                        >
+                                            Editar precios
                                         </Link>
-                                        <Link href={`${url}/${row.id}/edit`} aria-label={`Editar ${row.name}`}>
+                                        <Link
+                                            className={buttonClass('ghost')}
+                                            href={`${url}/${row.id}/edit`}
+                                            aria-label={`Editar ${row.name}`}
+                                        >
                                             Editar
                                         </Link>
                                     </div>

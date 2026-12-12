@@ -61,7 +61,7 @@ export default function Members({
                             </ul>
                         ) : (
                             <EmptyState icon={Users} title="Todavía no hay miembros">
-                                Sumá a tus vendedores: cada uno tiene sus propios enlaces y ve solo sus pedidos.
+                                Sumá a tus vendedores: cada uno tiene sus propios links y ve solo sus pedidos.
                             </EmptyState>
                         )}
                         <Pagination page={members} />

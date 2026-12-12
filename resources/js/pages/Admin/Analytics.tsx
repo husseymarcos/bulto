@@ -192,9 +192,9 @@ export default function Analytics({
                         )}
                     </div>
                     <div className="admin-field">
-                        <label htmlFor="analytics-link">Enlace</label>
+                        <label htmlFor="analytics-link">Link</label>
                         <Select id="analytics-link" name="link_id" defaultValue={link_id}>
-                            <option value={0}>Todos los enlaces</option>
+                            <option value={0}>Todos los links</option>
                             {links.map((link) => (
                                 <option key={link.id} value={link.id}>
                                     {link.title}
@@ -290,13 +290,13 @@ export default function Analytics({
             )}
 
             <section className="analytics-section">
-                <h2>Actividad por enlace</h2>
+                <h2>Actividad por link</h2>
                 {by_link.length > 0 ? (
                     <div className="admin-table-wrap">
                         <table className="admin-table">
                             <thead>
                                 <tr>
-                                    <th scope="col">Enlace</th>
+                                    <th scope="col">Link</th>
                                     {isAdmin && <th scope="col">Vendedor</th>}
                                     <th scope="col">Aperturas</th>
                                     <th scope="col">Pedidos</th>
@@ -318,7 +318,7 @@ export default function Analytics({
                         </table>
                     </div>
                 ) : (
-                    <p className="admin-empty">Todavía no hay actividad en tus enlaces en este período.</p>
+                    <p className="admin-empty">Todavía no hay actividad en tus links en este período.</p>
                 )}
             </section>
 

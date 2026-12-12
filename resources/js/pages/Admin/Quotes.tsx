@@ -80,7 +80,7 @@ function QuoteRow({ quote, url }: { quote: Quote; url: string }) {
                         {quote.buyer_name} <span className="font-normal text-neutral-500">#{quote.id}</span>
                     </strong>
                     <small>
-                        {quote.catalog_link?.title ?? 'Enlace'} · Vendedor: {quote.rep_member?.user?.name ?? '—'} ·{' '}
+                        {quote.catalog_link?.title ?? 'Link'} · Vendedor: {quote.rep_member?.user?.name ?? '—'} ·{' '}
                         {new Date(quote.created_at).toLocaleString('es-AR')}
                     </small>
                 </div>
@@ -188,7 +188,7 @@ export default function Quotes({
                     actions={
                         !filter && (
                             <Link className={buttonClass('primary')} href={adminUrl(workspace, 'links')}>
-                                <Link2 className="size-4" /> Compartir un enlace
+                                <Link2 className="size-4" /> Compartir un link
                             </Link>
                         )
                     }

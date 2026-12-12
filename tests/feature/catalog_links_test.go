@@ -374,3 +374,129 @@ func TestExpiredLinkEditCanKeepItsExpiry(t *testing.T) {
 	form["expires_at"] = past.Add(-time.Hour).Format(time.RFC3339)
 	rep.PutJSON(fmt.Sprintf("%s/%d", links, link.ID), form).AssertUnprocessable().AssertInvalid("expires_at")
 }
+
+func (s linksSetup) linkPicks(t *testing.T, linkID int64) []models.CatalogLinkProduct {
+	t.Helper()
+	picks, err := model.Query[models.CatalogLinkProduct]().
+		WhereEq("catalog_link_id", linkID).OrderBy("sort_order").OrderBy("id").Get(s.client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return picks
+}
+
+func (s linksSetup) assertPicks(t *testing.T, linkID int64, wantIDs []int64) {
+	t.Helper()
+	picks := s.linkPicks(t, linkID)
+	if len(picks) != len(wantIDs) {
+		t.Fatalf("picks = %d rows (%v), want %d", len(picks), picks, len(wantIDs))
+	}
+	for order, pick := range picks {
+		if pick.ProductID != wantIDs[order] || pick.SortOrder != int64(order) || pick.WorkspaceID != s.workspace.ID {
+			t.Fatalf("pick %d = %+v, want product %d order %d in workspace %d", order, pick, wantIDs[order], order, s.workspace.ID)
+		}
+	}
+}
+
+func TestCuratedLinkUpdateReplacesPicksInOrder(t *testing.T) {
+	s := newLinksSetup(t)
+	ctx := s.client.Context()
+	links := s.base + "/links"
+	rep := s.repClient()
+
+	extra := s.client.Create(factories.Product.Recycle(s.workspace), func(p *models.Product) {
+		p.SKU = "SKU-EXTRA"
+		p.Name = "Producto extra"
+	})
+
+	rep.PostJSON(links, s.form()).AssertRedirect(links)
+	link, err := model.Query[models.CatalogLink]().WhereEq("workspace_id", s.workspace.ID).Sole(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.assertPicks(t, link.ID, s.productIDs())
+
+	ids := s.productIDs()
+	// Reordered update: extra first, then the tail reversed; the first
+	// product is removed. Duplicates collapse to their first occurrence
+	// and non-positive ids are dropped, as before.
+	form := s.form()
+	form["product_ids"] = []int64{extra.ID, ids[5], ids[5], 0, ids[4], ids[3], ids[2], ids[1], -7}
+	rep.PutJSON(fmt.Sprintf("%s/%d", links, link.ID), form).AssertRedirect(links)
+	s.assertPicks(t, link.ID, []int64{extra.ID, ids[5], ids[4], ids[3], ids[2], ids[1]})
+}
+
+func TestCuratedLinkUpdateValidatesPicks(t *testing.T) {
+	s := newLinksSetup(t)
+	links := s.base + "/links"
+	rep := s.repClient()
+
+	rep.PostJSON(links, s.form()).AssertRedirect(links)
+	link, err := model.Query[models.CatalogLink]().WhereEq("workspace_id", s.workspace.ID).Sole(s.client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := fmt.Sprintf("%s/%d", links, link.ID)
+	ids := s.productIDs()
+
+	foreign := s.client.Create(factories.Product)
+	form := s.form()
+	form["product_ids"] = append(append([]int64{}, ids[:5]...), foreign.ID)
+	rep.PutJSON(path, form).AssertUnprocessable().AssertInvalid("product_ids")
+
+	inactive := s.client.Create(factories.Product.Recycle(s.workspace), func(p *models.Product) {
+		p.Active = false
+	})
+	form = s.form()
+	form["product_ids"] = append(append([]int64{}, ids[:4]...), inactive.ID, ids[5])
+	rep.PutJSON(path, form).AssertUnprocessable().AssertInvalid("product_ids")
+
+	// Duplicates do not count toward the 5 minimum after collapsing.
+	form = s.form()
+	form["product_ids"] = []int64{ids[0], ids[0], ids[1], ids[1], ids[2]}
+	rep.PutJSON(path, form).AssertUnprocessable().AssertInvalid("product_ids")
+
+	// More than 20 distinct picks is rejected.
+	many := make([]int64, 0, 21)
+	for i := range 21 {
+		product := s.client.Create(factories.Product.Recycle(s.workspace), func(p *models.Product) {
+			p.SKU = fmt.Sprintf("SKU-MANY-%02d", i)
+			p.Name = fmt.Sprintf("Producto many %d", i)
+		})
+		many = append(many, product.ID)
+	}
+	form = s.form()
+	form["product_ids"] = many
+	rep.PutJSON(path, form).AssertUnprocessable().AssertInvalid("product_ids")
+
+	// Rejected updates leave the stored picks untouched.
+	s.assertPicks(t, link.ID, ids)
+
+	// Another rep still gets a 404 and cannot change the picks.
+	other := s.client.ActingAs(s.otherRep.User)
+	other.PutJSON(path, s.form()).AssertNotFound()
+	s.assertPicks(t, link.ID, ids)
+}
+
+func TestLinkScopeSwitchReplacesPicks(t *testing.T) {
+	s := newLinksSetup(t)
+	links := s.base + "/links"
+	rep := s.repClient()
+
+	rep.PostJSON(links, s.form()).AssertRedirect(links)
+	link, err := model.Query[models.CatalogLink]().WhereEq("workspace_id", s.workspace.ID).Sole(s.client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := fmt.Sprintf("%s/%d", links, link.ID)
+	s.assertPicks(t, link.ID, s.productIDs())
+
+	form := s.form()
+	form["scope"] = "full"
+	form["product_ids"] = []int64{}
+	rep.PutJSON(path, form).AssertRedirect(links)
+	s.assertPicks(t, link.ID, nil)
+
+	rep.PutJSON(path, s.form()).AssertRedirect(links)
+	s.assertPicks(t, link.ID, s.productIDs())
+}

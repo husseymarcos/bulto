@@ -190,40 +190,32 @@ func pickedProducts(ctx context.Context, access admin.Access, form linkForm) ([]
 	if len(ids) < 5 || len(ids) > 20 {
 		return nil, admin.Invalid("product_ids", "Elegí entre 5 y 20 productos para la selección.")
 	}
-	for _, id := range ids {
-		found, err := admin.Scoped[models.Product](access).
-			WhereEq("id", id).WhereEq("active", true).Exists(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if !found {
-			return nil, admin.Invalid("product_ids", "Todos los productos deben estar activos en esta empresa.")
-		}
+	count, err := admin.Scoped[models.Product](access).
+		WhereEq("active", true).WhereIn("id", ids).Count(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if count != len(ids) {
+		return nil, admin.Invalid("product_ids", "Todos los productos deben estar activos en esta empresa.")
 	}
 	return ids, nil
 }
 
 func replacePicks(ctx context.Context, access admin.Access, link models.CatalogLink, productIDs []int64) error {
-	workspace := access.Workspace
-	existing, err := admin.Scoped[models.CatalogLinkProduct](access).
-		WhereEq("catalog_link_id", link.ID).Get(ctx)
-	if err != nil {
+	if _, err := admin.Scoped[models.CatalogLinkProduct](access).
+		WhereEq("catalog_link_id", link.ID).Delete(ctx); err != nil {
 		return err
 	}
-	for _, row := range existing {
-		if err := model.Delete(ctx, &row); err != nil {
-			return err
-		}
+	if len(productIDs) == 0 {
+		return nil
 	}
+	rows := make([]models.CatalogLinkProduct, 0, len(productIDs))
 	for order, productID := range productIDs {
-		row := models.CatalogLinkProduct{
-			WorkspaceID: workspace.ID, CatalogLinkID: link.ID, ProductID: productID, SortOrder: int64(order),
-		}
-		if err := model.Create(ctx, &row); err != nil {
-			return err
-		}
+		rows = append(rows, models.CatalogLinkProduct{
+			WorkspaceID: access.Workspace.ID, CatalogLinkID: link.ID, ProductID: productID, SortOrder: int64(order),
+		})
 	}
-	return nil
+	return model.InsertMany(ctx, rows)
 }
 
 func parseExpiry(raw *string, current *time.Time) (*time.Time, error) {

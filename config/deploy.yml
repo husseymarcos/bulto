@@ -48,6 +48,7 @@ volumes:
 
 env:
     clear:
+        APP_NAME: Bulto
         APP_ENV: production
         APP_DEBUG: 'false'
         APP_URL: https://bulto.click

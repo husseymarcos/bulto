@@ -16,7 +16,7 @@ import {
 import { useState } from 'react';
 import { Badge, Count, IconButton, Kbd, QuoteStatusBadge, SegmentedControl, StatusDot, Switch } from '../components/ui';
 import { formatMoney } from '../lib/money';
-import bultoIcon from '../../images/bulto-icon.webp';
+import { Logo } from '../components/Logo';
 import { focus } from './chrome';
 
 // Every number on the landing is illustrative demo data, kept in integer cents like the app.
@@ -177,7 +177,7 @@ export function SharePreview() {
         <div className="rounded-lg bg-[#0b141a] p-2.5">
             <div className="ml-auto max-w-[15rem] rounded-lg rounded-tr-sm bg-[#005c4b] p-1.5">
                 <div className="flex gap-2.5 rounded-md bg-black/25 p-2">
-                    <img src={bultoIcon} alt="" width={40} height={40} className="size-10 rounded-md" />
+                    <Logo className="size-10" />
                     <div className="min-w-0">
                         <p className="truncate text-xs font-medium text-white">Distribuidora Andina</p>
                         <p className="truncate text-[11px] text-white/60">Lista Mayorista · 148 productos</p>

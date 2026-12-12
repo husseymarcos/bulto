@@ -1,0 +1,53 @@
+@media (prefers-reduced-motion: no-preference) {
+    .dragon-flight {
+        animation: dragon-glide 4s ease-in-out infinite;
+    }
+
+    .dragon-left,
+    .dragon-right {
+        animation: dragon-beat 4s ease-in-out infinite;
+    }
+
+    .dragon-left {
+        transform-origin: 264px 311px;
+        --stroke: -16deg;
+        --fold: 0.94;
+    }
+
+    .dragon-right {
+        transform-origin: 316px 282px;
+        --stroke: 16deg;
+        --fold: 0.85;
+    }
+}
+
+@keyframes dragon-beat {
+    0%,
+    100% {
+        transform: rotate(0);
+    }
+    22%,
+    54% {
+        transform: rotate(var(--stroke)) scaleX(var(--fold));
+    }
+    39%,
+    74% {
+        transform: rotate(calc(var(--stroke) * -0.25));
+    }
+}
+
+@keyframes dragon-glide {
+    0%,
+    100% {
+        transform: translateY(4%);
+    }
+    30% {
+        transform: translateY(0);
+    }
+    46% {
+        transform: translateY(2%);
+    }
+    63% {
+        transform: translateY(-2%);
+    }
+}

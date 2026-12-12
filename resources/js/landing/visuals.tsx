@@ -442,7 +442,7 @@ export function IntentBoard() {
     const max = intent[0].views;
     return (
         <div className="gloss rounded-xl bg-neutral-900 p-5">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-medium text-white">Más vistos · esta semana</h3>
                 <span className="flex items-center gap-4 text-xs text-neutral-500">
                     <span className="flex items-center gap-1.5">
@@ -456,14 +456,14 @@ export function IntentBoard() {
             <ul className="mt-5 grid gap-4">
                 {intent.map((p) => (
                     <li key={p.sku} className="grid gap-1.5">
-                        <div className="flex items-baseline justify-between gap-3 text-sm">
-                            <span className="truncate text-neutral-200">
+                        <div className="flex flex-col gap-1 text-sm sm:flex-row sm:items-baseline sm:justify-between sm:gap-3">
+                            <span className="text-neutral-200 sm:truncate">
                                 <span className="mr-2 font-mono text-xs text-neutral-600">{p.sku}</span>
                                 {p.name}
                             </span>
                             <span className="flex shrink-0 items-center gap-2">
                                 {p.note && <Badge tone="accent">{p.note}</Badge>}
-                                <span className="font-mono text-xs text-neutral-400 tabular-nums">
+                                <span className="ml-auto font-mono text-xs text-neutral-400 tabular-nums">
                                     {p.views} / {p.orders}
                                 </span>
                             </span>

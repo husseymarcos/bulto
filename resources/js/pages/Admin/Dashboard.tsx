@@ -414,7 +414,10 @@ function QuotesCard({
             {current.rows.length === 0 ? (
                 <p className="mt-6 text-sm text-neutral-500">Todavía no hay pedidos en este período.</p>
             ) : (
-                <ul className="mt-4 grid grid-cols-2 gap-3">
+                <ul
+                    className="mt-4 grid gap-3"
+                    style={{ gridTemplateColumns: `repeat(${Math.min(current.rows.length, 3)}, 1fr)` }}
+                >
                     {current.rows.map((row, i) => (
                         <li key={`${i}-${row.label}`} className="gloss min-w-0 rounded-lg p-4">
                             <span className={`mb-3 block h-1 w-6 rounded-full ${shades[i % shades.length]}`} />

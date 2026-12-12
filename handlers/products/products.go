@@ -2,16 +2,17 @@ package products
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 
-	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/catalogwrite"
 	"app/handlers/admin"
 	"app/handlers/products/images"
 	"app/models"
@@ -180,77 +181,40 @@ func save(r *web.Request, creating bool) *web.Response {
 }
 
 func saveProduct(ctx context.Context, access admin.Access, product models.Product, form productForm) error {
-	if form.CategoryID != nil {
-		found, err := admin.Scoped[models.Category](access).WhereEq("id", *form.CategoryID).Exists(ctx)
-		if err != nil {
-			return err
-		}
-		if !found {
-			return admin.Invalid("category_id", "Elegí una categoría de este espacio.")
-		}
+	writes := catalogwrite.New(access.Workspace.ID)
+	saved, err := writes.SaveProduct(ctx, product, catalogwrite.ProductInput{
+		CategoryID:  form.CategoryID,
+		SKU:         form.SKU,
+		Name:        form.Name,
+		Description: form.Description,
+		StockStatus: form.StockStatus,
+		Active:      *form.Active,
+	})
+	if errors.Is(err, catalogwrite.ErrCategoryNotFound) {
+		return admin.Invalid("category_id", "Elegí una categoría de este espacio.")
 	}
-	exists, err := admin.Scoped[models.Product](access).WhereEq("sku", form.SKU).WhereNe("id", product.ID).Exists(ctx)
+	if errors.Is(err, catalogwrite.ErrSKUInUse) {
+		return admin.Invalid("sku", "Ya existe un producto con ese SKU.")
+	}
 	if err != nil {
 		return err
 	}
-	if exists {
-		return admin.Invalid("sku", "Ya existe un producto con ese SKU.")
+	tiers := make([]catalogwrite.TierInput, 0, len(form.Tiers))
+	for _, tier := range form.Tiers {
+		tiers = append(tiers, catalogwrite.TierInput{
+			ID: tier.ID, Label: tier.Label, UnitsPerPack: tier.UnitsPerPack, MinPacks: tier.MinPacks,
+		})
 	}
-	if product.ID == 0 {
-		product.CategoryID, product.SKU, product.Name = form.CategoryID, form.SKU, form.Name
-		product.Description, product.StockStatus, product.Active = form.Description, form.StockStatus, *form.Active
-		if err := model.Create(ctx, &product); err != nil {
-			return err
+	if _, err := writes.SetTiers(ctx, saved, tiers); err != nil {
+		var tierErr *catalogwrite.Error
+		if errors.As(err, &tierErr) && errors.Is(err, catalogwrite.ErrTierNotOnProduct) {
+			return admin.Invalid(fmt.Sprintf("tiers.%d.id", tierErr.Index), "La presentación no pertenece a este producto o está repetida.")
 		}
-	} else if err := model.Update(ctx, &product, db.Values{
-		"category_id": form.CategoryID, "sku": form.SKU, "name": form.Name,
-		"description": form.Description, "stock_status": form.StockStatus, "active": *form.Active,
-	}); err != nil {
 		return err
 	}
-
-	return saveTiers(ctx, access, product, form.Tiers)
+	return nil
 }
 
 func tiersFor(access admin.Access, product models.Product) *model.Builder[models.PackagingTier] {
 	return admin.Scoped[models.PackagingTier](access).WhereEq("product_id", product.ID)
-}
-
-func saveTiers(ctx context.Context, access admin.Access, product models.Product, forms []tierForm) error {
-	workspace := access.Workspace
-	tiers, err := tiersFor(access, product).Get(ctx)
-	if err != nil {
-		return err
-	}
-	remaining := make(map[int64]models.PackagingTier, len(tiers))
-	for _, tier := range tiers {
-		remaining[tier.ID] = tier
-	}
-	for order, form := range forms {
-		tier := models.PackagingTier{WorkspaceID: workspace.ID, ProductID: product.ID}
-		if form.ID != 0 {
-			var found bool
-			tier, found = remaining[form.ID]
-			if !found {
-				return admin.Invalid(fmt.Sprintf("tiers.%d.id", order), "La presentación no pertenece a este producto o está repetida.")
-			}
-			delete(remaining, form.ID)
-		}
-		if tier.ID == 0 {
-			tier.Label, tier.UnitsPerPack, tier.MinPacks, tier.SortOrder = form.Label, form.UnitsPerPack, form.MinPacks, int64(order)
-			if err := model.Create(ctx, &tier); err != nil {
-				return err
-			}
-		} else if err := model.Update(ctx, &tier, db.Values{
-			"label": form.Label, "units_per_pack": form.UnitsPerPack, "min_packs": form.MinPacks, "sort_order": order,
-		}); err != nil {
-			return err
-		}
-	}
-	for _, tier := range remaining {
-		if err := model.Delete(ctx, &tier); err != nil {
-			return err
-		}
-	}
-	return nil
 }

@@ -1,15 +1,16 @@
 package prices
 
 import (
+	"errors"
 	"strconv"
 
-	"go.laravel.com/db"
+	"go.laravel.com/auth"
 	"go.laravel.com/inertia"
-	"go.laravel.com/model"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/catalogwrite"
 	"app/handlers/admin"
 	"app/models"
 )
@@ -104,31 +105,21 @@ func Update(r *web.Request) *web.Response {
 		if err != nil {
 			return err
 		}
-		query := admin.Scoped[models.PriceListItem](access).WhereEq("price_list_id", list.ID).WhereEq("packaging_tier_id", tier.ID)
-		item, err := query.First(r)
-		if db.IsNotFound(err) {
-			item = models.PriceListItem{WorkspaceID: workspace.ID, PriceListID: list.ID, PackagingTierID: tier.ID}
-		} else if err != nil {
-			return err
-		}
 		form, err := r.Validate[priceForm]()
 		if err != nil {
 			return err
 		}
-
 		cents, present := form.UnitPriceCents.Get()
 		if !present {
 			return admin.Invalid("unit_price_cents", "Ingresá un precio o enviá el campo vacío para quitarlo.")
 		}
-		if cents == nil {
-			_, err := query.Delete(r)
+		if err := catalogwrite.New(workspace.ID).SetPrice(r, list.ID, tier.ID, cents); err != nil {
+			if errors.Is(err, catalogwrite.ErrPriceListNotFound) || errors.Is(err, catalogwrite.ErrTierNotFound) {
+				return auth.DenyAsNotFound()
+			}
 			return err
 		}
-		if item.ID == 0 {
-			item.UnitPriceCents = *cents
-			return model.Create(r, &item)
-		}
-		return model.Update(r, &item, db.Values{"unit_price_cents": *cents})
+		return nil
 	})
 	if err != nil {
 		return web.Fail(err)

@@ -1,13 +1,15 @@
 package categories
 
 import (
-	"go.laravel.com/db"
+	"errors"
+
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/catalogwrite"
 	"app/handlers/admin"
 	"app/models"
 )
@@ -115,18 +117,13 @@ func save(r *web.Request, creating bool) *web.Response {
 		if err != nil {
 			return err
 		}
-		exists, err := admin.Scoped[models.Category](access).WhereEq("slug", form.Slug).WhereNe("id", category.ID).Exists(r)
-		if err != nil {
+		if _, err := catalogwrite.New(workspace.ID).SaveCategory(r, category, form.Name, form.Slug); err != nil {
+			if errors.Is(err, catalogwrite.ErrSlugInUse) {
+				return admin.Invalid("slug", "Ya existe una categoría con ese identificador.")
+			}
 			return err
 		}
-		if exists {
-			return admin.Invalid("slug", "Ya existe una categoría con ese identificador.")
-		}
-		if creating {
-			category.Name, category.Slug = form.Name, form.Slug
-			return model.Create(r, &category)
-		}
-		return model.Update(r, &category, db.Values{"name": form.Name, "slug": form.Slug})
+		return nil
 	})
 	if err != nil {
 		return web.Fail(err)

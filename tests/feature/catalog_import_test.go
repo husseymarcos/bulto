@@ -8,6 +8,7 @@ import (
 
 	"github.com/gen2brain/webp"
 	"github.com/xuri/excelize/v2"
+	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
 	"go.laravel.com/queuetest"
@@ -201,6 +202,42 @@ func TestProductImageUploadGeneratesWebPVariants(t *testing.T) {
 	}
 	if got := img.Bounds().Dx(); got != 800 {
 		t.Fatalf("thumb width = %d, want 800", got)
+	}
+}
+
+func TestImportJobFailsWhenImporterIsDemoted(t *testing.T) {
+	client, workspace, admin, _ := importSetup(t)
+	list := client.Create(factories.PriceList.Recycle(workspace))
+	ctx := client.Context()
+	if err := storage.Put(ctx, "imports/demoted.csv", []byte(importCSV)); err != nil {
+		t.Fatal(err)
+	}
+	imp := models.CatalogImport{
+		WorkspaceID: workspace.ID, PriceListID: list.ID, ImportedByMemberID: admin.ID,
+		Filename: "precios.csv", StoragePath: "imports/demoted.csv", Status: models.ImportQueued,
+	}
+	if err := model.Create(ctx, &imp); err != nil {
+		t.Fatal(err)
+	}
+	// The admin who queued the import is a rep by the time the job runs.
+	if err := model.Update(ctx, &admin, db.Values{"role": models.RoleRep}); err != nil {
+		t.Fatal(err)
+	}
+	client.Attempt(jobs.ImportCatalog{ImportID: imp.ID}).AssertSucceeded()
+
+	got, err := model.Find[models.CatalogImport](ctx, imp.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != models.ImportFailed {
+		t.Fatalf("import status = %s, want failed (errors %+v)", got.Status, got.Errors.V)
+	}
+	count, err := model.Query[models.Product]().WhereEq("workspace_id", workspace.ID).Count(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("products written = %d, want 0 for a demoted importer", count)
 	}
 }
 

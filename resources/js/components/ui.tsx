@@ -1,10 +1,18 @@
-import { ChevronDown, LoaderCircle, Search } from 'lucide-react';
-import type {
-    ButtonHTMLAttributes,
-    InputHTMLAttributes,
-    ReactNode,
-    SelectHTMLAttributes,
-    TextareaHTMLAttributes,
+import { Check, ChevronDown, LoaderCircle, Search } from 'lucide-react';
+import {
+    Children,
+    isValidElement,
+    useEffect,
+    useId,
+    useRef,
+    useState,
+    type ChangeEvent,
+    type FocusEvent,
+    type ButtonHTMLAttributes,
+    type InputHTMLAttributes,
+    type ReactNode,
+    type SelectHTMLAttributes,
+    type TextareaHTMLAttributes,
 } from 'react';
 
 // Bulto's UI primitives: near-monochrome glossy surfaces (.gloss* in app.css), Geist type,
@@ -209,19 +217,252 @@ export function SearchInput({
     );
 }
 
-export function Select({ className = '', children, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
+type SelectOption = { value: string; label: ReactNode; text: string; disabled: boolean };
+
+function optionText(node: ReactNode): string {
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (Array.isArray(node)) return node.map(optionText).join('');
+    if (isValidElement(node)) return optionText((node.props as { children?: ReactNode }).children);
+    return '';
+}
+
+function fold(text: string) {
+    return text.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('es-AR');
+}
+
+export function Select({
+    className = '',
+    children,
+    value,
+    defaultValue,
+    onChange,
+    name,
+    id,
+    disabled = false,
+    required = false,
+    ...props
+}: SelectHTMLAttributes<HTMLSelectElement>) {
+    const options: SelectOption[] = Children.toArray(children)
+        .filter(isValidElement)
+        .map((child) => {
+            const option = child.props as { value?: string | number; disabled?: boolean; children?: ReactNode };
+            const text = optionText(option.children);
+            return {
+                value: option.value !== undefined ? String(option.value) : text,
+                label: option.children,
+                text,
+                disabled: option.disabled ?? false,
+            };
+        });
+
+    const controlled = value !== undefined;
+    const [internal, setInternal] = useState(() =>
+        defaultValue !== undefined ? String(defaultValue) : (options[0]?.value ?? ''),
+    );
+    const current = controlled ? String(value) : internal;
+    const selectedIndex = options.findIndex((option) => option.value === current);
+
+    const [open, setOpen] = useState(false);
+    const [active, setActive] = useState(-1);
+    const root = useRef<HTMLSpanElement>(null);
+    const list = useRef<HTMLDivElement>(null);
+    const typeahead = useRef({ buffer: '', timer: undefined as ReturnType<typeof setTimeout> | undefined });
+    const baseId = useId().replace(/:/g, '');
+    const listboxId = `${id ?? baseId}-listbox`;
+    const optionId = (index: number) => `${listboxId}-option-${index}`;
+
+    const enabled = options.map((option, index) => (option.disabled ? -1 : index)).filter((index) => index >= 0);
+
+    function step(from: number, direction: 1 | -1) {
+        if (enabled.length === 0) return from;
+        if (from < 0) return direction > 0 ? enabled[0] : enabled[enabled.length - 1];
+        const position = enabled.indexOf(from);
+        const next = position === -1 ? 0 : (position + direction + enabled.length) % enabled.length;
+        return enabled[next];
+    }
+
+    function openWith(index: number) {
+        setActive(index >= 0 ? index : step(-1, 1));
+        setOpen(true);
+    }
+
+    function choose(next: string) {
+        if (!controlled) setInternal(next);
+        if (onChange && next !== current) {
+            onChange({
+                target: { value: next, name },
+                currentTarget: { value: next, name },
+            } as unknown as ChangeEvent<HTMLSelectElement>);
+        }
+    }
+
+    function close(commit: boolean) {
+        if (open && commit && active >= 0 && options[active] && !options[active].disabled)
+            choose(options[active].value);
+        setOpen(false);
+    }
+
+    function type(text: string) {
+        const state = typeahead.current;
+        clearTimeout(state.timer);
+        state.buffer += fold(text);
+        state.timer = setTimeout(() => (state.buffer = ''), 500);
+        const start = (open ? active : selectedIndex) + 1;
+        for (let offset = 0; offset < options.length; offset++) {
+            const index = (start + offset) % options.length;
+            const option = options[index];
+            if (option && !option.disabled && fold(option.text).startsWith(state.buffer)) {
+                if (open) setActive(index);
+                else choose(option.value);
+                return;
+            }
+        }
+    }
+
+    useEffect(() => {
+        if (!open) return;
+        const element = list.current;
+        const row = element?.children[active] as HTMLElement | undefined;
+        if (!element || !row) return;
+        if (row.offsetTop < element.scrollTop) element.scrollTop = row.offsetTop;
+        else if (row.offsetTop + row.offsetHeight > element.scrollTop + element.clientHeight)
+            element.scrollTop = row.offsetTop + row.offsetHeight - element.clientHeight;
+    }, [open, active]);
+
+    useEffect(() => {
+        if (!open) return;
+        const onPointerDown = (event: PointerEvent) => {
+            if (root.current && !root.current.contains(event.target as Node)) setOpen(false);
+        };
+        document.addEventListener('pointerdown', onPointerDown);
+        return () => document.removeEventListener('pointerdown', onPointerDown);
+    }, [open]);
+
+    useEffect(() => () => clearTimeout(typeahead.current.timer), []);
+
     return (
-        <span className={`relative inline-flex ${className}`}>
-            <select
-                className={`h-9 w-full cursor-pointer appearance-none pr-9 pl-3 focus:outline-none disabled:cursor-default disabled:text-neutral-600 ${field}`}
-                {...props}
+        <span ref={root} className={`relative inline-flex ${className}`}>
+            {name !== undefined && <input type="hidden" name={name} value={current} disabled={disabled || undefined} />}
+            <button
+                type="button"
+                role="combobox"
+                aria-haspopup="listbox"
+                aria-expanded={open}
+                aria-controls={listboxId}
+                aria-activedescendant={open && active >= 0 ? optionId(active) : undefined}
+                aria-label={props['aria-label']}
+                aria-describedby={props['aria-describedby']}
+                aria-invalid={props['aria-invalid']}
+                aria-required={required || undefined}
+                id={id}
+                disabled={disabled}
+                onBlur={
+                    props.onBlur
+                        ? (event) => props.onBlur?.(event as unknown as FocusEvent<HTMLSelectElement>)
+                        : undefined
+                }
+                onFocus={
+                    props.onFocus
+                        ? (event) => props.onFocus?.(event as unknown as FocusEvent<HTMLSelectElement>)
+                        : undefined
+                }
+                onKeyDown={(event) => {
+                    if (disabled) return;
+                    switch (event.key) {
+                        case 'ArrowDown':
+                            event.preventDefault();
+                            if (open) setActive((value_) => step(value_, 1));
+                            else openWith(selectedIndex);
+                            break;
+                        case 'ArrowUp':
+                            event.preventDefault();
+                            if (open) setActive((value_) => step(value_, -1));
+                            else openWith(selectedIndex >= 0 ? selectedIndex : step(-1, -1));
+                            break;
+                        case 'Home':
+                            if (open && enabled.length > 0) {
+                                event.preventDefault();
+                                setActive(enabled[0]);
+                            }
+                            break;
+                        case 'End':
+                            if (open && enabled.length > 0) {
+                                event.preventDefault();
+                                setActive(enabled[enabled.length - 1]);
+                            }
+                            break;
+                        case 'Enter':
+                        case ' ':
+                            event.preventDefault();
+                            if (open) close(true);
+                            else openWith(selectedIndex);
+                            break;
+                        case 'Escape':
+                            if (open) {
+                                event.preventDefault();
+                                setOpen(false);
+                            }
+                            break;
+                        case 'Tab':
+                            if (open) setOpen(false);
+                            break;
+                        default:
+                            if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey)
+                                type(event.key);
+                    }
+                }}
+                onClick={() => {
+                    if (!disabled) {
+                        if (open) setOpen(false);
+                        else openWith(selectedIndex);
+                    }
+                }}
+                className={`flex h-9 w-full cursor-pointer items-center justify-between gap-2 pr-3 pl-3 text-left focus:outline-none disabled:cursor-default disabled:text-neutral-600 ${field} ${open ? 'shadow-[inset_0_0_0_1px_var(--color-emerald-400)]' : ''}`}
             >
-                {children}
-            </select>
-            <ChevronDown
-                className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-neutral-500"
-                aria-hidden
-            />
+                <span className="min-w-0 truncate">{options[selectedIndex]?.label ?? ''}</span>
+                <ChevronDown
+                    className={`size-4 shrink-0 text-neutral-500 transition-transform ${open ? 'rotate-180' : ''}`}
+                    aria-hidden
+                />
+            </button>
+            {open && options.length > 0 && (
+                <div
+                    ref={list}
+                    id={listboxId}
+                    role="listbox"
+                    className="gloss-raised absolute top-full left-0 z-50 mt-1.5 max-h-64 min-w-full overflow-y-auto rounded-lg bg-neutral-900 p-1 text-sm"
+                >
+                    {options.map((option, index) => {
+                        const selected = index === selectedIndex;
+                        return (
+                            <div
+                                key={`${option.value}-${index}`}
+                                id={optionId(index)}
+                                role="option"
+                                aria-selected={selected}
+                                aria-disabled={option.disabled || undefined}
+                                onMouseEnter={() => {
+                                    if (!option.disabled) setActive(index);
+                                }}
+                                onMouseDown={(event) => {
+                                    event.preventDefault();
+                                    if (option.disabled) return;
+                                    choose(option.value);
+                                    setOpen(false);
+                                }}
+                                className={`flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 ${
+                                    option.disabled ? 'cursor-default text-neutral-600' : 'text-neutral-100'
+                                } ${index === active && !option.disabled ? 'bg-white/10' : ''}`}
+                            >
+                                <span className="w-4 shrink-0">
+                                    {selected && <Check className="size-4 text-emerald-400" aria-hidden />}
+                                </span>
+                                <span className="min-w-0 truncate">{option.label}</span>
+                            </div>
+                        );
+                    })}
+                </div>
+            )}
         </span>
     );
 }

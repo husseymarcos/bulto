@@ -76,9 +76,12 @@ function cheapest(product: Product): Tier | null {
         );
 }
 
-/** Percent saved per unit against the product's first (smallest) presentation. */
+/** Percent saved per unit against the product's smallest presentation, whatever its display order. */
 function savings(product: Product, tier: Tier): number {
-    const base = product.tiers[0];
+    const base = product.tiers.reduce<Tier | undefined>(
+        (small, t) => (small && small.units_per_pack <= t.units_per_pack ? small : t),
+        undefined,
+    );
     if (!base || base === tier || !priced(base) || !priced(tier)) return 0;
     const baseCents = cents(base.unit_price_cents);
     if (baseCents <= 0n) return 0;

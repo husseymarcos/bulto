@@ -135,17 +135,37 @@ export function Sheet({
     }, [open]);
 
     useEffect(() => {
-        if (!open) return;
+        if (!open || !mounted) return;
+        const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
         panel.current?.focus();
-        const onKey = (event: KeyboardEvent) => event.key === 'Escape' && onClose();
+        // Keep Tab inside the sheet, wrapping at either end.
+        const onKey = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') onClose();
+            if (event.key !== 'Tab' || !panel.current) return;
+            const items = panel.current.querySelectorAll<HTMLElement>(
+                'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled])',
+            );
+            if (items.length === 0) return;
+            const first = items[0];
+            const last = items[items.length - 1];
+            const active = document.activeElement;
+            if (event.shiftKey && (active === first || active === panel.current)) {
+                event.preventDefault();
+                last.focus();
+            } else if (!event.shiftKey && (active === last || !panel.current.contains(active))) {
+                event.preventDefault();
+                first.focus();
+            }
+        };
         const overflow = document.body.style.overflow;
         document.body.style.overflow = 'hidden';
         window.addEventListener('keydown', onKey);
         return () => {
             document.body.style.overflow = overflow;
             window.removeEventListener('keydown', onKey);
+            trigger?.focus();
         };
-    }, [open, onClose]);
+    }, [open, mounted, onClose]);
 
     if (!mounted) return null;
     return (

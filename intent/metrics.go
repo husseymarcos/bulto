@@ -284,6 +284,19 @@ func (m Metrics) QuoteRows(ctx context.Context, rng Range) ([]models.QuoteReques
 		Get(ctx)
 }
 
+// QuoteDashboardRows loads only the quote columns the dashboard buckets
+// on. The full rows carry the items JSON snapshot and buyer fields the
+// dashboard never reads, so projecting them out keeps a wide window of
+// quotes cheap to scan.
+func (m Metrics) QuoteDashboardRows(ctx context.Context, rng Range) ([]models.QuoteRequest, error) {
+	return m.quotes().
+		WhereIn("catalog_link_id", m.linkIDs).
+		WhereGe("created_at", rng.Start).
+		WhereLt("created_at", rng.End).
+		Select("catalog_link_id", "rep_member_id", "currency", "total_cents", "status", "created_at").
+		Get[models.QuoteRequest](ctx)
+}
+
 // QuoteStats aggregates the quotes in a range. ByProduct counts each
 // quote once per product from its item snapshot, so orders placed
 // before event tracking shipped cannot invent zero-quote signals the

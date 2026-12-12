@@ -218,6 +218,71 @@ func TestProductsCarriesFirstThumbnail(t *testing.T) {
 	}
 }
 
+// The buyer page keeps only the first image per product, in image order:
+// lowest sort_order wins, ties break by lowest id, and a chosen image
+// without a thumbnail falls back to its storage path.
+func TestProductsFirstThumbnailFollowsImageOrder(t *testing.T) {
+	s := newOfferSetup(t)
+	ctx := s.client.Context()
+	thumb := "products/late.webp"
+	images := []models.ProductImage{
+		{WorkspaceID: s.workspace.ID, ProductID: s.p1.ID, StoragePath: "products/late.jpg", ThumbPath: &thumb, SortOrder: 2},
+		{WorkspaceID: s.workspace.ID, ProductID: s.p1.ID, StoragePath: "products/first.jpg", SortOrder: 1},
+		{WorkspaceID: s.workspace.ID, ProductID: s.p1.ID, StoragePath: "products/tie-loser.jpg", ThumbPath: &thumb, SortOrder: 1},
+	}
+	for i := range images {
+		if err := model.Create(ctx, &images[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	products, err := offers.New(s.full, s.shown).Products(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := products[0].ThumbURL
+	if got == nil || !strings.Contains(*got, "products/first.jpg") {
+		t.Fatalf("thumb_url = %v, want a URL for products/first.jpg", got)
+	}
+}
+
+// A tier's price comes only from the link's own price list: an item in
+// another list neither reprices nor duplicates the tier.
+func TestProductsPriceJoinIgnoresOtherLists(t *testing.T) {
+	s := newOfferSetup(t)
+	ctx := s.client.Context()
+	other := s.client.Create(factories.PriceList.Recycle(s.workspace), func(pl *models.PriceList) {
+		pl.Name = "Otra"
+		pl.ShowPrices = true
+	})
+	if err := model.Create(ctx, &models.PriceListItem{
+		WorkspaceID: s.workspace.ID, PriceListID: other.ID, PackagingTierID: s.unidad.ID, UnitPriceCents: 9999,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	otherLink := models.CatalogLink{
+		WorkspaceID: s.workspace.ID, CreatedByMemberID: s.full.CreatedByMemberID, PriceListID: other.ID,
+		Token: "offer-other", Title: "Catálogo Sur", Scope: models.ScopeFull, Active: true,
+	}
+	if err := model.Create(ctx, &otherLink); err != nil {
+		t.Fatal(err)
+	}
+
+	shown, err := offers.New(s.full, s.shown).Products(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(shown[0].Tiers) != 1 || shown[0].Tiers[0].UnitPriceCents == nil || *shown[0].Tiers[0].UnitPriceCents != "1000" {
+		t.Fatalf("shown tiers = %+v, want one tier at 1000", shown[0].Tiers)
+	}
+	priced, err := offers.New(otherLink, other).Products(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(priced[0].Tiers) != 1 || priced[0].Tiers[0].UnitPriceCents == nil || *priced[0].Tiers[0].UnitPriceCents != "9999" {
+		t.Fatalf("other tiers = %+v, want one tier at 9999", priced[0].Tiers)
+	}
+}
+
 func TestOffersFollowsScopeAndActiveRules(t *testing.T) {
 	s := newOfferSetup(t)
 	ctx := s.client.Context()

@@ -170,8 +170,10 @@ func buyerCategories(r *web.Request, link models.CatalogLink, products []offers.
 	if len(ids) == 0 {
 		return []buyerCategory{}, nil
 	}
-	rows, err := model.Query[models.Category]().WhereEq("workspace_id", link.WorkspaceID).
-		WhereIn("id", ids).OrderBy("sort_order").OrderBy("name").OrderBy("id").Get(r)
+	rows, err := db.Table("categories").Select("id", "name").
+		WhereEq("workspace_id", link.WorkspaceID).
+		WhereIn("id", ids).OrderBy("sort_order").OrderBy("name").OrderBy("id").
+		Get[models.Category](r)
 	if err != nil {
 		return nil, err
 	}

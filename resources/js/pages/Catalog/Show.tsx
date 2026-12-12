@@ -164,6 +164,10 @@ export default function Show({
     const closeCart = useCallback(() => setCartOpen(false), []);
 
     const seenViews = useRef(new Set<number>());
+    // Packs per product before the last cart change, so the first add of
+    // a product fires one add_to_cart beacon (the server deduplicates
+    // per session and product on top of this).
+    const cartProductsRef = useRef<Record<number, number>>({});
 
     useEffect(() => {
         track(link.token, 'link_open');
@@ -198,6 +202,20 @@ export default function Show({
         const timer = setTimeout(() => track(link.token, 'search', { query: term }), 600);
         return () => clearTimeout(timer);
     }, [link.token, locked, query]);
+
+    useEffect(() => {
+        if (locked) return;
+        const previous = cartProductsRef.current;
+        const current: Record<number, number> = {};
+        for (const product of all) {
+            const packs = product.tiers.reduce((sum, tier) => sum + (cart[tier.id] ?? 0), 0);
+            current[product.id] = packs;
+            if (packs > 0 && !(previous[product.id] > 0)) {
+                track(link.token, 'add_to_cart', { product_id: product.id });
+            }
+        }
+        cartProductsRef.current = current;
+    }, [link.token, locked, all, cart]);
 
     const initials = workspace.name
         .split(/\s+/)

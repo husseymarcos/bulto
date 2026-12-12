@@ -270,3 +270,56 @@ func TestAnalyticsRejectsNonMembers(t *testing.T) {
 	s.client.ActingAs(outsider.User).Get(s.url).AssertNotFound()
 	s.client.NewBrowser().Get(s.url).AssertRedirect("/login")
 }
+
+// The charts read a zero-filled daily series over the chosen range plus
+// the cart-add total, both scoped exactly like the other aggregates:
+// admins see every link, reps only their own.
+func TestAnalyticsSeriesPropAndAddToCartTotal(t *testing.T) {
+	s := newAnalyticsSetup(t)
+	loc, err := time.LoadLocation("America/Argentina/Buenos_Aires")
+	if err != nil {
+		loc = time.FixedZone("America/Argentina/Buenos_Aires", -3*60*60)
+	}
+	arNow := s.now.In(loc)
+	today := time.Date(arNow.Year(), arNow.Month(), arNow.Day(), 12, 0, 0, 0, loc)
+	twoDaysAgo := today.AddDate(0, 0, -2)
+
+	seed := func(link models.CatalogLink, product *models.Product, eventType models.EventType, session string, at time.Time) {
+		event := models.CatalogEvent{
+			WorkspaceID: s.workspace.ID, CatalogLinkID: link.ID,
+			EventType: eventType, SessionHash: session, OccurredAt: at,
+		}
+		if product != nil {
+			event.ProductID = &product.ID
+		}
+		event.Metadata.V = map[string]string{}
+		if err := model.Create(s.client.Context(), &event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seed(s.repLink, &s.products[0], models.EventAddToCart, "cart-rep", today)
+	seed(s.otherLink, &s.products[2], models.EventAddToCart, "cart-other", today)
+	seed(s.repLink, nil, models.EventLinkOpen, "two-days-ago", twoDaysAgo)
+
+	admin := s.client.ActingAs(s.admin.User)
+	admin.Get(s.url).AssertOK().
+		AssertProp("totals.add_to_cart", 2).
+		AssertProp("series.29.date", today.Format("2006-01-02")).
+		AssertProp("series.29.add_to_cart", 2).
+		AssertProp("series.27.date", twoDaysAgo.Format("2006-01-02")).
+		AssertProp("series.27.opens", 1).
+		AssertPropMissing("series.30")
+
+	week := fmt.Sprintf("?from=%s&to=%s",
+		today.AddDate(0, 0, -6).Format("2006-01-02"), today.Format("2006-01-02"))
+	admin.Get(s.url+week).AssertOK().
+		AssertProp("series.6.date", today.Format("2006-01-02")).
+		AssertProp("series.6.add_to_cart", 2).
+		AssertPropMissing("series.7")
+
+	rep := s.repClient()
+	rep.Get(s.url).AssertOK().
+		AssertProp("totals.add_to_cart", 1).
+		AssertProp("series.29.add_to_cart", 1).
+		AssertProp("series.27.opens", 1)
+}

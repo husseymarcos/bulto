@@ -192,39 +192,42 @@ func Record(ctx context.Context, link models.CatalogLink, buyer Buyer, e Event) 
 // handoff. Each order is a fresh conversion, never a duplicate.
 func RecordQuote(ctx context.Context, link models.CatalogLink, buyer Buyer, quoteID int64, items []models.QuoteItem) error {
 	seen := map[int64]bool{}
+	events := make([]models.CatalogEvent, 0, len(items))
+	occurredAt := time.Now().UTC()
 	for _, item := range items {
 		if seen[item.ProductID] {
 			continue
 		}
 		seen[item.ProductID] = true
-		productID := item.ProductID
-		if err := Record(ctx, link, buyer, Event{
-			Type: models.EventQuoteSubmit, ProductID: &productID, QuoteID: quoteID,
-		}); err != nil {
-			return err
-		}
+		events = append(events, quoteEvent(link, buyer, quoteID, item.ProductID, occurredAt))
 	}
-	return nil
+	return model.InsertMany(ctx, events)
 }
 
 func recordQuote(ctx context.Context, link models.CatalogLink, buyer Buyer, e Event) error {
 	if e.ProductID == nil {
 		return errors.New("intent: quote_submit event needs a product")
 	}
+	event := quoteEvent(link, buyer, e.QuoteID, *e.ProductID, time.Now().UTC())
+	return model.Create(ctx, &event)
+}
+
+// quoteEvent builds one quote_submit event for a quoted product. With
+// no buyer cookie survived, the session hash falls back to a hash only
+// this quote and product can produce, so the products of one order
+// still share no session with any other order.
+func quoteEvent(link models.CatalogLink, buyer Buyer, quoteID, productID int64, occurredAt time.Time) models.CatalogEvent {
 	hash := buyer.SessionHash
 	if hash == "" {
-		// No buyer cookie survived: fall back to a hash only this
-		// quote and product can produce, so the products of one
-		// order still share no session with any other order.
-		sum := sha256.Sum256([]byte(fmt.Sprintf("quote:%d:%d", e.QuoteID, *e.ProductID)))
+		sum := sha256.Sum256([]byte(fmt.Sprintf("quote:%d:%d", quoteID, productID)))
 		hash = hex.EncodeToString(sum[:])
 	}
 	event := models.CatalogEvent{
-		WorkspaceID: link.WorkspaceID, CatalogLinkID: link.ID, ProductID: e.ProductID,
-		EventType: models.EventQuoteSubmit, SessionHash: hash, OccurredAt: time.Now().UTC(),
+		WorkspaceID: link.WorkspaceID, CatalogLinkID: link.ID, ProductID: &productID,
+		EventType: models.EventQuoteSubmit, SessionHash: hash, OccurredAt: occurredAt,
 	}
-	event.Metadata.V = map[string]string{"quote_id": fmt.Sprint(e.QuoteID)}
-	return model.Create(ctx, &event)
+	event.Metadata.V = map[string]string{"quote_id": fmt.Sprint(quoteID)}
+	return event
 }
 
 func validSuppliedSession(value string) bool {

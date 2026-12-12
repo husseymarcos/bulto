@@ -11,7 +11,8 @@ import {
     type Page,
     type Workspace,
 } from '../../components/Admin';
-import { Button, buttonClass, Select, TextInput } from '../../components/ui';
+import { WhatsAppIcon } from '../../components/Catalog';
+import { Badge, Button, buttonClass, Select, TextInput, type Tone } from '../../components/ui';
 
 type PriceList = { id: number; name: string; currency: string; show_prices: boolean };
 type Product = { id: number; name: string; sku: string };
@@ -46,7 +47,7 @@ function ShareButtons({ token, title }: { token: string; title: string }) {
     return (
         <span className="admin-actions">
             <Button variant="secondary" type="button" onClick={copy}>
-                {copied ? '¡Copiado!' : 'Copiar enlace'}
+                {copied ? '¡Copiado!' : 'Copiar link'}
             </Button>
             <a
                 className={buttonClass('secondary')}
@@ -54,13 +55,14 @@ function ShareButtons({ token, title }: { token: string; title: string }) {
                 target="_blank"
                 rel="noreferrer"
             >
+                <WhatsAppIcon className="size-4" />
                 Compartir por WhatsApp
             </a>
             {showUrl && (
                 <TextInput
                     readOnly
                     value={url}
-                    aria-label="Enlace del catálogo"
+                    aria-label="Link del catálogo"
                     onFocus={(event) => event.currentTarget.select()}
                 />
             )}
@@ -73,6 +75,12 @@ function statusOf(link: CatalogLink) {
     if (link.expires_at && new Date(link.expires_at).getTime() <= Date.now()) return 'Vencido';
     return 'Activo';
 }
+
+const statusTones: Record<ReturnType<typeof statusOf>, Tone> = {
+    Activo: 'accent',
+    Vencido: 'danger',
+    Revocado: 'muted',
+};
 
 function localInputValue(iso?: string | null) {
     if (!iso) return '';
@@ -104,8 +112,8 @@ export default function Links({
         <AdminShell
             workspace={workspace}
             section="links"
-            title={link ? link.title : 'Enlaces de catálogo'}
-            action={link && <Link href={url}>Volver a enlaces</Link>}
+            title={link ? link.title : 'Links de catálogo'}
+            action={link && <Link href={url}>Volver a links</Link>}
         >
             <div className={link ? 'admin-editor' : 'admin-split'}>
                 {links && (
@@ -114,32 +122,45 @@ export default function Links({
                             <ul className="admin-register">
                                 {links.data.map((row) => (
                                     <li key={row.id}>
-                                        <div>
-                                            <strong>{row.title}</strong>
-                                            <small>
-                                                {row.scope === 'full' ? 'Catálogo completo' : 'Selección'} ·{' '}
-                                                {row.price_list?.name ?? ''} · {statusOf(row)}
-                                            </small>
-                                            {row.client_label && <small>Cliente: {row.client_label}</small>}
-                                            {row.expires_at && <small>Vence: {row.expires_at}</small>}
-                                            <ShareButtons token={row.token} title={row.title} />
+                                        <div className="grid w-full min-w-0 gap-3">
+                                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                                                <strong>{row.title}</strong>
+                                                <Badge tone={statusTones[statusOf(row)]}>{statusOf(row)}</Badge>
+                                            </div>
+                                            <div>
+                                                {row.price_list && (
+                                                    <small>Lista de precios: {row.price_list.name}</small>
+                                                )}
+                                                <small>
+                                                    Alcance: {row.scope === 'full' ? 'Catálogo completo' : 'Selección'}
+                                                </small>
+                                                {row.client_label && <small>Cliente: {row.client_label}</small>}
+                                                {row.expires_at && <small>Vence: {row.expires_at}</small>}
+                                            </div>
+                                            <div className="admin-actions">
+                                                <ShareButtons token={row.token} title={row.title} />
+                                                <Link
+                                                    className={buttonClass('secondary')}
+                                                    href={`${url}/${row.id}/edit`}
+                                                    aria-label={`Editar ${row.title}`}
+                                                >
+                                                    Editar
+                                                </Link>
+                                                <span className="[&_.admin-delete]:mt-0">
+                                                    <DeleteRecord
+                                                        url={`${url}/${row.id}`}
+                                                        label="Revocar"
+                                                        message="¿Revocar este link? Dejará de abrir para tus compradores."
+                                                    />
+                                                </span>
+                                            </div>
                                         </div>
-                                        <span className="admin-actions">
-                                            <Link href={`${url}/${row.id}/edit`} aria-label={`Editar ${row.title}`}>
-                                                Editar
-                                            </Link>
-                                            <DeleteRecord
-                                                url={`${url}/${row.id}`}
-                                                label="Revocar"
-                                                message="¿Revocar este enlace? Dejará de abrir para tus compradores."
-                                            />
-                                        </span>
                                     </li>
                                 ))}
                             </ul>
                         ) : (
-                            <EmptyState icon={Link2} title="Todavía no hay enlaces">
-                                Un enlace es un catálogo privado que mandás por WhatsApp. Creá el primero con el
+                            <EmptyState icon={Link2} title="Todavía no hay links">
+                                Un link es un catálogo privado que mandás por WhatsApp. Creá el primero con el
                                 formulario.
                             </EmptyState>
                         )}
@@ -208,7 +229,7 @@ function LinkForm({
         >
             {({ errors, processing }) => (
                 <>
-                    <h2>{link ? 'Editar enlace' : 'Nuevo enlace'}</h2>
+                    <h2>{link ? 'Editar link' : 'Nuevo link'}</h2>
                     <Field label="Título para el comprador" error={errors.title}>
                         {(input) => (
                             <TextInput
@@ -311,11 +332,11 @@ function LinkForm({
                         )}
                     </Field>
                     <label className="admin-toggle">
-                        <input type="checkbox" name="active" defaultChecked={link?.active ?? true} /> Enlace activo
+                        <input type="checkbox" name="active" defaultChecked={link?.active ?? true} /> Link activo
                     </label>
                     <div className="admin-actions">
                         <Button variant="primary" type="submit" disabled={processing}>
-                            Guardar enlace
+                            Guardar link
                         </Button>
                     </div>
                 </>

@@ -20,6 +20,7 @@ import (
 	"app/handlers/catalog"
 	pricing "app/internal/catalog"
 	"app/models"
+	"app/offers"
 )
 
 type quoteForm struct {
@@ -87,35 +88,32 @@ func Store(r *web.Request) *web.Response {
 
 	var saved receipt
 	err = db.Transaction(r, func(ctx context.Context) error {
-		quote, items, err := price(ctx, link, priceList, form.Items)
-		if err != nil {
-			return err
+		lines := make([]offers.Line, 0, len(form.Items))
+		for _, item := range form.Items {
+			lines = append(lines, offers.Line{TierID: item.TierID, Packs: item.Packs})
 		}
-		total, err := quote.Total()
-		if errors.Is(err, pricing.ErrOverflow) {
-			return catalog.Invalid("items", "El pedido es demasiado grande para cotizarlo de una vez.")
-		}
+		priced, err := offers.New(link, priceList).Price(ctx, lines)
 		if err != nil {
-			return err
+			return quoteFieldError(err)
 		}
 		request := models.QuoteRequest{
 			WorkspaceID: link.WorkspaceID, CatalogLinkID: link.ID, RepMemberID: link.CreatedByMemberID,
 			BuyerName: buyerName, BuyerPhone: buyerPhone,
 			BuyerNote: note(form.BuyerNote), Currency: priceList.Currency, Status: models.QuoteNew,
 		}
-		if !total.Hidden {
-			request.TotalCents = total.UnitPrice.Cents
+		if !priced.Total.Hidden {
+			request.TotalCents = priced.Total.UnitPrice.Cents
 		}
-		request.Items.V = items
+		request.Items.V = priced.Items
 		if err := model.Create(ctx, &request); err != nil {
 			return err
 		}
 		saved.ID = request.ID
-		if err := recordQuoteEvents(ctx, r, link, request.ID, items); err != nil {
+		if err := recordQuoteEvents(ctx, r, link, request.ID, priced.Items); err != nil {
 			return err
 		}
 
-		order := pricing.Order{Quote: quote, BuyerName: request.BuyerName,
+		order := pricing.Order{Quote: priced.Quote, BuyerName: request.BuyerName,
 			Reference: fmt.Sprintf("Pedido #%d · %s", request.ID, link.Title),
 		}
 		if request.BuyerNote != nil {
@@ -145,140 +143,33 @@ func Store(r *web.Request) *web.Response {
 	return web.RedirectRoute("catalog.show", "token", link.Token)
 }
 
-// price resolves every cart line against what this link actually offers:
-// active products on the link, their tiers, and the link's price list.
-// Prices from the browser are never trusted.
-func price(ctx context.Context, link models.CatalogLink, priceList models.PriceList, lines []quoteLine) (*pricing.Quote, []models.QuoteItem, error) {
-	tierIDs := make([]int64, 0, len(lines))
-	seen := make(map[int64]bool, len(lines))
-	for _, line := range lines {
-		if seen[line.TierID] {
-			return nil, nil, catalog.Invalid("items", "Cada presentación puede aparecer una sola vez en el pedido.")
-		}
-		seen[line.TierID] = true
-		tierIDs = append(tierIDs, line.TierID)
+// quoteFieldError maps an offers pricing failure onto the form field the
+// buyer must fix. Failures that are not offer rules pass through as-is.
+func quoteFieldError(err error) error {
+	var lineErr *offers.Error
+	if !errors.As(err, &lineErr) {
+		return err
 	}
-
-	tiers, err := model.Query[models.PackagingTier]().
-		WhereEq("workspace_id", link.WorkspaceID).WhereIn("id", tierIDs).Get(ctx)
-	if err != nil {
-		return nil, nil, err
+	switch {
+	case errors.Is(lineErr, offers.ErrDuplicateTier):
+		return catalog.Invalid("items", "Cada presentación puede aparecer una sola vez en el pedido.")
+	case errors.Is(lineErr, offers.ErrEmptyCart):
+		return catalog.Invalid("items", "El pedido está vacío.")
+	case errors.Is(lineErr, offers.ErrNotOffered):
+		return catalog.Invalid(fmt.Sprintf("items.%d.tier_id", lineErr.Index), "Este producto ya no está disponible en el catálogo.")
+	case errors.Is(lineErr, offers.ErrOutOfStock):
+		return catalog.Invalid(fmt.Sprintf("items.%d.tier_id", lineErr.Index), "Este producto está sin stock.")
+	case errors.Is(lineErr, offers.ErrBelowMOQ):
+		return catalog.Invalid(fmt.Sprintf("items.%d.packs", lineErr.Index),
+			fmt.Sprintf("El mínimo para %s es %d × %s.", lineErr.ProductName, lineErr.MinPacks, lineErr.TierLabel))
+	case errors.Is(lineErr, offers.ErrNoPrice):
+		return catalog.Invalid(fmt.Sprintf("items.%d.tier_id", lineErr.Index), "Esta presentación no tiene precio en tu lista.")
+	case errors.Is(lineErr, offers.ErrOverflow) && lineErr.Index >= 0:
+		return catalog.Invalid(fmt.Sprintf("items.%d.packs", lineErr.Index), "La cantidad es demasiado grande.")
+	case errors.Is(lineErr, offers.ErrOverflow):
+		return catalog.Invalid("items", "El pedido es demasiado grande para cotizarlo de una vez.")
 	}
-	tiersByID := make(map[int64]models.PackagingTier, len(tiers))
-	productIDs := make([]int64, 0, len(tiers))
-	for _, tier := range tiers {
-		tiersByID[tier.ID] = tier
-		productIDs = append(productIDs, tier.ProductID)
-	}
-	products, err := offeredProducts(ctx, link, productIDs)
-	if err != nil {
-		return nil, nil, err
-	}
-	resolved, err := priceListFor(ctx, priceList, tierIDs)
-	if err != nil {
-		return nil, nil, err
-	}
-	quote, err := pricing.NewQuote(resolved)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	items := make([]models.QuoteItem, 0, len(lines))
-	for i, line := range lines {
-		tier, found := tiersByID[line.TierID]
-		product, offered := products[tier.ProductID]
-		if !found || !offered {
-			return nil, nil, catalog.Invalid(fmt.Sprintf("items.%d.tier_id", i), "Este producto ya no está disponible en el catálogo.")
-		}
-		if product.StockStatus == models.OutOfStock {
-			return nil, nil, catalog.Invalid(fmt.Sprintf("items.%d.tier_id", i), "Este producto está sin stock.")
-		}
-		added, err := quote.Add(product.SKU, product.Name, pricing.Tier{
-			ID: tier.ID, Label: tier.Label, UnitsPerPack: tier.UnitsPerPack, MinPacks: tier.MinPacks,
-		}, line.Packs)
-		switch {
-		case errors.Is(err, pricing.ErrBelowMOQ):
-			return nil, nil, catalog.Invalid(fmt.Sprintf("items.%d.packs", i),
-				fmt.Sprintf("El mínimo para %s es %d × %s.", product.Name, tier.MinPacks, tier.Label))
-		case errors.Is(err, pricing.ErrNoPrice):
-			return nil, nil, catalog.Invalid(fmt.Sprintf("items.%d.tier_id", i), "Esta presentación no tiene precio en tu lista.")
-		case errors.Is(err, pricing.ErrOverflow):
-			return nil, nil, catalog.Invalid(fmt.Sprintf("items.%d.packs", i), "La cantidad es demasiado grande.")
-		case err != nil:
-			return nil, nil, err
-		}
-		subtotal, err := added.Subtotal()
-		if err != nil {
-			return nil, nil, err
-		}
-		item := models.QuoteItem{
-			ProductID: product.ID, PackagingTierID: tier.ID, SKU: product.SKU, Name: product.Name,
-			TierLabel: tier.Label, UnitsPerPack: tier.UnitsPerPack, Packs: line.Packs,
-			PricesHidden: added.Price.Hidden,
-		}
-		if !added.Price.Hidden {
-			item.UnitPriceCents = added.Price.UnitPrice.Cents
-			item.LineTotalCents = subtotal.UnitPrice.Cents
-		}
-		items = append(items, item)
-	}
-	return quote, items, nil
-}
-
-// offeredProducts returns the active products among ids that buyers of this
-// link can see: any in the workspace for a full link, only the picks for a
-// curated one.
-func offeredProducts(ctx context.Context, link models.CatalogLink, ids []int64) (map[int64]models.Product, error) {
-	offered := map[int64]models.Product{}
-	if len(ids) == 0 {
-		return offered, nil
-	}
-	query := model.Query[models.Product]().
-		WhereEq("workspace_id", link.WorkspaceID).WhereEq("active", true).WhereIn("id", ids)
-	if link.Scope != models.ScopeFull {
-		picks, err := model.Query[models.CatalogLinkProduct]().
-			WhereEq("workspace_id", link.WorkspaceID).WhereEq("catalog_link_id", link.ID).
-			WhereIn("product_id", ids).Get(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if len(picks) == 0 {
-			return offered, nil
-		}
-		picked := make([]int64, 0, len(picks))
-		for _, pick := range picks {
-			picked = append(picked, pick.ProductID)
-		}
-		query = query.WhereIn("id", picked)
-	}
-	products, err := query.Get(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, product := range products {
-		offered[product.ID] = product
-	}
-	return offered, nil
-}
-
-func priceListFor(ctx context.Context, priceList models.PriceList, tierIDs []int64) (pricing.PriceList, error) {
-	resolved := pricing.PriceList{
-		Name: priceList.Name, Currency: pricing.Currency(priceList.Currency),
-		ShowPrices: priceList.ShowPrices, UnitCents: map[int64]int64{},
-	}
-	if !priceList.ShowPrices {
-		return resolved, nil
-	}
-	items, err := model.Query[models.PriceListItem]().
-		WhereEq("workspace_id", priceList.WorkspaceID).WhereEq("price_list_id", priceList.ID).
-		WhereIn("packaging_tier_id", tierIDs).Get(ctx)
-	if err != nil {
-		return resolved, err
-	}
-	for _, item := range items {
-		resolved.UnitCents[item.PackagingTierID] = item.UnitPriceCents
-	}
-	return resolved, nil
+	return err
 }
 
 // repPhones lists the WhatsApp numbers to try, in order: the link owner's

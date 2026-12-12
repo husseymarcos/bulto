@@ -18,6 +18,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/models"
+	"app/offers"
 )
 
 // buyerCookieName holds the random buyer session token. It is a browser
@@ -47,7 +48,7 @@ func (f *eventForm) Rules() validation.Rules {
 // stored (see handlers/catalog/quotes), so a beacon quote_submit is
 // rejected rather than counted from an unverified claim.
 func RecordEvent(r *web.Request) *web.Response {
-	link, _, _, ok, err := Available(r)
+	link, _, priceList, ok, err := Available(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -77,7 +78,7 @@ func RecordEvent(r *web.Request) *web.Response {
 		if form.ProductID == nil || *form.ProductID < 1 {
 			return web.Fail(Invalid("product_id", "Elegí un producto del catálogo."))
 		}
-		offered, err := productOffered(r, link, *form.ProductID)
+		offered, err := offers.New(link, priceList).Offers(r, *form.ProductID)
 		if err != nil {
 			return web.Fail(err)
 		}
@@ -231,22 +232,4 @@ func alreadyRecorded(ctx context.Context, link models.CatalogLink, sessionHash s
 		}
 	}
 	return false, nil
-}
-
-// productOffered reports whether buyers of this link can see the product:
-// an active product of the workspace, picked for curated links.
-func productOffered(r *web.Request, link models.CatalogLink, productID int64) (bool, error) {
-	found, err := model.Query[models.Product]().
-		WhereEq("workspace_id", link.WorkspaceID).
-		WhereEq("id", productID).
-		WhereEq("active", true).
-		Exists(r)
-	if err != nil || !found || link.Scope == models.ScopeFull {
-		return found, err
-	}
-	return model.Query[models.CatalogLinkProduct]().
-		WhereEq("workspace_id", link.WorkspaceID).
-		WhereEq("catalog_link_id", link.ID).
-		WhereEq("product_id", productID).
-		Exists(r)
 }

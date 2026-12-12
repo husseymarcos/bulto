@@ -292,6 +292,16 @@ func newToken() (string, error) {
 	return hex.EncodeToString(buf), nil
 }
 
+// pickerProduct is the product-picker row the page renders: identity,
+// label, and code only. Selecting just these columns keeps long
+// descriptions and timestamps out of a payload that can hold thousands
+// of products.
+type pickerProduct struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	SKU  string `json:"sku"`
+}
+
 func page(r *web.Request, access admin.Access, link *models.CatalogLink, links any) *web.Response {
 	workspace := access.Workspace
 	lists, err := admin.Scoped[models.PriceList](access).OrderBy("name").OrderBy("id").Get(r)
@@ -299,7 +309,7 @@ func page(r *web.Request, access admin.Access, link *models.CatalogLink, links a
 		return web.Fail(err)
 	}
 	products, err := admin.Scoped[models.Product](access).WhereEq("active", true).
-		OrderBy("name").OrderBy("id").Get(r)
+		OrderBy("name").OrderBy("id").Select("id", "name", "sku").Get[pickerProduct](r)
 	if err != nil {
 		return web.Fail(err)
 	}

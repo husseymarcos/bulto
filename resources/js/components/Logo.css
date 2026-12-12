@@ -3,21 +3,18 @@
         animation: dragon-glide 4s ease-in-out infinite;
     }
 
-    .dragon-left,
-    .dragon-right {
+    .dragon-near,
+    .dragon-far {
+        transform-origin: 218px 335px;
         animation: dragon-beat 4s ease-in-out infinite;
     }
 
-    .dragon-left {
-        transform-origin: 264px 311px;
-        --stroke: -16deg;
-        --fold: 0.94;
+    .dragon-far {
+        --stroke: 17deg;
     }
 
-    .dragon-right {
-        transform-origin: 316px 282px;
-        --stroke: 16deg;
-        --fold: 0.85;
+    .dragon-near {
+        --stroke: 20deg;
     }
 }
 
@@ -28,26 +25,26 @@
     }
     22%,
     54% {
-        transform: rotate(var(--stroke)) scaleX(var(--fold));
+        transform: rotate(var(--stroke)) scaleY(0.9);
     }
     39%,
     74% {
-        transform: rotate(calc(var(--stroke) * -0.25));
+        transform: rotate(-5deg);
     }
 }
 
 @keyframes dragon-glide {
     0%,
     100% {
-        transform: translateY(4%);
+        transform: translateY(3%);
     }
     30% {
-        transform: translateY(0);
+        transform: translateY(-2%);
     }
     46% {
-        transform: translateY(2%);
+        transform: translateY(1%);
     }
     63% {
-        transform: translateY(-2%);
+        transform: translateY(-4%);
     }
 }

@@ -121,11 +121,7 @@ func Index(r *web.Request) *web.Response {
 	}
 
 	metrics := intent.NewMetrics(workspace.ID, linkIDs, access.Quotes)
-	counts, err := metrics.Counts(r, rng)
-	if err != nil {
-		return web.Fail(err)
-	}
-	opensByLink, err := metrics.OpensByLink(r, rng)
+	counts, opensByLink, err := metrics.CountsAndOpensByLink(r, rng)
 	if err != nil {
 		return web.Fail(err)
 	}

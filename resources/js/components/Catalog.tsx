@@ -149,7 +149,7 @@ export function Sheet({
             const first = items[0];
             const last = items[items.length - 1];
             const active = document.activeElement;
-            if (event.shiftKey && (active === first || active === panel.current)) {
+            if (event.shiftKey && (active === first || active === panel.current || !panel.current.contains(active))) {
                 event.preventDefault();
                 last.focus();
             } else if (!event.shiftKey && (active === last || !panel.current.contains(active))) {

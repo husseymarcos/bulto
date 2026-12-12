@@ -277,17 +277,8 @@ func alreadyRecorded(ctx context.Context, link models.CatalogLink, sessionHash s
 	} else {
 		q = q.WhereNull("product_id")
 	}
-	if eventType != models.EventSearch {
-		return q.Exists(ctx)
+	if eventType == models.EventSearch {
+		q = q.WhereEq("metadata_json->query", query)
 	}
-	rows, err := q.Get(ctx)
-	if err != nil {
-		return false, err
-	}
-	for _, row := range rows {
-		if row.Metadata.V["query"] == query {
-			return true, nil
-		}
-	}
-	return false, nil
+	return q.Exists(ctx)
 }

@@ -21,4 +21,5 @@ var All = []db.Migration{
 	{Name: "2026_12_08_100012_create_catalog_imports_table", Run: createCatalogImportsTable},
 	{Name: "2026_12_11_100000_verify_existing_users", Run: verifyExistingUsers},
 	{Name: "2026_12_12_100000_add_onboarded_at_to_workspaces_table", Run: addOnboardedAtToWorkspacesTable},
+	{Name: "2026_12_12_100102_add_catalog_events_dedup_index", Run: addCatalogEventsDedupIndex},
 }

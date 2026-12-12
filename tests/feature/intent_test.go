@@ -89,6 +89,83 @@ func TestRecorderNormalizesSearchesAndRejectsBlank(t *testing.T) {
 	}
 }
 
+func TestRecorderSearchDedupMatchesStoredQuery(t *testing.T) {
+	s := newLinksSetup(t)
+	ctx := s.client.Context()
+	link := s.createLink(t, func(link *models.CatalogLink) { link.Token = "recorder-search-sql-link" })
+	buyer := intent.Buyer{SessionHash: "session-a"}
+	search := func(query string) {
+		t.Helper()
+		if err := intent.Record(ctx, link, buyer, intent.Event{Type: models.EventSearch, Query: query}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seedSearch := func(metadata map[string]string) {
+		t.Helper()
+		event := models.CatalogEvent{
+			WorkspaceID: s.workspace.ID, CatalogLinkID: link.ID,
+			EventType: models.EventSearch, SessionHash: "session-a", OccurredAt: time.Now(),
+		}
+		event.Metadata.V = metadata
+		if err := model.Create(ctx, &event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seedSearch(map[string]string{})
+	seedSearch(map[string]string{"query": "Taladro"})
+
+	search("taladro")
+	search("TALADRO")
+	search("  sierra   electrica ")
+	search("sierra electrica")
+
+	rows := countEventsIn(t, ctx, s.workspace.ID, models.EventSearch)
+	if len(rows) != 4 {
+		t.Fatalf("search rows = %d, want 4 (2 seeds plus taladro and sierra electrica)", len(rows))
+	}
+	if got := rows[2].Metadata.V["query"]; got != "taladro" {
+		t.Fatalf("third stored query = %q, want normalized %q", got, "taladro")
+	}
+	if got := rows[3].Metadata.V["query"]; got != "sierra electrica" {
+		t.Fatalf("fourth stored query = %q, want normalized %q", got, "sierra electrica")
+	}
+}
+
+func TestRecorderProductViewDedupAmongManySessions(t *testing.T) {
+	s := newLinksSetup(t)
+	ctx := s.client.Context()
+	link := s.createLink(t, func(link *models.CatalogLink) { link.Token = "recorder-views-link" })
+	for i := range 50 {
+		seedIntentEvent(t, s, link, &s.products[0], models.EventProductView,
+			fmt.Sprintf("other-session-%d", i), time.Now())
+	}
+
+	buyer := intent.Buyer{SessionHash: "session-a"}
+	view := func(product models.Product) {
+		t.Helper()
+		if err := intent.Record(ctx, link, buyer, intent.Event{
+			Type: models.EventProductView, ProductID: &product.ID,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	view(s.products[0])
+	view(s.products[0])
+	view(s.products[1])
+
+	rows, err := model.Query[models.CatalogEvent]().
+		WhereEq("workspace_id", s.workspace.ID).
+		WhereEq("event_type", models.EventProductView).
+		WhereEq("session_hash", "session-a").
+		OrderBy("id").Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("session-a view rows = %d, want one per viewed product", len(rows))
+	}
+}
+
 func TestRecorderSessionFallbackStoresSuppliedTokenHashed(t *testing.T) {
 	s := newLinksSetup(t)
 	ctx := s.client.Context()

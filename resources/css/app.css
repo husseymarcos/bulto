@@ -599,6 +599,7 @@ html[data-theme='dark'] {
         text-align: center;
     }
     .buyer-receipt {
+        color: #155c2e;
         background: #dcefe2;
         border: 1px solid #1d6f42;
         border-radius: 0.5rem;

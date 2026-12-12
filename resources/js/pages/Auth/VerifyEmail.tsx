@@ -13,7 +13,7 @@ export default function VerifyEmail({ email }: { email: string }) {
             {status && (
                 <p
                     role="status"
-                    className="mt-6 rounded-lg bg-emerald-400/10 px-3 py-2 text-center text-sm text-emerald-300"
+                    className="mt-6 rounded-lg bg-emerald-400/10 px-3 py-2 text-center text-sm text-emerald-400"
                 >
                     {status}
                 </p>

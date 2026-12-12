@@ -1,0 +1,340 @@
+package quoting_test
+
+import (
+	"errors"
+	"fmt"
+	"testing"
+
+	"go.laravel.com/db"
+	"go.laravel.com/laraveltest"
+	"go.laravel.com/model"
+
+	"app/database/factories"
+	"app/intent"
+	pricing "app/internal/catalog"
+	"app/models"
+	"app/offers"
+	"app/quoting"
+	"app/tests"
+)
+
+const (
+	repWhatsApp       = "+54 9 11 1234-5678"
+	workspaceWhatsApp = "+54 11 4000-0000"
+)
+
+var placeBuyer = intent.Buyer{SessionHash: "buyer-session-hash", Unlocked: true}
+
+// placeSetup prices two products on the rep's full link: SKU-1 sells as
+// Unidad at 1000 and as Caja x12 (min 2) at 150 per unit, SKU-2 as
+// Bulto x48 at 120 per unit. The hidden link prices from a list that
+// shows no prices.
+type placeSetup struct {
+	client     *laraveltest.Client
+	workspace  models.Workspace
+	shown      models.PriceList
+	hidden     models.PriceList
+	rep        models.WorkspaceMember
+	p1         models.Product
+	p2         models.Product
+	unidad     models.PackagingTier
+	caja       models.PackagingTier
+	bulto      models.PackagingTier
+	link       models.CatalogLink
+	hiddenLink models.CatalogLink
+}
+
+func newPlaceSetup(t *testing.T) placeSetup {
+	t.Helper()
+	client := tests.New(t)
+	ctx := client.Context()
+	ws := client.Create(factories.Workspace)
+	defaultPhone := workspaceWhatsApp
+	if err := model.Update(ctx, &ws, db.Values{"whatsapp_default": defaultPhone}); err != nil {
+		t.Fatal(err)
+	}
+	ws.WhatsappDefault = &defaultPhone
+	rep := client.Create(factories.WorkspaceMember.Recycle(ws))
+	repPhone := repWhatsApp
+	if err := model.Update(ctx, &rep, db.Values{"whatsapp_number": repPhone, "active": true}); err != nil {
+		t.Fatal(err)
+	}
+	shown := client.Create(factories.PriceList.Recycle(ws), func(pl *models.PriceList) {
+		pl.Name = "Mayorista"
+		pl.ShowPrices = true
+	})
+	hidden := client.Create(factories.PriceList.Recycle(ws), func(pl *models.PriceList) {
+		pl.Name = "Sin precios"
+		pl.ShowPrices = false
+	})
+	p1 := client.Create(factories.Product.Recycle(ws), func(p *models.Product) {
+		p.SKU = "SKU-1"
+		p.Name = "Producto 1"
+	})
+	p2 := client.Create(factories.Product.Recycle(ws), func(p *models.Product) {
+		p.SKU = "SKU-2"
+		p.Name = "Producto 2"
+	})
+	tier := func(product models.Product, label string, units, min int64) models.PackagingTier {
+		return client.Create(factories.PackagingTier.Recycle(ws).
+			For("product", product).State(factories.Units(label, units, min)))
+	}
+	unidad := tier(p1, "Unidad", 1, 1)
+	caja := tier(p1, "Caja x12", 12, 2)
+	bulto := tier(p2, "Bulto x48", 48, 1)
+	for tierID, cents := range map[int64]int64{unidad.ID: 1000, caja.ID: 150, bulto.ID: 120} {
+		if err := model.Create(ctx, &models.PriceListItem{
+			WorkspaceID: ws.ID, PriceListID: shown.ID, PackagingTierID: tierID, UnitPriceCents: cents,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := func(token string, list models.PriceList) models.CatalogLink {
+		row := models.CatalogLink{
+			WorkspaceID: ws.ID, CreatedByMemberID: rep.ID, PriceListID: list.ID,
+			Token: token, Title: "Catálogo Sur", Scope: models.ScopeFull, Active: true,
+		}
+		if err := model.Create(ctx, &row); err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	return placeSetup{
+		client: client, workspace: ws, shown: shown, hidden: hidden, rep: rep,
+		p1: p1, p2: p2, unidad: unidad, caja: caja, bulto: bulto,
+		link: link("place-link", shown), hiddenLink: link("place-hidden-link", hidden),
+	}
+}
+
+func cart(lines ...offers.Line) quoting.Input {
+	note := "  Entregar el martes  "
+	return quoting.Input{
+		BuyerName: "Ferretería Sur", BuyerPhone: "+54 11 5555-0000", BuyerNote: &note, Lines: lines,
+	}
+}
+
+func (s placeSetup) place(t *testing.T, link models.CatalogLink, list models.PriceList, input quoting.Input) quoting.Receipt {
+	t.Helper()
+	receipt, err := quoting.New(link, s.workspace, list).Place(
+		s.client.Context(), offers.New(link, list), placeBuyer, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return receipt
+}
+
+func (s placeSetup) quoteEvents(t *testing.T) []models.CatalogEvent {
+	t.Helper()
+	rows, err := model.Query[models.CatalogEvent]().
+		WhereEq("workspace_id", s.workspace.ID).WhereEq("event_type", models.EventQuoteSubmit).
+		OrderBy("id").Get(s.client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+func waURL(t *testing.T, phone, message string) string {
+	t.Helper()
+	url, err := pricing.WhatsAppURL(phone, message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return url
+}
+
+func TestPlaceStoresPricedQuoteAndBuildsWhatsAppHandoff(t *testing.T) {
+	s := newPlaceSetup(t)
+	receipt := s.place(t, s.link, s.shown, cart(
+		offers.Line{TierID: s.caja.ID, Packs: 3},
+		offers.Line{TierID: s.bulto.ID, Packs: 1},
+	))
+
+	if receipt.ID == 0 || receipt.Quote.ID != receipt.ID {
+		t.Fatalf("receipt id = %d, quote id = %d", receipt.ID, receipt.Quote.ID)
+	}
+	quote := receipt.Quote
+	if quote.WorkspaceID != s.workspace.ID || quote.CatalogLinkID != s.link.ID || quote.RepMemberID != s.rep.ID {
+		t.Fatalf("quote attribution = %+v", quote)
+	}
+	if quote.Status != models.QuoteNew || quote.Currency != models.ARS || quote.TotalCents != 11160 {
+		t.Fatalf("quote = status %s, %s %d", quote.Status, quote.Currency, quote.TotalCents)
+	}
+	if quote.BuyerName != "Ferretería Sur" || quote.BuyerPhone != "+54 11 5555-0000" ||
+		quote.BuyerNote == nil || *quote.BuyerNote != "Entregar el martes" {
+		t.Fatalf("buyer = %+v (note %v)", quote, quote.BuyerNote)
+	}
+	items := quote.Items.V
+	if len(items) != 2 {
+		t.Fatalf("items = %+v", items)
+	}
+	if got := items[0]; got.SKU != "SKU-1" || got.TierLabel != "Caja x12" || got.Packs != 3 ||
+		got.UnitsPerPack != 12 || got.UnitPriceCents != 150 || got.LineTotalCents != 5400 || got.PricesHidden {
+		t.Fatalf("first item = %+v", got)
+	}
+	if got := items[1]; got.SKU != "SKU-2" || got.Packs != 1 || got.LineTotalCents != 5760 {
+		t.Fatalf("second item = %+v", got)
+	}
+
+	message := fmt.Sprintf(`*Nuevo pedido* de Ferretería Sur
+Ref: Pedido #%d · Catálogo Sur
+
+1. *SKU-1* · Producto 1
+   3 × Caja x12 = 36 u.
+   $ 1,50 c/u · Subtotal: $ 54,00
+
+2. *SKU-2* · Producto 2
+   1 × Bulto x48 = 48 u.
+   $ 1,20 c/u · Subtotal: $ 57,60
+
+Total unidades: 84
+*Total: $ 111,60*
+
+Nota: Entregar el martes
+`, receipt.ID)
+	if receipt.Message != message {
+		t.Fatalf("message = %q, want %q", receipt.Message, message)
+	}
+	if receipt.WhatsAppURL == nil || *receipt.WhatsAppURL != waURL(t, repWhatsApp, message) {
+		t.Fatalf("whatsapp_url = %v, want the rep number URL", receipt.WhatsAppURL)
+	}
+
+	events := s.quoteEvents(t)
+	if len(events) != 2 {
+		t.Fatalf("quote_submit events = %+v, want one per product", events)
+	}
+	for i, productID := range []int64{s.p1.ID, s.p2.ID} {
+		event := events[i]
+		if event.ProductID == nil || *event.ProductID != productID ||
+			event.SessionHash != placeBuyer.SessionHash ||
+			event.Metadata.V["quote_id"] != fmt.Sprint(receipt.ID) {
+			t.Fatalf("event %d = %+v", i, event)
+		}
+	}
+}
+
+func TestPlaceRecordsOneEventPerDistinctProduct(t *testing.T) {
+	s := newPlaceSetup(t)
+	receipt := s.place(t, s.link, s.shown, cart(
+		offers.Line{TierID: s.unidad.ID, Packs: 1},
+		offers.Line{TierID: s.caja.ID, Packs: 2},
+		offers.Line{TierID: s.bulto.ID, Packs: 1},
+	))
+
+	events := s.quoteEvents(t)
+	if len(events) != 2 {
+		t.Fatalf("quote_submit events = %+v, want one per distinct product", events)
+	}
+	if events[0].ProductID == nil || *events[0].ProductID != s.p1.ID ||
+		events[1].ProductID == nil || *events[1].ProductID != s.p2.ID {
+		t.Fatalf("event products = %+v", events)
+	}
+	for _, event := range events {
+		if event.Metadata.V["quote_id"] != fmt.Sprint(receipt.ID) {
+			t.Fatalf("event quote_id = %q, want %d", event.Metadata.V["quote_id"], receipt.ID)
+		}
+	}
+}
+
+func TestPlaceHiddenPricesStoreNoAmounts(t *testing.T) {
+	s := newPlaceSetup(t)
+	input := cart(offers.Line{TierID: s.caja.ID, Packs: 2})
+	input.BuyerNote = nil
+	receipt := s.place(t, s.hiddenLink, s.hidden, input)
+
+	quote := receipt.Quote
+	if quote.TotalCents != 0 || quote.BuyerNote != nil || quote.Currency != models.ARS {
+		t.Fatalf("quote = %+v", quote)
+	}
+	if item := quote.Items.V[0]; !item.PricesHidden || item.UnitPriceCents != 0 || item.LineTotalCents != 0 || item.Packs != 2 {
+		t.Fatalf("hidden item = %+v", item)
+	}
+	message := fmt.Sprintf(`*Nuevo pedido* de Ferretería Sur
+Ref: Pedido #%d · Catálogo Sur
+
+1. *SKU-1* · Producto 1
+   2 × Caja x12 = 24 u.
+   Precio: a cotizar
+
+Total unidades: 24
+*Total: A cotizar*
+`, receipt.ID)
+	if receipt.Message != message {
+		t.Fatalf("message = %q, want %q", receipt.Message, message)
+	}
+	if receipt.WhatsAppURL == nil || *receipt.WhatsAppURL != waURL(t, repWhatsApp, message) {
+		t.Fatalf("whatsapp_url = %v, want the rep number URL", receipt.WhatsAppURL)
+	}
+}
+
+func TestPlaceBelowMOQReturnsOffersErrorAndStoresNothing(t *testing.T) {
+	s := newPlaceSetup(t)
+	_, err := quoting.New(s.link, s.workspace, s.shown).Place(
+		s.client.Context(), offers.New(s.link, s.shown), placeBuyer,
+		cart(offers.Line{TierID: s.caja.ID, Packs: 1}))
+	if err == nil {
+		t.Fatal("Place succeeded below the MOQ, want ErrBelowMOQ")
+	}
+	if !errors.Is(err, offers.ErrBelowMOQ) {
+		t.Fatalf("err = %v, want ErrBelowMOQ", err)
+	}
+	var lineErr *offers.Error
+	if !errors.As(err, &lineErr) || lineErr.Index != 0 {
+		t.Fatalf("err = %T %v, want *offers.Error at index 0", err, err)
+	}
+	s.client.AssertDatabaseCount("quote_requests", 0)
+	s.client.AssertDatabaseCount("catalog_events", 0)
+}
+
+func TestPlacePhoneFallbackOrder(t *testing.T) {
+	place := func(t *testing.T, s placeSetup) quoting.Receipt {
+		t.Helper()
+		return s.place(t, s.link, s.shown, cart(offers.Line{TierID: s.bulto.ID, Packs: 1}))
+	}
+	updateRep := func(t *testing.T, s placeSetup, values db.Values) {
+		t.Helper()
+		if err := model.Update(s.client.Context(), &s.rep, values); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("active owner number wins over workspace default", func(t *testing.T) {
+		s := newPlaceSetup(t)
+		receipt := place(t, s)
+		if receipt.WhatsAppURL == nil || *receipt.WhatsAppURL != waURL(t, repWhatsApp, receipt.Message) {
+			t.Fatalf("whatsapp_url = %v, want the owner number URL", receipt.WhatsAppURL)
+		}
+	})
+
+	t.Run("inactive owner falls back to workspace default", func(t *testing.T) {
+		s := newPlaceSetup(t)
+		updateRep(t, s, db.Values{"active": false})
+		receipt := place(t, s)
+		if receipt.WhatsAppURL == nil || *receipt.WhatsAppURL != waURL(t, workspaceWhatsApp, receipt.Message) {
+			t.Fatalf("whatsapp_url = %v, want the workspace number URL", receipt.WhatsAppURL)
+		}
+	})
+
+	t.Run("unusable owner number falls back to workspace default", func(t *testing.T) {
+		s := newPlaceSetup(t)
+		updateRep(t, s, db.Values{"whatsapp_number": "sin numero"})
+		receipt := place(t, s)
+		if receipt.WhatsAppURL == nil || *receipt.WhatsAppURL != waURL(t, workspaceWhatsApp, receipt.Message) {
+			t.Fatalf("whatsapp_url = %v, want the workspace number URL", receipt.WhatsAppURL)
+		}
+	})
+
+	t.Run("no reachable number stores the quote without a URL", func(t *testing.T) {
+		s := newPlaceSetup(t)
+		updateRep(t, s, db.Values{"active": false})
+		s.workspace.WhatsappDefault = nil
+		receipt := place(t, s)
+		if receipt.WhatsAppURL != nil {
+			t.Fatalf("whatsapp_url = %v, want nil", *receipt.WhatsAppURL)
+		}
+		if receipt.Message == "" {
+			t.Fatal("message is empty, want the order message still built")
+		}
+		s.client.AssertDatabaseCount("quote_requests", 1)
+	})
+}

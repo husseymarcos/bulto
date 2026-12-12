@@ -74,13 +74,12 @@ function Hero() {
                     </CTA>
                 </div>
             </section>
-            <section
-                aria-label="Bandeja de pedidos"
-                className="relative mx-auto mt-20 max-w-6xl px-6 [perspective:1600px]"
-            >
+            <section aria-label="Bandeja de pedidos" className="relative mx-auto mt-20 max-w-6xl px-6">
                 <div aria-hidden className="landing-horizon" />
-                <div className="landing-tilt">
-                    <AppWindow />
+                <div className="[perspective:1600px]">
+                    <div className="landing-tilt">
+                        <AppWindow />
+                    </div>
                 </div>
             </section>
         </>

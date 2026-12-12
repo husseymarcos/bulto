@@ -1,3 +1,4 @@
+import { ThemePicker } from './ThemePicker';
 import { Form, Head, Link, usePage } from '@inertiajs/react';
 import {
     BarChart3,
@@ -315,6 +316,7 @@ function Sidebar({
                 </div>
             )}
 
+            <ThemePicker compact={narrow} />
             {auth?.user && (
                 <div
                     className={`gloss flex items-center gap-3 rounded-xl bg-neutral-900 p-2.5 ${narrow ? 'lg:flex-col' : ''}`}

@@ -1,3 +1,4 @@
+import { ThemePicker } from '../components/ThemePicker';
 import { Link } from '@inertiajs/react';
 import type { CSSProperties, ReactNode } from 'react';
 import { Logo } from '../components/Logo';
@@ -21,7 +22,7 @@ export function CTA({
     size?: 'md' | 'lg';
     children: ReactNode;
 }) {
-    const sizes = { md: 'h-9 px-3.5 text-sm', lg: 'h-11 px-5 text-[15px]' };
+    const sizes = { md: 'h-9 px-2 text-sm sm:px-3.5', lg: 'h-11 px-5 text-[15px]' };
     return (
         <Link
             href={href}
@@ -49,10 +50,10 @@ const sections = [
 
 export function Nav() {
     return (
-        <header className="relative z-10 mx-auto flex h-16 max-w-6xl items-center justify-between px-6">
+        <header className="relative z-10 mx-auto flex h-16 max-w-6xl items-center justify-between px-2 sm:px-6">
             <Brand />
             <nav
-                className="absolute left-1/2 hidden -translate-x-1/2 items-center gap-1 text-sm text-neutral-400 md:flex"
+                className="absolute left-1/2 hidden -translate-x-1/2 items-center gap-1 text-sm text-neutral-400 lg:flex"
                 aria-label="Principal"
             >
                 {sections.map(({ href, label }) => (
@@ -62,6 +63,7 @@ export function Nav() {
                 ))}
             </nav>
             <div className="flex items-center gap-2">
+                <ThemePicker compact />
                 <CTA href="/login" look="ghost">
                     Ingresar
                 </CTA>

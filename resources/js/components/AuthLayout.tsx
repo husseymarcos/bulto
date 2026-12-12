@@ -1,3 +1,4 @@
+import { ThemePicker } from './ThemePicker';
 import { Head, Link } from '@inertiajs/react';
 import type { InputHTMLAttributes, ReactNode } from 'react';
 import { useId } from 'react';
@@ -9,6 +10,9 @@ export function AuthLayout({ title, subtitle, children }: { title: string; subti
         <div className="flex min-h-screen bg-neutral-950 text-neutral-100" lang="es-AR">
             <Head title={title} />
             <div className="flex min-h-screen flex-1 flex-col px-6 py-8 sm:px-10">
+                <div className="absolute top-6 left-4">
+                    <ThemePicker compact />
+                </div>
                 <Link href="/" className="mx-auto" aria-label="Bulto">
                     <Logo className="size-11" />
                 </Link>

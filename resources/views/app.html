@@ -9,8 +9,18 @@
         <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">
         <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
         <link rel="manifest" href="/site.webmanifest">
-        <meta name="theme-color" content="#0a0a0a" media="(max-width: 1023px), (hover: none) and (pointer: coarse)">
-        <meta name="theme-color" content="#012212">
+        <meta name="color-scheme" content="light dark">
+        <meta name="theme-color" content="#0a0a0a" media="(prefers-color-scheme: dark)">
+        <meta name="theme-color" content="#f5f7f6">
+        <script>
+            try {
+                const theme = localStorage.getItem('bulto.theme');
+                if (theme === 'light' || theme === 'dark') {
+                    document.documentElement.dataset.theme = theme;
+                    document.querySelector('meta[name="theme-color"]').media = theme === 'dark' ? 'all' : 'not all';
+                }
+            } catch {}
+        </script>
         <link rel="preconnect" href="https://fonts.bunny.net">
         <link rel="stylesheet" href="https://fonts.bunny.net/css?family=geist:400,500,600|geist-mono:400,500">
         {{viteReactRefresh}}

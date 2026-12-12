@@ -43,7 +43,7 @@ export default function LinkStep({
                 </div>
                 <div>
                     <p className="mb-2 text-xs font-medium text-neutral-500">Así se ve en WhatsApp</p>
-                    <div className="rounded-2xl bg-[#0b141a] p-4">
+                    <div className="rounded-2xl [--color-white:#fff] bg-[#0b141a] p-4">
                         <div className="ml-auto max-w-[300px] rounded-xl rounded-tr-sm bg-[#005c4b] p-1 text-[13px] text-white shadow">
                             <div className="overflow-hidden rounded-lg bg-black/25">
                                 <div className="flex h-28 items-center justify-center bg-gradient-to-br from-emerald-900 to-neutral-900">

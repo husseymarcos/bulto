@@ -1,3 +1,4 @@
+import { ThemePicker } from './ThemePicker';
 import { Head, Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 import bultoIcon from '../../images/bulto-icon.webp';
@@ -23,6 +24,7 @@ export function OnboardingLayout({
                     <img src={bultoIcon} alt="" className="size-8 rounded-lg" />
                     Bulto
                 </span>
+                <ThemePicker compact />
                 <Link
                     href="/bienvenida/listo"
                     method="post"

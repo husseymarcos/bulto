@@ -1,3 +1,4 @@
+import { ThemePicker } from '../../components/ThemePicker';
 import { Form } from '@inertiajs/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { formatMoney } from '../../lib/money';
@@ -167,6 +168,9 @@ export default function Show({
     return (
         <div className="buyer-shell" lang="es-AR">
             <header className="buyer-header">
+                <div className="absolute top-3 right-3">
+                    <ThemePicker compact />
+                </div>
                 <strong>{workspace.name}</strong>
                 <span>{link.title}</span>
             </header>

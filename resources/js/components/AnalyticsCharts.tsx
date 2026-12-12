@@ -27,12 +27,13 @@ function fmtDay(date: string, format = dayFormat) {
     return format.format(new Date(`${date}T00:00:00Z`));
 }
 
-// Same tick rounding as the dashboard revenue chart.
+// Round a raw tick size up to 1, 2, or 5 times a power of ten, so the
+// axis fits daily counts from single digits to hundreds.
 function niceStep(raw: number) {
-    if (raw <= 100) return 100;
+    if (raw <= 1) return 1;
     const magnitude = 10 ** Math.floor(Math.log10(raw));
     const scaled = raw / magnitude;
-    const nice = scaled <= 1 ? 1 : scaled <= 2 ? 2 : scaled <= 2.5 ? 2.5 : scaled <= 5 ? 5 : 10;
+    const nice = scaled <= 1 ? 1 : scaled <= 2 ? 2 : scaled <= 5 ? 5 : 10;
     return nice * magnitude;
 }
 

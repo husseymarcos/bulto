@@ -2,8 +2,6 @@ package models
 
 import (
 	"time"
-
-	"go.laravel.com/auth"
 )
 
 type StockStatus string
@@ -33,22 +31,6 @@ type Product struct {
 	PackagingTiers []PackagingTier `json:"packaging_tiers,omitzero" model:"has_many"`
 }
 
-func ViewProduct(product *Product) auth.Ability[User] {
-	return memberOf(product.WorkspaceID)
-}
-
-func CreateProduct(workspace *Workspace) auth.Ability[User] {
-	return adminOf(workspace.ID)
-}
-
-func UpdateProduct(product *Product) auth.Ability[User] {
-	return adminOf(product.WorkspaceID)
-}
-
-func DeleteProduct(product *Product) auth.Ability[User] {
-	return adminOf(product.WorkspaceID)
-}
-
 type ProductImage struct {
 	ID          int64     `json:"id"`
 	WorkspaceID int64     `json:"workspace_id"`
@@ -60,8 +42,4 @@ type ProductImage struct {
 	UpdatedAt   time.Time `json:"updated_at"`
 
 	Product *Product `json:"product,omitzero" model:"belongs_to"`
-}
-
-func ManageProductImage(image *ProductImage) auth.Ability[User] {
-	return adminOf(image.WorkspaceID)
 }

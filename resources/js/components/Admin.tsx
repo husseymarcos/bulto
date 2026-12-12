@@ -28,6 +28,12 @@ export type Page<T> = { data: T[]; prev_page_url: string | null; next_page_url: 
 
 type Section = { path: string; label: string };
 
+export type Shared = {
+    status?: string;
+    member_role?: 'admin' | 'rep' | null;
+    auth?: { user: { name: string; email: string } | null };
+};
+
 export const adminSections: Section[] = [
     { path: 'products', label: 'Productos' },
     { path: 'categories', label: 'Categorías' },
@@ -37,6 +43,12 @@ export const adminSections: Section[] = [
     { path: 'analytics', label: 'Analítica' },
     { path: 'members', label: 'Miembros' },
     { path: 'imports', label: 'Importar' },
+];
+
+export const repSections: Section[] = [
+    { path: 'links', label: 'Enlaces' },
+    { path: 'quotes', label: 'Pedidos' },
+    { path: 'analytics', label: 'Analítica' },
 ];
 
 const icons: Record<string, LucideIcon> = {
@@ -51,21 +63,17 @@ const icons: Record<string, LucideIcon> = {
     imports: Upload,
 };
 
-type Shared = { status?: string; auth?: { user: { name: string; email: string } | null } };
-
 export function AdminShell({
     workspace,
     section,
     title,
     action,
-    navSections,
     children,
 }: {
     workspace?: Workspace;
     section?: string;
     title: string;
     action?: ReactNode;
-    navSections?: Section[];
     children: ReactNode;
 }) {
     const { status } = usePage<Shared>().props;
@@ -106,7 +114,6 @@ export function AdminShell({
             <Sidebar
                 workspace={workspace}
                 section={section}
-                navSections={navSections}
                 open={open}
                 collapsed={collapsed}
                 onClose={() => setOpen(false)}
@@ -155,7 +162,6 @@ function Brand({ collapsed = false }: { collapsed?: boolean }) {
 function Sidebar({
     workspace,
     section,
-    navSections,
     open,
     collapsed,
     onClose,
@@ -163,18 +169,17 @@ function Sidebar({
 }: {
     workspace?: Workspace;
     section?: string;
-    navSections?: Section[];
     open: boolean;
     collapsed: boolean;
     onClose: () => void;
     onToggle: () => void;
 }) {
-    const { auth } = usePage<Shared>().props;
+    const { auth, member_role } = usePage<Shared>().props;
     const [query, setQuery] = useState('');
     const search = useRef<HTMLInputElement>(null);
-    const isAdmin = !navSections;
+    const isAdmin = member_role !== 'rep';
     const items = workspace
-        ? [{ path: '', label: 'Dashboard' }, ...(navSections ?? adminSections)].filter(({ label }) =>
+        ? [{ path: '', label: 'Dashboard' }, ...(isAdmin ? adminSections : repSections)].filter(({ label }) =>
               label.toLowerCase().includes(query.trim().toLowerCase()),
           )
         : [];

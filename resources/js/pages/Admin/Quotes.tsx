@@ -45,27 +45,17 @@ const filters: { value: '' | Quote['status']; label: string }[] = [
 
 export default function Quotes({
     workspace,
-    member_role,
     quotes,
     filter,
 }: {
     workspace: Workspace;
-    member_role: 'admin' | 'rep';
     quotes: Page<Quote>;
     filter: string;
 }) {
     const url = adminUrl(workspace, 'quotes');
-    const navSections =
-        member_role === 'rep'
-            ? [
-                  { path: 'links', label: 'Enlaces' },
-                  { path: 'quotes', label: 'Pedidos' },
-                  { path: 'analytics', label: 'Analítica' },
-              ]
-            : undefined;
 
     return (
-        <AdminShell workspace={workspace} section="quotes" navSections={navSections} title="Pedidos">
+        <AdminShell workspace={workspace} section="quotes" title="Pedidos">
             <nav className="admin-actions" aria-label="Filtrar por estado">
                 {filters.map((entry) => (
                     <Link

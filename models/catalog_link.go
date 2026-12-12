@@ -3,7 +3,6 @@ package models
 import (
 	"time"
 
-	"go.laravel.com/auth"
 	"go.laravel.com/model"
 )
 
@@ -57,22 +56,6 @@ func CatalogLinksVisibleTo(member WorkspaceMember) func(*model.Builder[CatalogLi
 
 		return q
 	}
-}
-
-func CreateCatalogLink(workspace *Workspace) auth.Ability[User] {
-	return memberOf(workspace.ID)
-}
-
-func ViewCatalogLink(link *CatalogLink) auth.Ability[User] {
-	return adminOrMember(link.WorkspaceID, link.CreatedByMemberID)
-}
-
-func UpdateCatalogLink(link *CatalogLink) auth.Ability[User] {
-	return adminOrMember(link.WorkspaceID, link.CreatedByMemberID)
-}
-
-func DeleteCatalogLink(link *CatalogLink) auth.Ability[User] {
-	return adminOrMember(link.WorkspaceID, link.CreatedByMemberID)
 }
 
 // CatalogLinkProduct is a product picked for a curated link.

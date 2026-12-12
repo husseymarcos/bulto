@@ -52,13 +52,13 @@ type week struct {
 // value over the last 30 days, and where quotes stand. Reps see the same page
 // computed over their own links and quotes only.
 func Show(r *web.Request) *web.Response {
-	workspace, member, err := admin.MemberWorkspace(r)
+	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
+	workspace := access.Workspace
 
-	links, err := models.CatalogLinksVisibleTo(member)(model.Query[models.CatalogLink]()).
-		With("created_by_member.user").Get(r)
+	links, err := access.Links().With("created_by_member.user").Get(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -76,7 +76,7 @@ func Show(r *web.Request) *web.Response {
 	previousSeriesStart := seriesStart.AddDate(0, 0, -seriesDays)
 	activityStart := tomorrow.AddDate(0, 0, -7*activityWeeks)
 
-	quotes, err := models.QuoteRequestsVisibleTo(member)(model.Query[models.QuoteRequest]()).
+	quotes, err := access.Quotes().
 		WhereGe("created_at", earliest(previousSeriesStart, activityStart)).
 		Get(r)
 	if err != nil {
@@ -182,8 +182,7 @@ func Show(r *web.Request) *web.Response {
 	}
 
 	return inertia.Render("Admin/Dashboard", inertia.Props{
-		"workspace":   workspace,
-		"member_role": member.Role,
+		"workspace": workspace,
 		"kpis": map[string]kpi{
 			"quotes":     {Current: quotesNow, Previous: quotesBefore},
 			"conversion": {Current: percent(quotesNow, sessionsNow), Previous: percent(quotesBefore, sessionsBefore)},

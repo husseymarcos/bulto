@@ -1,7 +1,6 @@
 package quotes
 
 import (
-	"go.laravel.com/auth"
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
@@ -34,15 +33,16 @@ func (f *statusForm) Rules() validation.Rules {
 // Index is the quote inbox: admins see every quote in the workspace, reps
 // only the quotes that came in through their own links.
 func Index(r *web.Request) *web.Response {
-	workspace, member, err := admin.MemberWorkspace(r)
+	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
+	workspace := access.Workspace
 	var filters inboxFilters
 	if err := r.QueryInto(&filters); err != nil {
 		return web.Fail(err)
 	}
-	query := models.QuoteRequestsVisibleTo(member)(model.Query[models.QuoteRequest]())
+	query := access.Quotes()
 	if filters.Status != "" {
 		query = query.WhereEq("status", filters.Status)
 	}
@@ -52,20 +52,17 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	return inertia.Render("Admin/Quotes", inertia.Props{
-		"workspace": workspace, "member_role": member.Role, "quotes": quotes, "filter": filters.Status,
+		"workspace": workspace, "quotes": quotes, "filter": filters.Status,
 	})
 }
 
 func Update(r *web.Request) *web.Response {
-	workspace, _, err := admin.MemberWorkspace(r)
+	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	quote, err := admin.Scoped[models.QuoteRequest](workspace).FromRoute(r, "quote")
+	quote, err := access.QuoteFromRoute(r, "quote")
 	if err != nil {
-		return web.Fail(err)
-	}
-	if err := auth.Authorize(r, models.UpdateQuoteRequest(&quote)); err != nil {
 		return web.Fail(err)
 	}
 	form, err := r.Validate[statusForm]()

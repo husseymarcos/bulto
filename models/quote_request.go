@@ -3,7 +3,6 @@ package models
 import (
 	"time"
 
-	"go.laravel.com/auth"
 	"go.laravel.com/db"
 	"go.laravel.com/model"
 )
@@ -62,12 +61,4 @@ func QuoteRequestsVisibleTo(member WorkspaceMember) func(*model.Builder[QuoteReq
 
 		return q
 	}
-}
-
-func ViewQuoteRequest(quote *QuoteRequest) auth.Ability[User] {
-	return adminOrMember(quote.WorkspaceID, quote.RepMemberID)
-}
-
-func UpdateQuoteRequest(quote *QuoteRequest) auth.Ability[User] {
-	return adminOrMember(quote.WorkspaceID, quote.RepMemberID)
 }

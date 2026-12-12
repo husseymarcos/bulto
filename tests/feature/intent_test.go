@@ -253,6 +253,40 @@ func TestRecordQuoteHashesFallbackPerProduct(t *testing.T) {
 	}
 }
 
+func TestRecordQuoteBatchesDistinctProductsInFirstSeenOrder(t *testing.T) {
+	s := newLinksSetup(t)
+	ctx := s.client.Context()
+	link := s.createLink(t, func(link *models.CatalogLink) { link.Token = "recorder-batch-link" })
+
+	// An empty cart records nothing and succeeds.
+	if err := intent.RecordQuote(ctx, link, intent.Buyer{SessionHash: "sess"}, 7, nil); err != nil {
+		t.Fatal(err)
+	}
+	if rows := countEventsIn(t, ctx, s.workspace.ID, models.EventQuoteSubmit); len(rows) != 0 {
+		t.Fatalf("quote_submit rows = %d, want 0 for an empty cart", len(rows))
+	}
+
+	items := []models.QuoteItem{
+		{ProductID: s.products[1].ID}, {ProductID: s.products[0].ID}, {ProductID: s.products[1].ID},
+	}
+	if err := intent.RecordQuote(ctx, link, intent.Buyer{SessionHash: "sess"}, 7, items); err != nil {
+		t.Fatal(err)
+	}
+	rows := countEventsIn(t, ctx, s.workspace.ID, models.EventQuoteSubmit)
+	if len(rows) != 2 {
+		t.Fatalf("quote_submit rows = %d, want one per distinct product", len(rows))
+	}
+	for i, productID := range []int64{s.products[1].ID, s.products[0].ID} {
+		row := rows[i]
+		if row.ProductID == nil || *row.ProductID != productID ||
+			row.WorkspaceID != s.workspace.ID || row.CatalogLinkID != link.ID ||
+			row.EventType != models.EventQuoteSubmit || row.SessionHash != "sess" ||
+			row.Metadata.V["quote_id"] != "7" || row.OccurredAt.IsZero() {
+			t.Fatalf("row %d = %+v, want product %d of link %d", i, row, productID, link.ID)
+		}
+	}
+}
+
 func seedIntentEvent(t *testing.T, s linksSetup, link models.CatalogLink, product *models.Product, eventType models.EventType, session string, at time.Time) {
 	t.Helper()
 	event := models.CatalogEvent{

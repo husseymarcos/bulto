@@ -1,0 +1,18 @@
+{{template "mail::layout" .}}
+
+{{define "content"}}
+<h1>¡Hola, {{.Name}}!</h1>
+<p>Confirmá tu email para empezar a armar tu catálogo en Bulto.</p>
+{{template "mail::button" (dict "Label" "Confirmar email" "URL" .URL)}}
+<p>El enlace vence en 60 minutos. Si no creaste una cuenta en Bulto, ignorá este mensaje.</p>
+{{end}}
+
+{{define "subcopy"}}
+{{template "mail::subcopy" (render "link" .)}}
+{{end}}
+
+{{define "link"}}Si el botón no funciona, copiá este enlace en tu navegador: {{.URL}}{{end}}
+
+{{define "footer"}}
+{{template "mail::footer" "© Bulto."}}
+{{end}}

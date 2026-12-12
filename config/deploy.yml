@@ -62,8 +62,12 @@ env:
         LOG_LEVEL: info
         INERTIA_SSR: 'false'
         FILESYSTEM_DISK: local
+        MAIL_MAILER: resend
+        MAIL_FROM_ADDRESS: no-reply@mail.bulto.click
+        MAIL_FROM_NAME: Bulto
     secret:
         - APP_KEY
+        - RESEND_API_KEY
 
 aliases:
     shell: app exec --interactive --reuse "bash"

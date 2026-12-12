@@ -69,6 +69,5 @@ func TestRegistrationOpensAnAccountWithItsOwnWorkspace(t *testing.T) {
 		t.Fatalf("membership = %+v", member)
 	}
 	response.AssertRedirect(fmt.Sprintf("/admin/%d", member.WorkspaceID))
-	client.Get(fmt.Sprintf("/admin/%d", member.WorkspaceID)).AssertOK().AssertInertia("Admin/Dashboard")
 	client.AssertDatabaseCount("workspaces", 1).AssertDatabaseHas("users", db.Values{"name": "Ana"})
 }

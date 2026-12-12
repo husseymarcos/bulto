@@ -14,6 +14,7 @@ import (
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/mails"
 	"app/models"
 )
 
@@ -74,6 +75,10 @@ func Store(r *web.Request) *web.Response {
 	}
 
 	if err := auth.Login(r, &user, false); err != nil {
+		return web.Fail(err)
+	}
+
+	if err := mails.SendVerificationLink(r, &user); err != nil {
 		return web.Fail(err)
 	}
 

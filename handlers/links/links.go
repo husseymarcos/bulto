@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"time"
 
-	"go.laravel.com/auth"
 	"go.laravel.com/db"
 	"go.laravel.com/hash"
 	"go.laravel.com/inertia"
@@ -48,44 +47,41 @@ func (f *linkForm) Rules() validation.Rules {
 }
 
 func Index(r *web.Request) *web.Response {
-	workspace, member, err := admin.MemberWorkspace(r)
+	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	scope := models.CatalogLinksVisibleTo(member)
-	links, err := scope(model.Query[models.CatalogLink]()).With("price_list").With("created_by_member").
+	links, err := access.Links().With("price_list").With("created_by_member").
 		OrderByDesc("created_at").OrderByDesc("id").SimplePaginate(r, r.Page(30))
 	if err != nil {
 		return web.Fail(err)
 	}
-	return page(r, workspace, member, nil, links)
+	return page(r, access, nil, links)
 }
 
 func Edit(r *web.Request) *web.Response {
-	workspace, member, err := admin.MemberWorkspace(r)
+	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	link, err := visibleLink(r, workspace, member)
+	link, err := access.LinkFromRoute(r, "link")
 	if err != nil {
 		return web.Fail(err)
 	}
-	return page(r, workspace, member, &link, nil)
+	return page(r, access, &link, nil)
 }
 
 // Destroy revokes the link: it stays in the workspace (history and quote
 // attribution survive) but buyers get a 404. The edit form can reactivate it.
 func Destroy(r *web.Request) *web.Response {
-	workspace, member, err := admin.MemberWorkspace(r)
+	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	err = write(r, func(r *web.Request) error {
-		link, err := visibleLink(r, workspace, member)
+	workspace := access.Workspace
+	err = access.Transaction(r, func(r *web.Request) error {
+		link, err := access.LinkFromRoute(r, "link")
 		if err != nil {
-			return err
-		}
-		if err := auth.Authorize(r, models.DeleteCatalogLink(&link)); err != nil {
 			return err
 		}
 		return model.Update(r, &link, db.Values{"active": false})
@@ -105,29 +101,25 @@ func Update(r *web.Request) *web.Response {
 }
 
 func save(r *web.Request, creating bool) *web.Response {
-	workspace, member, err := admin.MemberWorkspace(r)
+	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	err = write(r, func(r *web.Request) error {
+	workspace := access.Workspace
+	err = access.Transaction(r, func(r *web.Request) error {
 		link := models.CatalogLink{WorkspaceID: workspace.ID}
-		ability := models.CreateCatalogLink(&workspace)
 		if !creating {
-			existing, err := visibleLink(r, workspace, member)
+			existing, err := access.LinkFromRoute(r, "link")
 			if err != nil {
 				return err
 			}
 			link = existing
-			ability = models.UpdateCatalogLink(&link)
-		}
-		if err := auth.Authorize(r, ability); err != nil {
-			return err
 		}
 		form, err := r.Validate[linkForm]()
 		if err != nil {
 			return err
 		}
-		return apply(r, workspace, member, &link, form, creating)
+		return apply(r, access, &link, form, creating)
 	})
 	if err != nil {
 		return web.Fail(err)
@@ -135,8 +127,8 @@ func save(r *web.Request, creating bool) *web.Response {
 	return web.RedirectRoute("admin.links.index", "workspace", workspace.ID).With("status", "Enlace guardado.")
 }
 
-func apply(ctx context.Context, workspace models.Workspace, member models.WorkspaceMember, link *models.CatalogLink, form linkForm, creating bool) error {
-	found, err := admin.Scoped[models.PriceList](workspace).WhereEq("id", form.PriceListID).Exists(ctx)
+func apply(ctx context.Context, access admin.Access, link *models.CatalogLink, form linkForm, creating bool) error {
+	found, err := admin.Scoped[models.PriceList](access).WhereEq("id", form.PriceListID).Exists(ctx)
 	if err != nil {
 		return err
 	}
@@ -147,7 +139,7 @@ func apply(ctx context.Context, workspace models.Workspace, member models.Worksp
 	if err != nil {
 		return admin.Invalid("expires_at", "Ingresá una fecha de vencimiento válida y futura.")
 	}
-	productIDs, err := pickedProducts(ctx, workspace, form)
+	productIDs, err := pickedProducts(ctx, access, form)
 	if err != nil {
 		return err
 	}
@@ -157,7 +149,7 @@ func apply(ctx context.Context, workspace models.Workspace, member models.Worksp
 	}
 
 	if creating {
-		link.CreatedByMemberID = member.ID
+		link.CreatedByMemberID = access.Member.ID
 		link.PriceListID = form.PriceListID
 		link.Title = form.Title
 		link.ClientLabel = form.ClientLabel
@@ -180,10 +172,10 @@ func apply(ctx context.Context, workspace models.Workspace, member models.Worksp
 			return err
 		}
 	}
-	return replacePicks(ctx, workspace, *link, productIDs)
+	return replacePicks(ctx, access, *link, productIDs)
 }
 
-func pickedProducts(ctx context.Context, workspace models.Workspace, form linkForm) ([]int64, error) {
+func pickedProducts(ctx context.Context, access admin.Access, form linkForm) ([]int64, error) {
 	if form.Scope != models.ScopeCurated {
 		return nil, nil
 	}
@@ -199,7 +191,7 @@ func pickedProducts(ctx context.Context, workspace models.Workspace, form linkFo
 		return nil, admin.Invalid("product_ids", "Elegí entre 5 y 20 productos para la selección.")
 	}
 	for _, id := range ids {
-		found, err := admin.Scoped[models.Product](workspace).
+		found, err := admin.Scoped[models.Product](access).
 			WhereEq("id", id).WhereEq("active", true).Exists(ctx)
 		if err != nil {
 			return nil, err
@@ -211,8 +203,9 @@ func pickedProducts(ctx context.Context, workspace models.Workspace, form linkFo
 	return ids, nil
 }
 
-func replacePicks(ctx context.Context, workspace models.Workspace, link models.CatalogLink, productIDs []int64) error {
-	existing, err := admin.Scoped[models.CatalogLinkProduct](workspace).
+func replacePicks(ctx context.Context, access admin.Access, link models.CatalogLink, productIDs []int64) error {
+	workspace := access.Workspace
+	existing, err := admin.Scoped[models.CatalogLinkProduct](access).
 		WhereEq("catalog_link_id", link.ID).Get(ctx)
 	if err != nil {
 		return err
@@ -297,41 +290,25 @@ func newToken() (string, error) {
 	return hex.EncodeToString(buf), nil
 }
 
-func visibleLink(ctx model.Request, workspace models.Workspace, member models.WorkspaceMember) (models.CatalogLink, error) {
-	link, err := admin.Scoped[models.CatalogLink](workspace).FromRoute(ctx, "link")
-	if err != nil {
-		return link, err
-	}
-	if err := auth.Authorize(ctx, models.ViewCatalogLink(&link)); err != nil {
-		return link, err
-	}
-	return link, nil
-}
-
-func write(r *web.Request, apply func(*web.Request) error) error {
-	return db.Transaction(r, func(ctx context.Context) error {
-		return apply(r.WithContext(ctx))
-	})
-}
-
-func page(r *web.Request, workspace models.Workspace, member models.WorkspaceMember, link *models.CatalogLink, links any) *web.Response {
-	lists, err := admin.Scoped[models.PriceList](workspace).OrderBy("name").OrderBy("id").Get(r)
+func page(r *web.Request, access admin.Access, link *models.CatalogLink, links any) *web.Response {
+	workspace := access.Workspace
+	lists, err := admin.Scoped[models.PriceList](access).OrderBy("name").OrderBy("id").Get(r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	products, err := admin.Scoped[models.Product](workspace).WhereEq("active", true).
+	products, err := admin.Scoped[models.Product](access).WhereEq("active", true).
 		OrderBy("name").OrderBy("id").Get(r)
 	if err != nil {
 		return web.Fail(err)
 	}
 	props := inertia.Props{
-		"workspace": workspace, "member_role": member.Role, "lists": lists, "products": products,
+		"workspace": workspace, "lists": lists, "products": products,
 	}
 	if links != nil {
 		props["links"] = links
 	}
 	if link != nil {
-		picks, err := admin.Scoped[models.CatalogLinkProduct](workspace).
+		picks, err := admin.Scoped[models.CatalogLinkProduct](access).
 			WhereEq("catalog_link_id", link.ID).OrderBy("sort_order").OrderBy("id").Get(r)
 		if err != nil {
 			return web.Fail(err)

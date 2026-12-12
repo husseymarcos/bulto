@@ -2,8 +2,6 @@ package models
 
 import (
 	"time"
-
-	"go.laravel.com/auth"
 )
 
 type Currency string
@@ -29,12 +27,4 @@ type Workspace struct {
 	Products     []Product         `json:"products,omitzero" model:"has_many"`
 	PriceLists   []PriceList       `json:"price_lists,omitzero" model:"has_many"`
 	CatalogLinks []CatalogLink     `json:"catalog_links,omitzero" model:"has_many"`
-}
-
-func ViewWorkspace(workspace *Workspace) auth.Ability[User] {
-	return memberOf(workspace.ID)
-}
-
-func UpdateWorkspace(workspace *Workspace) auth.Ability[User] {
-	return adminOf(workspace.ID)
 }

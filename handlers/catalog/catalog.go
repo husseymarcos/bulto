@@ -5,19 +5,18 @@ import (
 	"net/http"
 	"time"
 
-	"go.laravel.com/cookie"
 	"go.laravel.com/db"
 	"go.laravel.com/hash"
 	"go.laravel.com/head"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
-	"go.laravel.com/storage"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
-	"app/internal/catalog"
+	"app/intent"
 	"app/models"
+	"app/offers"
 )
 
 type unlockForm struct {
@@ -40,7 +39,8 @@ func Show(r *web.Request) *web.Response {
 	if !ok {
 		return web.Abort(http.StatusNotFound)
 	}
-	locked := link.PinHash != nil && !Unlocked(r, link)
+	buyer := intent.BuyerFromRequest(r, link)
+	locked := link.PinHash != nil && !buyer.Unlocked
 	props := inertia.Props{
 		"workspace":   workspace,
 		"link":        buyerLinkView(link),
@@ -51,7 +51,7 @@ func Show(r *web.Request) *web.Response {
 	}
 	var image string
 	if !locked {
-		products, err := buyerProducts(r, link, priceList)
+		products, err := offers.New(link, priceList).Products(r)
 		if err != nil {
 			return web.Fail(err)
 		}
@@ -67,15 +67,8 @@ func Show(r *web.Request) *web.Response {
 	}
 	mergeHead(r, link, workspace, image, !locked)
 	resp := inertia.Render("Catalog/Show", props)
-	if !locked && link.PinHash != nil {
-		// Buyers who unlocked through the session before the beacon
-		// existed hold no unlock cookie yet; issue it here so their
-		// product views keep recording.
-		resp = resp.WithCookie(cookie.Session(unlockCookieName(link), *link.PinHash))
-	}
-	// Every catalog visit carries the buyer session cookie the analytics
-	// beacon deduplicates on.
-	return ensureBuyerCookie(r, resp)
+	resp = buyer.EnsureUnlockCookie(resp, link)
+	return intent.EnsureSessionCookie(r, resp)
 }
 
 func Unlock(r *web.Request) *web.Response {
@@ -96,13 +89,7 @@ func Unlock(r *web.Request) *web.Response {
 	if !hash.Check(form.Pin, *link.PinHash) {
 		return web.Fail(Invalid("pin", "PIN incorrecto."))
 	}
-	// Store the current hash so changing or clearing the PIN relocks the
-	// link for sessions that unlocked under the old PIN. The cookie mirrors
-	// it for the session-free analytics beacon, which cannot read the
-	// session without aging its flash data (see routes/web.go).
-	r.Session().Put(unlockKey(link), *link.PinHash)
-	return web.RedirectRoute("catalog.show", "token", link.Token).
-		WithCookie(cookie.Session(unlockCookieName(link), *link.PinHash))
+	return intent.GrantUnlock(r, link, web.RedirectRoute("catalog.show", "token", link.Token))
 }
 
 // buyerLink is the only link shape buyers receive: the internal
@@ -119,22 +106,6 @@ func buyerLinkView(link models.CatalogLink) buyerLink {
 
 func Invalid(field, message string) error {
 	return &web.InputError{Fields: validation.Errors{{Field: field, Messages: []string{message}}}}
-}
-
-func unlockKey(link models.CatalogLink) string {
-	return fmt.Sprintf("catalog_unlock_%d", link.ID)
-}
-
-func unlockCookieName(link models.CatalogLink) string {
-	return fmt.Sprintf("bulto_unlock_%d", link.ID)
-}
-
-func Unlocked(r *web.Request, link models.CatalogLink) bool {
-	if link.PinHash == nil {
-		return true
-	}
-	value, ok := r.Session().Value[string](unlockKey(link))
-	return ok && link.PinHash != nil && value == *link.PinHash
 }
 
 // Available loads the link for the route token and reports whether buyers
@@ -180,101 +151,6 @@ func mergeHead(r *web.Request, link models.CatalogLink, workspace models.Workspa
 	head.Merge(r, merged)
 }
 
-type buyerTier struct {
-	ID             int64   `json:"id"`
-	Label          string  `json:"label"`
-	UnitsPerPack   int64   `json:"units_per_pack"`
-	MinPacks       int64   `json:"min_packs"`
-	UnitPriceCents *string `json:"unit_price_cents"`
-	Hidden         bool    `json:"hidden"`
-}
-
-type buyerProduct struct {
-	ID          int64       `json:"id"`
-	CategoryID  *int64      `json:"category_id"`
-	SKU         string      `json:"sku"`
-	Name        string      `json:"name"`
-	Description *string     `json:"description"`
-	StockStatus string      `json:"stock_status"`
-	ThumbURL    *string     `json:"thumb_url"`
-	Tiers       []buyerTier `json:"tiers"`
-}
-
-func buyerProducts(r *web.Request, link models.CatalogLink, priceList models.PriceList) ([]buyerProduct, error) {
-	products, err := catalogProducts(r, link)
-	if err != nil {
-		return nil, err
-	}
-	if len(products) == 0 {
-		return []buyerProduct{}, nil
-	}
-	ids := make([]int64, 0, len(products))
-	for _, product := range products {
-		ids = append(ids, product.ID)
-	}
-	tiers, err := model.Query[models.PackagingTier]().
-		WhereEq("workspace_id", link.WorkspaceID).WhereIn("product_id", ids).
-		OrderBy("sort_order").OrderBy("id").Get(r)
-	if err != nil {
-		return nil, err
-	}
-	tierIDs := make([]int64, 0, len(tiers))
-	for _, tier := range tiers {
-		tierIDs = append(tierIDs, tier.ID)
-	}
-	prices := map[int64]int64{}
-	if len(tierIDs) > 0 {
-		items, err := model.Query[models.PriceListItem]().
-			WhereEq("workspace_id", link.WorkspaceID).WhereEq("price_list_id", priceList.ID).
-			WhereIn("packaging_tier_id", tierIDs).Get(r)
-		if err != nil {
-			return nil, err
-		}
-		for _, item := range items {
-			prices[item.PackagingTierID] = item.UnitPriceCents
-		}
-	}
-	thumbs, err := firstThumbs(r, link.WorkspaceID, ids)
-	if err != nil {
-		return nil, err
-	}
-
-	resolved := catalog.PriceList{
-		Name: priceList.Name, Currency: catalog.Currency(priceList.Currency),
-		ShowPrices: priceList.ShowPrices, UnitCents: prices,
-	}
-	tiersByProduct := make(map[int64][]buyerTier, len(products))
-	for _, tier := range tiers {
-		price, err := resolved.Lookup(tier.ID)
-		if err != nil {
-			continue
-		}
-		row := buyerTier{
-			ID: tier.ID, Label: tier.Label, UnitsPerPack: tier.UnitsPerPack,
-			MinPacks: tier.MinPacks, Hidden: price.Hidden,
-		}
-		if !price.Hidden {
-			cents := fmt.Sprint(price.UnitPrice.Cents)
-			row.UnitPriceCents = &cents
-		}
-		tiersByProduct[tier.ProductID] = append(tiersByProduct[tier.ProductID], row)
-	}
-
-	out := make([]buyerProduct, 0, len(products))
-	for _, product := range products {
-		row := buyerProduct{
-			ID: product.ID, CategoryID: product.CategoryID, SKU: product.SKU, Name: product.Name,
-			Description: product.Description, StockStatus: string(product.StockStatus),
-			ThumbURL: thumbs[product.ID], Tiers: tiersByProduct[product.ID],
-		}
-		if row.Tiers == nil {
-			row.Tiers = []buyerTier{}
-		}
-		out = append(out, row)
-	}
-	return out, nil
-}
-
 type buyerCategory struct {
 	ID   int64  `json:"id"`
 	Name string `json:"name"`
@@ -282,7 +158,7 @@ type buyerCategory struct {
 
 // buyerCategories lists only the categories that have a product on this
 // link, so buyers never see empty filters.
-func buyerCategories(r *web.Request, link models.CatalogLink, products []buyerProduct) ([]buyerCategory, error) {
+func buyerCategories(r *web.Request, link models.CatalogLink, products []offers.Product) ([]buyerCategory, error) {
 	seen := map[int64]bool{}
 	ids := []int64{}
 	for _, product := range products {
@@ -304,68 +180,4 @@ func buyerCategories(r *web.Request, link models.CatalogLink, products []buyerPr
 		out = append(out, buyerCategory{ID: row.ID, Name: row.Name})
 	}
 	return out, nil
-}
-
-func catalogProducts(r *web.Request, link models.CatalogLink) ([]models.Product, error) {
-	base := model.Query[models.Product]().WhereEq("workspace_id", link.WorkspaceID).WhereEq("active", true)
-	if link.Scope == models.ScopeFull {
-		return base.OrderBy("sort_order").OrderBy("id").Get(r)
-	}
-	picks, err := model.Query[models.CatalogLinkProduct]().
-		WhereEq("workspace_id", link.WorkspaceID).WhereEq("catalog_link_id", link.ID).
-		OrderBy("sort_order").OrderBy("id").Get(r)
-	if err != nil {
-		return nil, err
-	}
-	if len(picks) == 0 {
-		return []models.Product{}, nil
-	}
-	ids := make([]int64, 0, len(picks))
-	for _, pick := range picks {
-		ids = append(ids, pick.ProductID)
-	}
-	rows, err := base.WhereIn("id", ids).Get(r)
-	if err != nil {
-		return nil, err
-	}
-	byID := make(map[int64]models.Product, len(rows))
-	for _, row := range rows {
-		byID[row.ID] = row
-	}
-	ordered := make([]models.Product, 0, len(picks))
-	for _, pick := range picks {
-		if product, found := byID[pick.ProductID]; found {
-			ordered = append(ordered, product)
-		}
-	}
-	return ordered, nil
-}
-
-func firstThumbs(r *web.Request, workspaceID int64, productIDs []int64) (map[int64]*string, error) {
-	thumbs := make(map[int64]*string, len(productIDs))
-	if len(productIDs) == 0 {
-		return thumbs, nil
-	}
-	images, err := model.Query[models.ProductImage]().
-		WhereEq("workspace_id", workspaceID).WhereIn("product_id", productIDs).
-		OrderBy("sort_order").OrderBy("id").Get(r)
-	if err != nil {
-		return nil, err
-	}
-	disk := storage.Use("public")
-	for _, image := range images {
-		if _, done := thumbs[image.ProductID]; done {
-			continue
-		}
-		path := image.StoragePath
-		if image.ThumbPath != nil && *image.ThumbPath != "" {
-			path = *image.ThumbPath
-		}
-		url, err := disk.URL(r, path)
-		if err != nil {
-			return nil, err
-		}
-		thumbs[image.ProductID] = &url
-	}
-	return thumbs, nil
 }

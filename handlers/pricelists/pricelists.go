@@ -1,7 +1,6 @@
 package pricelists
 
 import (
-	"go.laravel.com/auth"
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
@@ -30,11 +29,15 @@ func (f *listForm) Rules() validation.Rules {
 }
 
 func Index(r *web.Request) *web.Response {
-	workspace, err := admin.Workspace(r)
+	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	lists, err := admin.Scoped[models.PriceList](workspace).OrderBy("name").OrderBy("id").Get(r)
+	if err := access.RequireAdmin(); err != nil {
+		return web.Fail(err)
+	}
+	workspace := access.Workspace
+	lists, err := admin.Scoped[models.PriceList](access).OrderBy("name").OrderBy("id").Get(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -42,11 +45,15 @@ func Index(r *web.Request) *web.Response {
 }
 
 func Edit(r *web.Request) *web.Response {
-	workspace, err := admin.Workspace(r)
+	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	list, err := admin.Scoped[models.PriceList](workspace).FromRoute(r, "list")
+	if err := access.RequireAdmin(); err != nil {
+		return web.Fail(err)
+	}
+	workspace := access.Workspace
+	list, err := admin.ScopedRoute[models.PriceList](access, r, "list")
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -62,19 +69,20 @@ func Update(r *web.Request) *web.Response {
 }
 
 func Destroy(r *web.Request) *web.Response {
-	workspace, err := admin.Workspace(r)
+	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	err = admin.Write(r, workspace, func(r *web.Request) error {
-		list, err := admin.Scoped[models.PriceList](workspace).FromRoute(r, "list")
+	if err := access.RequireAdmin(); err != nil {
+		return web.Fail(err)
+	}
+	workspace := access.Workspace
+	err = access.Write(r, func(r *web.Request) error {
+		list, err := admin.ScopedRoute[models.PriceList](access, r, "list")
 		if err != nil {
 			return err
 		}
-		if err := auth.Authorize(r, models.DeletePriceList(&list)); err != nil {
-			return err
-		}
-		inUse, err := admin.Scoped[models.CatalogLink](workspace).WhereEq("price_list_id", list.ID).Exists(r)
+		inUse, err := admin.Scoped[models.CatalogLink](access).WhereEq("price_list_id", list.ID).Exists(r)
 		if err != nil {
 			return err
 		}
@@ -90,31 +98,30 @@ func Destroy(r *web.Request) *web.Response {
 }
 
 func save(r *web.Request, creating bool) *web.Response {
-	workspace, err := admin.Workspace(r)
+	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
+	if err := access.RequireAdmin(); err != nil {
+		return web.Fail(err)
+	}
+	workspace := access.Workspace
 	var list models.PriceList
-	err = admin.Write(r, workspace, func(r *web.Request) error {
+	err = access.Write(r, func(r *web.Request) error {
 		list = models.PriceList{WorkspaceID: workspace.ID}
-		ability := models.CreatePriceList(&workspace)
 		if !creating {
-			existing, err := admin.Scoped[models.PriceList](workspace).FromRoute(r, "list")
+			existing, err := admin.ScopedRoute[models.PriceList](access, r, "list")
 			if err != nil {
 				return err
 			}
 			list = existing
-			ability = models.UpdatePriceList(&list)
-		}
-		if err := auth.Authorize(r, ability); err != nil {
-			return err
 		}
 		form, err := r.Validate[listForm]()
 		if err != nil {
 			return err
 		}
 		if !creating && form.Currency != list.Currency {
-			hasPrices, err := admin.Scoped[models.PriceListItem](workspace).WhereEq("price_list_id", list.ID).Exists(r)
+			hasPrices, err := admin.Scoped[models.PriceListItem](access).WhereEq("price_list_id", list.ID).Exists(r)
 			if err != nil {
 				return err
 			}
@@ -123,7 +130,7 @@ func save(r *web.Request, creating bool) *web.Response {
 			}
 		}
 		if *form.IsDefault {
-			_, err := admin.Scoped[models.PriceList](workspace).WhereEq("is_default", true).
+			_, err := admin.Scoped[models.PriceList](access).WhereEq("is_default", true).
 				WhereNe("id", list.ID).Update(r, db.Values{"is_default": false})
 			if err != nil {
 				return err

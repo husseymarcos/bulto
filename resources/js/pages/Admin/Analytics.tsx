@@ -1,5 +1,5 @@
-import { Form, Link } from '@inertiajs/react';
-import { AdminShell, adminUrl, type Workspace } from '../../components/Admin';
+import { Form, Link, usePage } from '@inertiajs/react';
+import { AdminShell, adminUrl, type Shared, type Workspace } from '../../components/Admin';
 import { Button, buttonClass, Select, TextInput } from '../../components/ui';
 
 type Totals = {
@@ -96,7 +96,6 @@ const presets = [
 
 export default function Analytics({
     workspace,
-    member_role,
     range,
     link_id,
     links,
@@ -109,7 +108,6 @@ export default function Analytics({
     errors,
 }: {
     workspace: Workspace;
-    member_role: 'admin' | 'rep';
     range: { from: string; to: string };
     link_id: number;
     links: LinkOption[];
@@ -122,14 +120,8 @@ export default function Analytics({
     errors?: Record<string, string | string[]>;
 }) {
     const url = adminUrl(workspace, 'analytics');
+    const { member_role } = usePage<Shared>().props;
     const isAdmin = member_role === 'admin';
-    const navSections = isAdmin
-        ? undefined
-        : [
-              { path: 'links', label: 'Enlaces' },
-              { path: 'quotes', label: 'Pedidos' },
-              { path: 'analytics', label: 'Analítica' },
-          ];
 
     const spanDays =
         (new Date(`${range.to}T00:00:00Z`).getTime() - new Date(`${range.from}T00:00:00Z`).getTime()) / 86_400_000 + 1;
@@ -148,7 +140,7 @@ export default function Analytics({
     ];
 
     return (
-        <AdminShell workspace={workspace} section="analytics" navSections={navSections} title="Analítica">
+        <AdminShell workspace={workspace} section="analytics" title="Analítica">
             <div className="analytics-controls">
                 <nav className="admin-actions" aria-label="Rangos de fechas">
                     {presets.map((preset) => {

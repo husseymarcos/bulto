@@ -5,11 +5,10 @@ import (
 	"time"
 
 	"go.laravel.com/inertia"
-	"go.laravel.com/model"
 	"go.laravel.com/web"
 
 	"app/handlers/admin"
-	"app/handlers/analytics"
+	"app/intent"
 	"app/models"
 )
 
@@ -52,13 +51,13 @@ type week struct {
 // value over the last 30 days, and where quotes stand. Reps see the same page
 // computed over their own links and quotes only.
 func Show(r *web.Request) *web.Response {
-	workspace, member, err := admin.MemberWorkspace(r)
+	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
+	workspace := access.Workspace
 
-	links, err := models.CatalogLinksVisibleTo(member)(model.Query[models.CatalogLink]()).
-		With("created_by_member.user").Get(r)
+	links, err := access.Links().With("created_by_member.user").Get(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -67,56 +66,41 @@ func Show(r *web.Request) *web.Response {
 		linkIDs = append(linkIDs, link.ID)
 	}
 
-	loc := analytics.Location()
+	loc := intent.Location()
 	now := time.Now().In(loc)
-	tomorrow := time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, loc)
+	tomorrow := intent.DayStart(now).AddDate(0, 0, 1)
 	weekAgo := tomorrow.AddDate(0, 0, -7)
 	twoWeeksAgo := tomorrow.AddDate(0, 0, -14)
 	seriesStart := tomorrow.AddDate(0, 0, -seriesDays)
 	previousSeriesStart := seriesStart.AddDate(0, 0, -seriesDays)
 	activityStart := tomorrow.AddDate(0, 0, -7*activityWeeks)
 
-	quotes, err := models.QuoteRequestsVisibleTo(member)(model.Query[models.QuoteRequest]()).
-		WhereGe("created_at", earliest(previousSeriesStart, activityStart)).
-		Get(r)
+	metrics := intent.NewMetrics(workspace.ID, linkIDs, access.Quotes)
+	quotes, err := metrics.QuoteRows(r, intent.Range{
+		Start: earliest(previousSeriesStart, activityStart), End: tomorrow,
+	})
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	events := func(from, to time.Time) *model.Builder[models.CatalogEvent] {
-		return model.Query[models.CatalogEvent]().
-			WhereEq("workspace_id", workspace.ID).
-			WhereIn("catalog_link_id", linkIDs).
-			WhereGe("occurred_at", from).
-			WhereLt("occurred_at", to)
-	}
-	sessions := func(from, to time.Time) (int64, error) {
-		n, err := events(from, to).CountDistinct(r, "session_hash")
-		return int64(n), err
-	}
-	sessionsNow, err := sessions(weekAgo, tomorrow)
+	sessionsNow, err := metrics.Sessions(r, intent.Range{Start: weekAgo, End: tomorrow})
 	if err != nil {
 		return web.Fail(err)
 	}
-	sessionsBefore, err := sessions(twoWeeksAgo, weekAgo)
+	sessionsBefore, err := metrics.Sessions(r, intent.Range{Start: twoWeeksAgo, End: weekAgo})
 	if err != nil {
 		return web.Fail(err)
 	}
 
+	weekEvents, err := metrics.WeeklyEvents(r, activityStart, activityWeeks)
+	if err != nil {
+		return web.Fail(err)
+	}
 	weeks := make([]week, activityWeeks)
 	for i := range weeks {
-		start := activityStart.AddDate(0, 0, 7*i)
-		end := start.AddDate(0, 0, 7)
-		weeks[i].Start = start.Format(time.DateOnly)
-		for eventType, total := range map[models.EventType]*int64{
-			models.EventLinkOpen: &weeks[i].Opens, models.EventProductView: &weeks[i].Views,
-		} {
-			n, err := events(start, end).WhereEq("event_type", eventType).Count(r)
-			if err != nil {
-				return web.Fail(err)
-			}
-			*total = int64(n)
-		}
+		weeks[i].Start = weekEvents[i].Start.Format(time.DateOnly)
+		weeks[i].Opens = weekEvents[i].Opens
+		weeks[i].Views = weekEvents[i].Views
 	}
 
 	var quotesNow, quotesBefore, valueNow, valueBefore, countedNow, countedBefore int64
@@ -182,8 +166,7 @@ func Show(r *web.Request) *web.Response {
 	}
 
 	return inertia.Render("Admin/Dashboard", inertia.Props{
-		"workspace":   workspace,
-		"member_role": member.Role,
+		"workspace": workspace,
 		"kpis": map[string]kpi{
 			"quotes":     {Current: quotesNow, Previous: quotesBefore},
 			"conversion": {Current: percent(quotesNow, sessionsNow), Previous: percent(quotesBefore, sessionsBefore)},

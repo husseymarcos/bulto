@@ -3,6 +3,7 @@ package jobs
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"path"
@@ -13,9 +14,14 @@ import (
 	"go.laravel.com/model"
 	"go.laravel.com/storage"
 
+	"app/catalogwrite"
 	"app/internal/catalog"
 	"app/models"
 )
+
+// errImporterNotAdmin aborts the whole import when the member who queued
+// it is no longer an active admin of the workspace.
+var errImporterNotAdmin = errors.New("jobs: importer is no longer an active admin of this workspace")
 
 // ImportCatalog reads one stored spreadsheet (CSV or XLSX) and applies it to
 // the catalog. Existing SKUs update in place, so shared catalog links keep
@@ -44,7 +50,9 @@ func (j ImportCatalog) Handle(ctx context.Context) error {
 	if err != nil {
 		return fail("the importer is no longer an active member of this workspace")
 	}
-	_ = member
+	if !member.IsAdmin() {
+		return fail("the importer is no longer an admin of this workspace")
+	}
 	list, err := model.Query[models.PriceList]().
 		WhereEq("id", imp.PriceListID).WhereEq("workspace_id", imp.WorkspaceID).First(ctx)
 	if err != nil {
@@ -70,7 +78,10 @@ func (j ImportCatalog) Handle(ctx context.Context) error {
 	}
 	imported := int64(0)
 	for _, row := range rows {
-		if err := applyImportRow(ctx, imp.WorkspaceID, list.ID, row); err != nil {
+		if err := applyImportRow(ctx, imp.WorkspaceID, list.ID, imp.ImportedByMemberID, row); err != nil {
+			if errors.Is(err, errImporterNotAdmin) {
+				return fail("the importer is no longer an active admin of this workspace")
+			}
 			errs = append(errs, catalog.RowError{Row: row.Row, SKU: row.SKU, Message: err.Error()})
 			continue
 		}
@@ -129,158 +140,58 @@ func spreadsheetRows(data []byte, storagePath string) ([][]string, error) {
 	return catalog.ReadCSVRows(bytes.NewReader(data))
 }
 
-func applyImportRow(ctx context.Context, workspaceID, priceListID int64, row catalog.ImportRow) error {
+// applyImportRow writes one spreadsheet row in its own transaction. The
+// transaction takes the same workspace row lock admin.Write takes, then
+// re-checks the importer is still an active admin inside it, so a
+// demotion that landed after the import was queued refuses the row —
+// and, via errImporterNotAdmin, the whole import.
+func applyImportRow(ctx context.Context, workspaceID, priceListID, importedByMemberID int64, row catalog.ImportRow) error {
 	return db.Transaction(ctx, func(tx context.Context) error {
-		categoryID, err := categoryFor(tx, workspaceID, row)
+		if _, err := model.Query[models.Workspace]().LockForUpdate().Find(tx, workspaceID); err != nil {
+			return err
+		}
+		member, err := model.Query[models.WorkspaceMember]().
+			WhereEq("id", importedByMemberID).WhereEq("workspace_id", workspaceID).
+			WhereEq("active", true).First(tx)
+		if db.IsNotFound(err) || (err == nil && !member.IsAdmin()) {
+			return errImporterNotAdmin
+		}
 		if err != nil {
 			return err
 		}
-		product, err := productFor(tx, workspaceID, row, categoryID)
+		writes := catalogwrite.New(workspaceID)
+		var categoryID *int64
+		if row.Category != nil {
+			category, err := writes.EnsureCategory(tx, *row.Category)
+			if err != nil {
+				return err
+			}
+			categoryID = &category.ID
+		}
+		product, err := writes.UpsertProduct(tx, catalogwrite.ProductPatch{
+			SKU: row.SKU, Name: row.Name, CategoryID: categoryID,
+			Description: row.Description, StockStatus: stockStatusPtr(row.StockStatus), Active: row.Active,
+		})
 		if err != nil {
 			return err
 		}
-		tier, err := tierFor(tx, workspaceID, product, row)
+		tier, err := writes.UpsertTier(tx, product, catalogwrite.TierInput{
+			Label: row.TierLabel, UnitsPerPack: row.UnitsPerPack, MinPacks: row.MinPacks,
+		})
 		if err != nil {
 			return err
 		}
 		if row.PriceCents == nil {
 			return nil
 		}
-		return priceFor(tx, workspaceID, priceListID, tier, *row.PriceCents)
+		return writes.SetPrice(tx, priceListID, tier.ID, row.PriceCents)
 	})
 }
 
-func categoryFor(ctx context.Context, workspaceID int64, row catalog.ImportRow) (*int64, error) {
-	if row.Category == nil {
-		return nil, nil
+func stockStatusPtr(status *string) *models.StockStatus {
+	if status == nil {
+		return nil
 	}
-	slug := slugify(*row.Category)
-	if slug == "" {
-		return nil, fmt.Errorf("category %q has no usable name", *row.Category)
-	}
-	category, err := model.Query[models.Category]().
-		WhereEq("workspace_id", workspaceID).WhereEq("slug", slug).First(ctx)
-	if err == nil {
-		return &category.ID, nil
-	}
-	if !db.IsNotFound(err) {
-		return nil, err
-	}
-	category = models.Category{WorkspaceID: workspaceID, Name: strings.TrimSpace(*row.Category), Slug: slug}
-	if err := model.Create(ctx, &category); err != nil {
-		return nil, err
-	}
-	return &category.ID, nil
-}
-
-func productFor(ctx context.Context, workspaceID int64, row catalog.ImportRow, categoryID *int64) (models.Product, error) {
-	product, err := model.Query[models.Product]().
-		WhereEq("workspace_id", workspaceID).WhereEq("sku", row.SKU).First(ctx)
-	if err == nil {
-		values := db.Values{"name": row.Name}
-		if row.Description != nil {
-			values["description"] = row.Description
-		}
-		if categoryID != nil {
-			values["category_id"] = categoryID
-		}
-		if row.StockStatus != nil {
-			values["stock_status"] = models.StockStatus(*row.StockStatus)
-		}
-		if row.Active != nil {
-			values["active"] = row.Active
-		}
-		if err := model.Update(ctx, &product, values); err != nil {
-			return product, err
-		}
-		return product, nil
-	}
-	if !db.IsNotFound(err) {
-		return product, err
-	}
-	product = models.Product{
-		WorkspaceID: workspaceID, CategoryID: categoryID, SKU: row.SKU, Name: row.Name,
-		Description: row.Description, StockStatus: models.InStock, Active: true,
-	}
-	if row.StockStatus != nil {
-		product.StockStatus = models.StockStatus(*row.StockStatus)
-	}
-	if row.Active != nil {
-		product.Active = *row.Active
-	}
-	if err := model.Create(ctx, &product); err != nil {
-		return product, err
-	}
-	return product, nil
-}
-
-func tierFor(ctx context.Context, workspaceID int64, product models.Product, row catalog.ImportRow) (models.PackagingTier, error) {
-	tier, err := model.Query[models.PackagingTier]().
-		WhereEq("workspace_id", workspaceID).WhereEq("product_id", product.ID).
-		WhereEq("label", row.TierLabel).First(ctx)
-	if err == nil {
-		err = model.Update(ctx, &tier, db.Values{
-			"units_per_pack": row.UnitsPerPack, "min_packs": row.MinPacks,
-		})
-		return tier, err
-	}
-	if !db.IsNotFound(err) {
-		return tier, err
-	}
-	count, err := model.Query[models.PackagingTier]().
-		WhereEq("workspace_id", workspaceID).WhereEq("product_id", product.ID).Count(ctx)
-	if err != nil {
-		return tier, err
-	}
-	tier = models.PackagingTier{
-		WorkspaceID: workspaceID, ProductID: product.ID, Label: row.TierLabel,
-		UnitsPerPack: row.UnitsPerPack, MinPacks: row.MinPacks, SortOrder: int64(count),
-	}
-	if err := model.Create(ctx, &tier); err != nil {
-		return tier, err
-	}
-	return tier, nil
-}
-
-func priceFor(ctx context.Context, workspaceID, priceListID int64, tier models.PackagingTier, cents int64) error {
-	item, err := model.Query[models.PriceListItem]().
-		WhereEq("workspace_id", workspaceID).WhereEq("price_list_id", priceListID).
-		WhereEq("packaging_tier_id", tier.ID).First(ctx)
-	if err == nil {
-		err = model.Update(ctx, &item, db.Values{"unit_price_cents": cents})
-		return err
-	}
-	if !db.IsNotFound(err) {
-		return err
-	}
-	item = models.PriceListItem{
-		WorkspaceID: workspaceID, PriceListID: priceListID,
-		PackagingTierID: tier.ID, UnitPriceCents: cents,
-	}
-	return model.Create(ctx, &item)
-}
-
-var slugAccents = map[rune]rune{
-	'à': 'a', 'á': 'a', 'â': 'a', 'ä': 'a', 'è': 'e', 'é': 'e', 'ê': 'e', 'ë': 'e',
-	'ì': 'i', 'í': 'i', 'î': 'i', 'ï': 'i', 'ò': 'o', 'ó': 'o', 'ô': 'o', 'ö': 'o',
-	'ù': 'u', 'ú': 'u', 'û': 'u', 'ü': 'u', 'ñ': 'n', 'ç': 'c',
-}
-
-func slugify(name string) string {
-	var b strings.Builder
-	lastDash := true
-	for _, r := range strings.ToLower(strings.TrimSpace(name)) {
-		if folded, ok := slugAccents[r]; ok {
-			r = folded
-		}
-		switch {
-		case (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'):
-			b.WriteRune(r)
-			lastDash = false
-		case !lastDash:
-			b.WriteByte('-')
-			lastDash = true
-		}
-	}
-	return strings.Trim(b.String(), "-")
+	value := models.StockStatus(*status)
+	return &value
 }

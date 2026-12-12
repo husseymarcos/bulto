@@ -2,8 +2,6 @@ package models
 
 import (
 	"time"
-
-	"go.laravel.com/auth"
 )
 
 // PackagingTier is one way a product is sold, such as "Unidad", "Caja x12" or
@@ -21,8 +19,4 @@ type PackagingTier struct {
 
 	Product        *Product        `json:"product,omitzero" model:"belongs_to"`
 	PriceListItems []PriceListItem `json:"price_list_items,omitzero" model:"has_many"`
-}
-
-func ManagePackagingTier(tier *PackagingTier) auth.Ability[User] {
-	return adminOf(tier.WorkspaceID)
 }

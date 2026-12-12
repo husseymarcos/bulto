@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"go.laravel.com/model"
-	"go.laravel.com/str"
 
+	"app/catalogwrite"
 	"app/database/factories"
 	"app/models"
 )
@@ -102,7 +102,7 @@ func demo(ctx context.Context) error {
 	catalog := make([]priced, 0, len(demoCatalog))
 	for i, entry := range demoCatalog {
 		if _, ok := categories[entry.category]; !ok {
-			category := models.Category{WorkspaceID: workspace.ID, Name: entry.category, Slug: str.Slug(str.ASCII(entry.category)), SortOrder: int64(len(categories))}
+			category := models.Category{WorkspaceID: workspace.ID, Name: entry.category, Slug: catalogwrite.Slug(entry.category), SortOrder: int64(len(categories))}
 			if err := model.Create(ctx, &category); err != nil {
 				return err
 			}

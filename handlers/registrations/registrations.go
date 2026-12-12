@@ -14,6 +14,7 @@ import (
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/catalogwrite"
 	"app/mails"
 	"app/models"
 )
@@ -86,7 +87,7 @@ func Store(r *web.Request) *web.Response {
 }
 
 func slugPrefix(company string) string {
-	slug := str.Slug(str.ASCII(company))
+	slug := catalogwrite.Slug(company)
 	if len(slug) > 200 {
 		slug = strings.TrimRight(slug[:200], "-")
 	}

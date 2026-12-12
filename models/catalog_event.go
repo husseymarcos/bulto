@@ -16,7 +16,7 @@ const (
 )
 
 // CatalogEvent is an append-only buyer-intent signal from a public catalog
-// link. Who may read it follows the link: see ViewCatalogLink.
+// link. Who may read it follows the link.
 type CatalogEvent struct {
 	ID            int64                      `json:"id"`
 	WorkspaceID   int64                      `json:"workspace_id"`

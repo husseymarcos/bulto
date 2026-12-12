@@ -2,30 +2,21 @@ package analytics
 
 import (
 	"sort"
-	"strings"
 	"time"
 
-	"go.laravel.com/db"
 	"go.laravel.com/inertia"
-	"go.laravel.com/model"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
 	"app/handlers/admin"
+	"app/intent"
 	"app/models"
 )
 
 // zeroQuoteMinViews is the view count at which a product with no quotes in
 // range becomes a pricing or stock signal worth surfacing to admins.
 const zeroQuoteMinViews = 5
-
-const maxRangeDays = 366
-
-// rangeTimeZone is the calendar timezone for dashboard date ranges. The
-// page presets and timestamps use the same zone, so a day on screen is
-// the day the server filters. Stored timestamps remain UTC.
-const rangeTimeZone = "America/Argentina/Buenos_Aires"
 
 type filters struct {
 	From   string `json:"from"`
@@ -39,13 +30,6 @@ func (f *filters) Rules() validation.Rules {
 		rule.Field(&f.To, rule.Max(32)),
 		rule.Field(&f.LinkID, rule.Min(0)),
 	)
-}
-
-type dateRange struct {
-	From  string    `json:"from"`
-	To    string    `json:"to"`
-	Start time.Time `json:"-"`
-	End   time.Time `json:"-"` // exclusive
 }
 
 type totals struct {
@@ -104,26 +88,26 @@ type recentEvent struct {
 // over their own links because every query is scoped to the visible link
 // set before any number is computed.
 func Index(r *web.Request) *web.Response {
-	workspace, member, err := admin.MemberWorkspace(r)
+	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
+	workspace := access.Workspace
 	var f filters
 	if err := r.QueryInto(&f); err != nil {
 		return web.Fail(err)
 	}
-	rng, err := parseRange(f)
+	rng, err := intent.ParseRange(f.From, f.To, time.Now())
 	if err != nil {
 		return web.Fail(err)
 	}
-	links, err := models.CatalogLinksVisibleTo(member)(model.Query[models.CatalogLink]()).
-		OrderBy("title").OrderBy("id").Get(r)
+	links, err := access.Links().OrderBy("title").OrderBy("id").Get(r)
 	if err != nil {
 		return web.Fail(err)
 	}
 	linkIDs, scopedLinks := scopeLinks(links, f.LinkID)
 
-	members, err := admin.Scoped[models.WorkspaceMember](workspace).With("user").Get(r)
+	members, err := admin.Scoped[models.WorkspaceMember](access).With("user").Get(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -136,77 +120,31 @@ func Index(r *web.Request) *web.Response {
 		memberNames[m.ID] = name
 	}
 
-	base := model.Query[models.CatalogEvent]().
-		WhereEq("workspace_id", workspace.ID).
-		WhereIn("catalog_link_id", linkIDs).
-		WhereGe("occurred_at", rng.Start).
-		WhereLt("occurred_at", rng.End)
-
-	countOf := func(eventType models.EventType) (int64, error) {
-		n, err := base.WhereEq("event_type", eventType).Count(r)
-		return int64(n), err
-	}
-	openCount, err := countOf(models.EventLinkOpen)
+	metrics := intent.NewMetrics(workspace.ID, linkIDs, access.Quotes)
+	counts, err := metrics.Counts(r, rng)
 	if err != nil {
 		return web.Fail(err)
 	}
-	viewCount, err := countOf(models.EventProductView)
+	opensByLink, err := metrics.OpensByLink(r, rng)
 	if err != nil {
 		return web.Fail(err)
 	}
-	searchCount, err := countOf(models.EventSearch)
+	quoteStats, err := metrics.Quotes(r, rng)
 	if err != nil {
 		return web.Fail(err)
 	}
-	sessionCount, err := base.CountDistinct(r, "session_hash")
-	if err != nil {
-		return web.Fail(err)
-	}
-
-	opensByLink, err := opensByLink(r, workspace.ID, linkIDs, rng)
-	if err != nil {
-		return web.Fail(err)
-	}
-	// Quotes come from the saved requests, and per-product quotes from
-	// each quote's item snapshot counted once per product. Unlike
-	// quote_submit events, snapshots exist for orders placed before
-	// event tracking shipped, so they cannot invent zero-quote signals.
-	quoteRows, err := model.Query[models.QuoteRequest]().
-		WhereEq("workspace_id", workspace.ID).
-		WhereIn("catalog_link_id", linkIDs).
-		WhereGe("created_at", rng.Start).
-		WhereLt("created_at", rng.End).
-		Get(r)
-	if err != nil {
-		return web.Fail(err)
-	}
-	quotesByLink := map[int64]int64{}
-	quotesByRep := map[int64]int64{}
-	productQuotes := map[int64]int64{}
-	for _, quote := range quoteRows {
-		quotesByLink[quote.CatalogLinkID]++
-		quotesByRep[quote.RepMemberID]++
-		seen := map[int64]bool{}
-		for _, item := range quote.Items.V {
-			if !seen[item.ProductID] {
-				seen[item.ProductID] = true
-				productQuotes[item.ProductID]++
-			}
-		}
-	}
-	quoteTotal := int64(len(quoteRows))
 
 	byLink := make([]linkStat, 0, len(scopedLinks))
 	opensByRep := map[int64]int64{}
 	for _, link := range scopedLinks {
 		opensByRep[link.CreatedByMemberID] += opensByLink[link.ID]
-		if opensByLink[link.ID] == 0 && quotesByLink[link.ID] == 0 {
+		if opensByLink[link.ID] == 0 && quoteStats.ByLink[link.ID] == 0 {
 			continue
 		}
 		byLink = append(byLink, linkStat{
 			LinkID: link.ID, Title: link.Title, ClientLabel: link.ClientLabel,
 			RepMemberID: link.CreatedByMemberID, RepName: memberNames[link.CreatedByMemberID],
-			Opens: opensByLink[link.ID], Quotes: quotesByLink[link.ID],
+			Opens: opensByLink[link.ID], Quotes: quoteStats.ByLink[link.ID],
 		})
 	}
 	sort.Slice(byLink, func(i, j int) bool {
@@ -222,9 +160,27 @@ func Index(r *web.Request) *web.Response {
 		return byLink[i].LinkID < byLink[j].LinkID
 	})
 
-	recent, err := recentActivity(r, base)
+	recentRows, err := metrics.Recent(r, rng, 20)
 	if err != nil {
 		return web.Fail(err)
+	}
+	recent := make([]recentEvent, 0, len(recentRows))
+	for _, row := range recentRows {
+		item := recentEvent{
+			EventType:  string(row.EventType),
+			OccurredAt: row.OccurredAt,
+			LinkID:     row.CatalogLinkID,
+		}
+		if row.CatalogLink != nil {
+			item.LinkTitle = row.CatalogLink.Title
+			item.ClientLabel = row.CatalogLink.ClientLabel
+		}
+		if row.Product != nil {
+			item.ProductID = &row.Product.ID
+			item.ProductSKU = &row.Product.SKU
+			item.ProductName = &row.Product.Name
+		}
+		recent = append(recent, item)
 	}
 
 	options := make([]linkOption, 0, len(links))
@@ -233,27 +189,40 @@ func Index(r *web.Request) *web.Response {
 	}
 
 	props := inertia.Props{
-		"workspace":   workspace,
-		"member_role": member.Role,
-		"range":       rng,
-		"link_id":     f.LinkID,
-		"links":       options,
+		"workspace": workspace,
+		"range":     rng,
+		"link_id":   f.LinkID,
+		"links":     options,
 		"totals": totals{
-			Opens: openCount, ProductViews: viewCount, Searches: searchCount,
-			Quotes: quoteTotal, Sessions: int64(sessionCount),
+			Opens: counts.Opens, ProductViews: counts.ProductViews, Searches: counts.Searches,
+			Quotes: quoteStats.Total, Sessions: counts.Sessions,
 		},
 		"by_link": byLink,
 		"recent":  recent,
 	}
 
-	if member.IsAdmin() {
-		stats, err := productStats(r, workspace.ID, linkIDs, rng, productQuotes)
+	if access.IsAdmin() {
+		activity, err := metrics.ProductActivity(r, rng, quoteStats.ByProduct)
 		if err != nil {
 			return web.Fail(err)
 		}
-		props["top_products"] = stats.top
-		props["zero_quote_products"] = stats.zeroQuote
-		props["by_rep"] = repActivity(opensByRep, quotesByRep, memberNames)
+		top := []productStat{}
+		zeroQuote := []productStat{}
+		for _, row := range activity {
+			stat := productStat{
+				ProductID: row.ProductID, SKU: row.SKU, Name: row.Name,
+				StockStatus: row.StockStatus, Views: row.Views, Quotes: row.Quotes,
+			}
+			if stat.Views > 0 && len(top) < 10 {
+				top = append(top, stat)
+			}
+			if stat.Views >= zeroQuoteMinViews && stat.Quotes == 0 && len(zeroQuote) < 10 {
+				zeroQuote = append(zeroQuote, stat)
+			}
+		}
+		props["top_products"] = top
+		props["zero_quote_products"] = zeroQuote
+		props["by_rep"] = repActivity(opensByRep, quoteStats.ByRep, memberNames)
 	}
 	return inertia.Render("Admin/Analytics", props)
 }
@@ -275,158 +244,6 @@ func scopeLinks(links []models.CatalogLink, linkID int64) ([]int64, []models.Cat
 		}
 	}
 	return []int64{}, []models.CatalogLink{}
-}
-
-// Location is the calendar timezone dashboards bucket days in.
-func Location() *time.Location {
-	if loc, err := time.LoadLocation(rangeTimeZone); err == nil {
-		return loc
-	}
-	// Argentina has kept UTC-3 year-round since 2009, and ranges span at
-	// most 366 days, so the fixed offset is exact where it matters when
-	// the host has no zoneinfo database.
-	return time.FixedZone(rangeTimeZone, -3*60*60)
-}
-
-func parseRange(f filters) (dateRange, error) {
-	loc := Location()
-	now := time.Now().In(loc)
-	to := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
-	if strings.TrimSpace(f.To) != "" {
-		parsed, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(f.To), loc)
-		if err != nil {
-			return dateRange{}, admin.Invalid("to", "Usá el formato AAAA-MM-DD.")
-		}
-		to = parsed
-	}
-	from := to.AddDate(0, 0, -29)
-	if strings.TrimSpace(f.From) != "" {
-		parsed, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(f.From), loc)
-		if err != nil {
-			return dateRange{}, admin.Invalid("from", "Usá el formato AAAA-MM-DD.")
-		}
-		from = parsed
-	}
-	if from.After(to) {
-		return dateRange{}, admin.Invalid("from", "La fecha inicial debe ser igual o anterior a la final.")
-	}
-	if to.Sub(from) > maxRangeDays*24*time.Hour {
-		return dateRange{}, admin.Invalid("from", "El rango máximo es de 366 días.")
-	}
-	return dateRange{
-		From: from.Format("2006-01-02"), To: to.Format("2006-01-02"),
-		Start: from, End: to.AddDate(0, 0, 1),
-	}, nil
-}
-
-type groupedCount struct {
-	ID    int64
-	Total int64
-}
-
-func opensByLink(r *web.Request, workspaceID int64, linkIDs []int64, rng dateRange) (map[int64]int64, error) {
-	rows, err := db.Table("catalog_events").
-		SelectRaw("catalog_link_id as id").
-		SelectRaw("count(*) as total").
-		WhereEq("workspace_id", workspaceID).
-		WhereIn("catalog_link_id", linkIDs).
-		WhereEq("event_type", string(models.EventLinkOpen)).
-		WhereGe("occurred_at", rng.Start).
-		WhereLt("occurred_at", rng.End).
-		GroupBy("catalog_link_id").
-		Get[groupedCount](r)
-	if err != nil {
-		return nil, err
-	}
-	out := map[int64]int64{}
-	for _, row := range rows {
-		out[row.ID] = row.Total
-	}
-	return out, nil
-}
-
-type productCounts struct {
-	top       []productStat
-	zeroQuote []productStat
-}
-
-func productStats(r *web.Request, workspaceID int64, linkIDs []int64, rng dateRange, productQuotes map[int64]int64) (productCounts, error) {
-	out := productCounts{top: []productStat{}, zeroQuote: []productStat{}}
-	type viewCount struct {
-		ProductID int64
-		Total     int64
-	}
-	rows, err := db.Table("catalog_events").
-		Select("product_id").
-		SelectRaw("count(*) as total").
-		WhereEq("workspace_id", workspaceID).
-		WhereIn("catalog_link_id", linkIDs).
-		WhereEq("event_type", string(models.EventProductView)).
-		WhereNotNull("product_id").
-		WhereGe("occurred_at", rng.Start).
-		WhereLt("occurred_at", rng.End).
-		GroupBy("product_id").
-		Get[viewCount](r)
-	if err != nil {
-		return out, err
-	}
-	views := map[int64]int64{}
-	ids := []int64{}
-	seen := map[int64]bool{}
-	for _, row := range rows {
-		views[row.ProductID] = row.Total
-		if !seen[row.ProductID] {
-			seen[row.ProductID] = true
-			ids = append(ids, row.ProductID)
-		}
-	}
-	for id := range productQuotes {
-		if !seen[id] {
-			seen[id] = true
-			ids = append(ids, id)
-		}
-	}
-	if len(ids) == 0 {
-		return out, nil
-	}
-	products, err := model.Query[models.Product]().
-		WhereEq("workspace_id", workspaceID).WhereIn("id", ids).Get(r)
-	if err != nil {
-		return out, err
-	}
-	byID := map[int64]models.Product{}
-	for _, product := range products {
-		byID[product.ID] = product
-	}
-	stats := make([]productStat, 0, len(ids))
-	for _, id := range ids {
-		product, found := byID[id]
-		if !found {
-			continue
-		}
-		stats = append(stats, productStat{
-			ProductID: id, SKU: product.SKU, Name: product.Name,
-			StockStatus: string(product.StockStatus), Views: views[id], Quotes: productQuotes[id],
-		})
-	}
-	sort.Slice(stats, func(i, j int) bool {
-		if stats[i].Views != stats[j].Views {
-			return stats[i].Views > stats[j].Views
-		}
-		if stats[i].SKU != stats[j].SKU {
-			return stats[i].SKU < stats[j].SKU
-		}
-		return stats[i].ProductID < stats[j].ProductID
-	})
-	for _, stat := range stats {
-		if stat.Views > 0 && len(out.top) < 10 {
-			out.top = append(out.top, stat)
-		}
-		if stat.Views >= zeroQuoteMinViews && stat.Quotes == 0 && len(out.zeroQuote) < 10 {
-			out.zeroQuote = append(out.zeroQuote, stat)
-		}
-	}
-	return out, nil
 }
 
 func repActivity(opensByRep, quotesByRep map[int64]int64, memberNames map[int64]string) []repStat {
@@ -457,39 +274,4 @@ func repActivity(opensByRep, quotesByRep map[int64]int64, memberNames map[int64]
 		return stats[i].MemberID < stats[j].MemberID
 	})
 	return stats
-}
-
-func recentActivity(r *web.Request, base *model.Builder[models.CatalogEvent]) ([]recentEvent, error) {
-	// Opens and product views only: one quote_submit row per quoted
-	// product would let a single order crowd every follow-up signal out
-	// of the feed.
-	rows, err := base.
-		WhereIn("event_type", []string{
-			string(models.EventLinkOpen), string(models.EventProductView),
-		}).
-		With("catalog_link", "product").
-		OrderByDesc("occurred_at").OrderByDesc("id").
-		Limit(20).Get(r)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]recentEvent, 0, len(rows))
-	for _, row := range rows {
-		item := recentEvent{
-			EventType:  string(row.EventType),
-			OccurredAt: row.OccurredAt,
-			LinkID:     row.CatalogLinkID,
-		}
-		if row.CatalogLink != nil {
-			item.LinkTitle = row.CatalogLink.Title
-			item.ClientLabel = row.CatalogLink.ClientLabel
-		}
-		if row.Product != nil {
-			item.ProductID = &row.Product.ID
-			item.ProductSKU = &row.Product.SKU
-			item.ProductName = &row.Product.Name
-		}
-		out = append(out, item)
-	}
-	return out, nil
 }

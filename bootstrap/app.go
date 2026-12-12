@@ -61,8 +61,28 @@ func Options() laravel.Options {
 
 func share(r *web.Request) (inertia.Props, error) {
 	return inertia.Props{
-		"name":   config.From(r).App.Name,
-		"status": r.Session().Get("status"),
-		"auth":   map[string]any{"user": models.CurrentUser(r)},
+		"name":        config.From(r).App.Name,
+		"status":      r.Session().Get("status"),
+		"auth":        map[string]any{"user": models.CurrentUser(r)},
+		"member_role": workspaceRole(r),
 	}, nil
+}
+
+// workspaceRole is the signed-in member's role in the route workspace, or
+// nil outside workspace routes and for non-members. Handlers re-check
+// membership themselves; this only drives navigation.
+func workspaceRole(r *web.Request) any {
+	user := models.CurrentUser(r)
+	if user == nil {
+		return nil
+	}
+	workspaceID, err := r.PathInt("workspace")
+	if err != nil {
+		return nil
+	}
+	member, err := models.ActiveMember(r, user.ID, workspaceID)
+	if err != nil {
+		return nil
+	}
+	return member.Role
 }

@@ -3,7 +3,6 @@ package images
 import (
 	"fmt"
 
-	"go.laravel.com/auth"
 	"go.laravel.com/model"
 	"go.laravel.com/queue"
 	"go.laravel.com/storage"
@@ -25,15 +24,16 @@ func (f *imageForm) Rules() validation.Rules {
 }
 
 func Store(r *web.Request) *web.Response {
-	workspace, err := admin.Workspace(r)
+	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	product, err := admin.Scoped[models.Product](workspace).FromRoute(r, "product")
-	if err != nil {
+	if err := access.RequireAdmin(); err != nil {
 		return web.Fail(err)
 	}
-	if err := auth.Authorize(r, models.UpdateProduct(&product)); err != nil {
+	workspace := access.Workspace
+	product, err := admin.ScopedRoute[models.Product](access, r, "product")
+	if err != nil {
 		return web.Fail(err)
 	}
 	form, err := r.Validate[imageForm]()
@@ -46,8 +46,8 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	var image models.ProductImage
-	err = admin.Write(r, workspace, func(r *web.Request) error {
-		count, err := admin.Scoped[models.ProductImage](workspace).WhereEq("product_id", product.ID).Count(r)
+	err = access.Write(r, func(r *web.Request) error {
+		count, err := admin.Scoped[models.ProductImage](access).WhereEq("product_id", product.ID).Count(r)
 		if err != nil {
 			return err
 		}
@@ -71,19 +71,22 @@ func Store(r *web.Request) *web.Response {
 }
 
 func Destroy(r *web.Request) *web.Response {
-	workspace, err := admin.Workspace(r)
+	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
+	if err := access.RequireAdmin(); err != nil {
+		return web.Fail(err)
+	}
+	workspace := access.Workspace
 	var image models.ProductImage
-	err = admin.Write(r, workspace, func(r *web.Request) error {
-		row, err := admin.Scoped[models.ProductImage](workspace).FromRoute(r, "image")
+	err = access.Write(r, func(r *web.Request) error {
+		product, err := admin.ScopedRoute[models.Product](access, r, "product")
 		if err != nil {
 			return err
 		}
-		if err := auth.Authorize(r, models.UpdateProduct(&models.Product{
-			ID: row.ProductID, WorkspaceID: workspace.ID,
-		})); err != nil {
+		row, err := admin.Scoped[models.ProductImage](access).WhereEq("product_id", product.ID).FromRoute(r, "image")
+		if err != nil {
 			return err
 		}
 		image = row
@@ -108,8 +111,8 @@ type View struct {
 	ThumbURL string `json:"thumb_url"`
 }
 
-func Views(r *web.Request, workspace models.Workspace, product models.Product) ([]View, error) {
-	rows, err := admin.Scoped[models.ProductImage](workspace).WhereEq("product_id", product.ID).
+func Views(r *web.Request, access admin.Access, product models.Product) ([]View, error) {
+	rows, err := admin.Scoped[models.ProductImage](access).WhereEq("product_id", product.ID).
 		OrderBy("sort_order").OrderBy("id").Get(r)
 	if err != nil {
 		return nil, err

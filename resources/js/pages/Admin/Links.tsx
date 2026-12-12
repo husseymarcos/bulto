@@ -81,7 +81,6 @@ function localInputValue(iso?: string | null) {
 
 export default function Links({
     workspace,
-    member_role,
     links,
     link,
     link_has_pin,
@@ -90,7 +89,6 @@ export default function Links({
     products,
 }: {
     workspace: Workspace;
-    member_role: 'admin' | 'rep';
     links?: Page<CatalogLink>;
     link?: CatalogLink;
     link_has_pin?: boolean;
@@ -99,20 +97,11 @@ export default function Links({
     products: Product[];
 }) {
     const url = adminUrl(workspace, 'links');
-    const navSections =
-        member_role === 'rep'
-            ? [
-                  { path: 'links', label: 'Enlaces' },
-                  { path: 'quotes', label: 'Pedidos' },
-                  { path: 'analytics', label: 'Analítica' },
-              ]
-            : undefined;
 
     return (
         <AdminShell
             workspace={workspace}
             section="links"
-            navSections={navSections}
             title={link ? link.title : 'Enlaces de catálogo'}
             action={link && <Link href={url}>Volver a enlaces</Link>}
         >

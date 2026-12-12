@@ -32,6 +32,7 @@ type Section = { path: string; label: string };
 export type Shared = {
     status?: string;
     member_role?: 'admin' | 'rep' | null;
+    many_workspaces?: boolean;
     auth?: { user: { name: string; email: string } | null };
 };
 
@@ -175,7 +176,7 @@ function Sidebar({
     onClose: () => void;
     onToggle: () => void;
 }) {
-    const { auth, member_role } = usePage<Shared>().props;
+    const { auth, member_role, many_workspaces } = usePage<Shared>().props;
     const [query, setQuery] = useState('');
     const search = useRef<HTMLInputElement>(null);
     const isAdmin = member_role !== 'rep';
@@ -270,23 +271,25 @@ function Sidebar({
                     </div>
                 )}
 
-                <div className="grid gap-1">
-                    {!narrow && <p className="mb-1 px-3 text-xs font-medium text-neutral-500">Sistema</p>}
-                    <Link
-                        href="/admin"
-                        onClick={onClose}
-                        aria-current={!workspace ? 'page' : undefined}
-                        title={narrow ? 'Empresas' : undefined}
-                        className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm ${
-                            !workspace
-                                ? 'gloss-raised text-white'
-                                : 'text-neutral-400 hover:bg-white/5 hover:text-neutral-100'
-                        }`}
-                    >
-                        <Building2 className="size-[18px] shrink-0" strokeWidth={1.75} />
-                        {!narrow && 'Empresas'}
-                    </Link>
-                </div>
+                {many_workspaces && (
+                    <div className="grid gap-1">
+                        {!narrow && <p className="mb-1 px-3 text-xs font-medium text-neutral-500">Sistema</p>}
+                        <Link
+                            href="/admin"
+                            onClick={onClose}
+                            aria-current={!workspace ? 'page' : undefined}
+                            title={narrow ? 'Empresas' : undefined}
+                            className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm ${
+                                !workspace
+                                    ? 'gloss-raised text-white'
+                                    : 'text-neutral-400 hover:bg-white/5 hover:text-neutral-100'
+                            }`}
+                        >
+                            <Building2 className="size-[18px] shrink-0" strokeWidth={1.75} />
+                            {!narrow && 'Empresas'}
+                        </Link>
+                    </div>
+                )}
             </nav>
 
             {workspace && !narrow && (

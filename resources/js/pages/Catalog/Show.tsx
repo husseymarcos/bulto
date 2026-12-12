@@ -1,6 +1,18 @@
-import { ThemePicker } from '../../components/ThemePicker';
 import { Form } from '@inertiajs/react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Search } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+    CloseButton,
+    PackStepper,
+    ProductImage,
+    Sheet,
+    StockTag,
+    WhatsAppIcon,
+    focus,
+    stockLabels,
+} from '../../components/Catalog';
+import { ThemePicker } from '../../components/ThemePicker';
+import { Button, TextInput, Textarea } from '../../components/ui';
 import { formatMoney } from '../../lib/money';
 
 type Tier = {
@@ -27,17 +39,8 @@ type Category = { id: number; name: string };
 
 type Receipt = { id: number; whatsapp_url: string | null; message: string };
 
-const stockLabels: Record<string, string> = {
-    in_stock: 'En stock',
-    low_stock: 'Poco stock',
-    out_of_stock: 'Sin stock',
-};
-
 function normalize(value: string) {
-    return value
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .toLowerCase();
+    return value.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 }
 
 // track sends one buyer-intent beacon. The server deduplicates per buyer
@@ -59,6 +62,30 @@ function track(token: string, eventType: string, extra?: { product_id?: number; 
 function cents(value: string | number | null | undefined): bigint {
     if (value === null || value === undefined) return 0n;
     return BigInt(String(value));
+}
+
+const priced = (tier: Tier) => !tier.hidden && tier.unit_price_cents !== null;
+const packCents = (tier: Tier) => cents(tier.unit_price_cents) * BigInt(tier.units_per_pack);
+
+function cheapest(product: Product): Tier | null {
+    return product.tiers
+        .filter(priced)
+        .reduce<Tier | null>(
+            (best, tier) => (best && cents(best.unit_price_cents) <= cents(tier.unit_price_cents) ? best : tier),
+            null,
+        );
+}
+
+/** Percent saved per unit against the product's smallest presentation, whatever its display order. */
+function savings(product: Product, tier: Tier): number {
+    const base = product.tiers.reduce<Tier | undefined>(
+        (small, t) => (small && small.units_per_pack <= t.units_per_pack ? small : t),
+        undefined,
+    );
+    if (!base || base === tier || !priced(base) || !priced(tier)) return 0;
+    const baseCents = cents(base.unit_price_cents);
+    if (baseCents <= 0n) return 0;
+    return Number(((baseCents - cents(tier.unit_price_cents)) * 100n) / baseCents);
 }
 
 export default function Show({
@@ -84,7 +111,9 @@ export default function Show({
     const [query, setQuery] = useState('');
     const [categoryID, setCategoryID] = useState(0);
     const [cart, setCart] = useState<Record<number, number>>({});
-    const [drawerOpen, setDrawerOpen] = useState(false);
+    const [selected, setSelected] = useState<Product | null>(null);
+    const [productOpen, setProductOpen] = useState(false);
+    const [cartOpen, setCartOpen] = useState(false);
     const [receipt, setReceipt] = useState<Receipt | null>(null);
 
     const visible = useMemo(() => {
@@ -108,12 +137,12 @@ export default function Show({
         return out;
     }, [all, cart]);
 
-    const cartCount = lines.length;
     const totalUnits = lines.reduce((sum, line) => sum + line.packs * line.tier.units_per_pack, 0);
     const totalCents = lines.reduce((sum, line) => {
         if (line.tier.hidden) return sum;
-        return sum + cents(line.tier.unit_price_cents) * BigInt(line.tier.units_per_pack) * BigInt(line.packs);
+        return sum + packCents(line.tier) * BigInt(line.packs);
     }, 0n);
+    const total = show_prices ? formatMoney(totalCents, currency, false) : 'A cotizar';
 
     const setPacks = (tier: Tier, packs: number) =>
         setCart((current) => {
@@ -126,8 +155,14 @@ export default function Show({
             return next;
         });
 
-    const lineTotal = (tier: Tier, packs: number) =>
-        cents(tier.unit_price_cents) * BigInt(tier.units_per_pack) * BigInt(packs);
+    const packsIn = (product: Product) => product.tiers.reduce((sum, tier) => sum + (cart[tier.id] ?? 0), 0);
+
+    const openProduct = (product: Product) => {
+        setSelected(product);
+        setProductOpen(true);
+    };
+    const closeProduct = useCallback(() => setProductOpen(false), []);
+    const closeCart = useCallback(() => setCartOpen(false), []);
 
     const seenViews = useRef(new Set<number>());
 
@@ -165,24 +200,89 @@ export default function Show({
         return () => clearTimeout(timer);
     }, [link.token, locked, query]);
 
+    const initials = workspace.name
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((word) => word[0]?.toUpperCase())
+        .join('');
+
     return (
-        <div className="buyer-shell" lang="es-AR">
-            <header className="buyer-header">
-                <div className="absolute top-3 right-3">
-                    <ThemePicker compact />
+        <div className="min-h-dvh bg-neutral-950 pb-28 text-neutral-100" lang="es-AR">
+            <header className="sticky top-0 z-20 border-b border-neutral-600/20 bg-neutral-950/85 backdrop-blur-xl">
+                <div className="mx-auto grid max-w-6xl gap-3 px-4 pt-4 pb-3">
+                    <div className="flex items-center gap-3">
+                        <span className="gloss-raised grid size-9 shrink-0 place-items-center rounded-lg text-xs font-semibold text-white">
+                            {initials}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-semibold text-white">{workspace.name}</p>
+                            <p className="truncate text-xs text-neutral-500">{link.title}</p>
+                        </div>
+                        <ThemePicker compact />
+                    </div>
+                    {!locked && all.length > 0 && (
+                        <>
+                            <label className="gloss-inset flex h-10 items-center gap-2 rounded-lg px-3 text-neutral-500 transition focus-within:shadow-[inset_0_0_0_1px_var(--color-emerald-400)]">
+                                <Search className="size-4 shrink-0" aria-hidden />
+                                <input
+                                    type="search"
+                                    inputMode="search"
+                                    aria-label="Buscar por nombre o SKU"
+                                    placeholder="Buscar por nombre o SKU…"
+                                    value={query}
+                                    onChange={(event) => setQuery(event.target.value)}
+                                    className="min-w-0 flex-1 bg-transparent text-base text-neutral-100 placeholder:text-neutral-500 focus:outline-none sm:text-sm"
+                                />
+                            </label>
+                            {cats.length > 0 && (
+                                <div
+                                    role="group"
+                                    aria-label="Categorías"
+                                    className="-mx-4 flex gap-1.5 overflow-x-auto px-4 [scrollbar-width:none]"
+                                >
+                                    {[{ id: 0, name: 'Todos' }, ...cats].map((category) => {
+                                        const on = categoryID === category.id;
+                                        return (
+                                            <button
+                                                key={category.id}
+                                                type="button"
+                                                aria-pressed={on}
+                                                onClick={() => setCategoryID(category.id)}
+                                                className={`h-8 shrink-0 cursor-pointer rounded-lg px-3 text-sm transition-colors ${focus} ${
+                                                    on
+                                                        ? 'gloss-raised text-white'
+                                                        : 'text-neutral-400 hover:bg-white/5 hover:text-neutral-100'
+                                                }`}
+                                            >
+                                                {category.name}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            )}
+                        </>
+                    )}
                 </div>
-                <strong>{workspace.name}</strong>
-                <span>{link.title}</span>
             </header>
-            <main className={cartCount > 0 && !drawerOpen ? 'buyer-main buyer-main-cart' : 'buyer-main'}>
+
+            <main className="mx-auto max-w-6xl px-4 pt-4">
                 {locked ? (
-                    <Form action={`/c/${link.token}/unlock`} method="post" className="buyer-unlock">
+                    <Form
+                        action={`/c/${link.token}/unlock`}
+                        method="post"
+                        className="gloss mx-auto mt-8 grid max-w-sm gap-3 rounded-xl p-5"
+                    >
                         {({ errors, processing }) => (
                             <>
-                                <h1>Catálogo protegido</h1>
-                                <p>Ingresá el PIN que te compartió tu vendedor para ver productos y precios.</p>
-                                <label htmlFor="pin">PIN</label>
-                                <input
+                                <h1 className="text-lg font-semibold text-white">Catálogo protegido</h1>
+                                <p className="text-sm text-neutral-400">
+                                    Ingresá el PIN que te compartió tu vendedor para ver productos y precios.
+                                </p>
+                                <label htmlFor="pin" className="mt-1 text-xs text-neutral-400">
+                                    PIN
+                                </label>
+                                <TextInput
                                     id="pin"
                                     name="pin"
                                     type="password"
@@ -192,324 +292,369 @@ export default function Show({
                                     autoComplete="current-password"
                                     aria-invalid={errors.pin ? true : undefined}
                                 />
-                                {errors.pin && <p className="buyer-error">{errors.pin}</p>}
-                                <button type="submit" disabled={processing}>
+                                {errors.pin && <p className="text-sm text-red-400">{errors.pin}</p>}
+                                <Button type="submit" variant="primary" loading={processing} className="mt-1 h-10">
                                     Ver catálogo
-                                </button>
+                                </Button>
                             </>
                         )}
                     </Form>
                 ) : (
                     <>
-                        <h1 className="buyer-title">{link.title}</h1>
+                        <h1 className="sr-only">{link.title}</h1>
                         {receipt && (
-                            <div className="buyer-receipt" role="status">
-                                {receipt.whatsapp_url ? (
-                                    <>
-                                        <p>
-                                            ¡Pedido #{receipt.id} registrado! Abrilo en WhatsApp para enviarlo a tu
-                                            vendedor.
+                            <div role="status" className="gloss mb-4 flex items-start gap-3 rounded-xl p-4">
+                                <span className="grid size-8 shrink-0 place-items-center rounded-full bg-emerald-400/15 text-emerald-400">
+                                    <Check className="size-4" />
+                                </span>
+                                <div className="grid gap-2 text-sm">
+                                    <p className="font-medium text-white">¡Pedido #{receipt.id} registrado!</p>
+                                    {receipt.whatsapp_url ? (
+                                        <>
+                                            <p className="text-neutral-400">
+                                                Abrilo en WhatsApp para enviarlo a tu vendedor.
+                                            </p>
+                                            <a
+                                                href={receipt.whatsapp_url}
+                                                target="_blank"
+                                                rel="noreferrer"
+                                                className={`inline-flex h-9 w-fit items-center gap-2 rounded-lg bg-emerald-400 px-3 font-medium text-neutral-950 ${focus}`}
+                                            >
+                                                <WhatsAppIcon /> Enviar por WhatsApp
+                                            </a>
+                                        </>
+                                    ) : (
+                                        <p className="text-neutral-400">
+                                            Lo guardamos para tu vendedor; WhatsApp no está disponible desde este
+                                            catálogo.
                                         </p>
-                                        <a href={receipt.whatsapp_url} target="_blank" rel="noreferrer">
-                                            Enviar por WhatsApp
-                                        </a>
-                                    </>
-                                ) : (
-                                    <p>
-                                        ¡Pedido #{receipt.id} registrado! Lo guardamos para tu vendedor; WhatsApp no
-                                        está disponible desde este catálogo.
-                                    </p>
-                                )}
+                                    )}
+                                </div>
                             </div>
                         )}
                         {all.length === 0 ? (
-                            <p className="buyer-empty">Este catálogo todavía no tiene productos disponibles.</p>
+                            <p className="py-16 text-center text-sm text-neutral-500">
+                                Este catálogo todavía no tiene productos disponibles.
+                            </p>
+                        ) : visible.length === 0 ? (
+                            <p className="py-16 text-center text-sm text-neutral-500">
+                                Sin resultados para tu búsqueda.
+                            </p>
                         ) : (
-                            <>
-                                <div className="buyer-tools">
-                                    <label className="buyer-search">
-                                        <span className="buyer-visually-hidden">Buscar por nombre o SKU</span>
-                                        <input
-                                            type="search"
-                                            inputMode="search"
-                                            placeholder="Buscar por nombre o SKU…"
-                                            value={query}
-                                            onChange={(event) => setQuery(event.target.value)}
-                                        />
-                                    </label>
-                                    {cats.length > 0 && (
-                                        <div className="buyer-chips" role="group" aria-label="Categorías">
+                            <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+                                {visible.map((product) => {
+                                    const inCart = packsIn(product);
+                                    const best = cheapest(product);
+                                    const soldOut = product.stock_status === 'out_of_stock';
+                                    return (
+                                        <li key={product.id} data-product-id={product.id}>
                                             <button
                                                 type="button"
-                                                aria-pressed={categoryID === 0}
-                                                onClick={() => setCategoryID(0)}
+                                                onClick={() => openProduct(product)}
+                                                className={`gloss group grid h-full w-full cursor-pointer content-start gap-2.5 rounded-xl p-2 text-left transition-transform duration-150 ease-out active:scale-[0.98] ${focus}`}
                                             >
-                                                Todos
-                                            </button>
-                                            {cats.map((category) => (
-                                                <button
-                                                    key={category.id}
-                                                    type="button"
-                                                    aria-pressed={categoryID === category.id}
-                                                    onClick={() => setCategoryID(category.id)}
-                                                >
-                                                    {category.name}
-                                                </button>
-                                            ))}
-                                        </div>
-                                    )}
-                                </div>
-                                {visible.length === 0 ? (
-                                    <p className="buyer-empty">Sin resultados para tu búsqueda.</p>
-                                ) : (
-                                    <ul className="buyer-products">
-                                        {visible.map((product) => (
-                                            <li key={product.id} className="buyer-product" data-product-id={product.id}>
-                                                {product.thumb_url && (
-                                                    <img src={product.thumb_url} alt="" loading="lazy" />
-                                                )}
-                                                <div className="buyer-product-body">
-                                                    <strong>{product.name}</strong>
-                                                    <small>
-                                                        {product.sku}{' '}
-                                                        <span
-                                                            className={`buyer-badge buyer-badge-${product.stock_status}`}
-                                                        >
+                                                <span className="relative block">
+                                                    <ProductImage
+                                                        src={product.thumb_url}
+                                                        className={`aspect-square w-full rounded-lg ${soldOut ? 'opacity-50' : ''}`}
+                                                    />
+                                                    {product.stock_status !== 'in_stock' && (
+                                                        <span className="absolute top-2 left-2 rounded-md bg-neutral-950/85 px-2 py-1 text-[11px] font-medium text-neutral-200 backdrop-blur">
                                                             {stockLabels[product.stock_status] ?? product.stock_status}
                                                         </span>
-                                                    </small>
-                                                    {product.description && <p>{product.description}</p>}
-                                                    <ul className="buyer-tiers">
-                                                        {product.tiers.map((tier) => {
-                                                            const packs = cart[tier.id] ?? 0;
-                                                            const soldOut = product.stock_status === 'out_of_stock';
-                                                            return (
-                                                                <li key={tier.id}>
-                                                                    <span className="buyer-tier-info">
-                                                                        <span>
-                                                                            {tier.label} · {tier.units_per_pack} u.
-                                                                            {tier.min_packs > 1
-                                                                                ? ` · mín. ${tier.min_packs}`
-                                                                                : ''}
-                                                                        </span>
-                                                                        <strong>
-                                                                            {formatMoney(
-                                                                                tier.unit_price_cents,
-                                                                                currency,
-                                                                                tier.hidden,
-                                                                            )}
-                                                                            {!tier.hidden && tier.units_per_pack > 1
-                                                                                ? ` c/u · pack ${formatMoney(
-                                                                                      cents(tier.unit_price_cents) *
-                                                                                          BigInt(tier.units_per_pack),
-                                                                                      currency,
-                                                                                      false,
-                                                                                  )}`
-                                                                                : ''}
-                                                                        </strong>
-                                                                    </span>
-                                                                    {packs === 0 ? (
-                                                                        <button
-                                                                            type="button"
-                                                                            className="buyer-add"
-                                                                            disabled={soldOut}
-                                                                            onClick={() =>
-                                                                                setPacks(tier, tier.min_packs)
-                                                                            }
-                                                                        >
-                                                                            Agregar
-                                                                        </button>
-                                                                    ) : (
-                                                                        <span className="buyer-stepper">
-                                                                            <button
-                                                                                type="button"
-                                                                                aria-label={`Quitar una presentación de ${tier.label}`}
-                                                                                onClick={() =>
-                                                                                    setPacks(tier, packs - 1)
-                                                                                }
-                                                                            >
-                                                                                −
-                                                                            </button>
-                                                                            <span
-                                                                                aria-label={`${packs} packs de ${tier.label}`}
-                                                                            >
-                                                                                {packs}
-                                                                            </span>
-                                                                            <button
-                                                                                type="button"
-                                                                                aria-label={`Agregar una presentación de ${tier.label}`}
-                                                                                onClick={() =>
-                                                                                    setPacks(tier, packs + 1)
-                                                                                }
-                                                                            >
-                                                                                +
-                                                                            </button>
-                                                                        </span>
-                                                                    )}
-                                                                </li>
-                                                            );
-                                                        })}
-                                                    </ul>
-                                                </div>
-                                            </li>
-                                        ))}
-                                    </ul>
-                                )}
-                            </>
+                                                    )}
+                                                    {inCart > 0 && (
+                                                        <span
+                                                            className="absolute top-2 right-2 grid h-6 min-w-6 place-items-center rounded-md bg-emerald-400 px-1.5 font-mono text-xs font-semibold text-neutral-950 tabular-nums"
+                                                            aria-label={`${inCart} en tu pedido`}
+                                                        >
+                                                            {inCart}
+                                                        </span>
+                                                    )}
+                                                </span>
+                                                <span className="grid gap-1 px-1 pb-1">
+                                                    <span className="line-clamp-2 min-h-10 text-sm leading-5 font-medium text-white">
+                                                        {product.name}
+                                                    </span>
+                                                    {best ? (
+                                                        <>
+                                                            <span className="text-xs text-neutral-500">desde</span>
+                                                            <span className="-mt-1 flex items-baseline gap-1.5">
+                                                                <span className="text-base font-semibold text-white tabular-nums">
+                                                                    {formatMoney(best.unit_price_cents, currency)}
+                                                                </span>
+                                                                <span className="text-xs text-neutral-500">c/u</span>
+                                                            </span>
+                                                        </>
+                                                    ) : (
+                                                        <span className="text-sm font-medium text-neutral-300">
+                                                            A cotizar
+                                                        </span>
+                                                    )}
+                                                    <span className="text-xs text-neutral-500">
+                                                        {product.tiers.map((tier) => tier.label).join(' · ')}
+                                                    </span>
+                                                </span>
+                                            </button>
+                                        </li>
+                                    );
+                                })}
+                            </ul>
                         )}
                     </>
                 )}
             </main>
-            {!locked && cartCount > 0 && !drawerOpen && (
-                <button type="button" className="buyer-cartbar" onClick={() => setDrawerOpen(true)}>
-                    Ver pedido ({cartCount}) · {totalUnits} u. ·{' '}
-                    {show_prices ? formatMoney(totalCents, currency, false) : 'A cotizar'}
-                </button>
-            )}
-            {!locked && drawerOpen && (
-                <div className="buyer-drawer-wrap" role="dialog" aria-modal="true" aria-label="Tu pedido">
-                    <div className="buyer-drawer">
-                        <div className="buyer-drawer-head">
-                            <h2>Tu pedido</h2>
-                            <button type="button" onClick={() => setDrawerOpen(false)}>
-                                Cerrar
+
+            {!locked && (
+                <Sheet open={productOpen} onClose={closeProduct} label={selected?.name ?? 'Producto'}>
+                    {selected && (
+                        <div className="grid gap-4 p-5 pt-3">
+                            <div className="flex items-start gap-4">
+                                <ProductImage
+                                    src={selected.thumb_url}
+                                    className="size-24 shrink-0 rounded-xl sm:size-28"
+                                />
+                                <div className="min-w-0 flex-1 pt-1">
+                                    <p className="font-mono text-[11px] text-neutral-500">{selected.sku}</p>
+                                    <h2 className="mt-0.5 text-lg leading-6 font-semibold text-white">
+                                        {selected.name}
+                                    </h2>
+                                    {selected.description && (
+                                        <p className="mt-1 text-sm text-neutral-400">{selected.description}</p>
+                                    )}
+                                    <div className="mt-2">
+                                        <StockTag status={selected.stock_status} />
+                                    </div>
+                                </div>
+                                <div className="-mt-1 -mr-2">
+                                    <CloseButton onClick={closeProduct} />
+                                </div>
+                            </div>
+                            <ul className="grid gap-2">
+                                {selected.tiers.map((tier) => {
+                                    const off = savings(selected, tier);
+                                    return (
+                                        <li key={tier.id} className="gloss flex items-center gap-3 rounded-xl p-3">
+                                            <div className="min-w-0 flex-1">
+                                                <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-white">
+                                                    {tier.label}
+                                                    {off > 0 && (
+                                                        <span className="rounded bg-emerald-400/15 px-1.5 py-0.5 text-[11px] font-medium text-emerald-400">
+                                                            −{off}%
+                                                        </span>
+                                                    )}
+                                                </p>
+                                                <p className="mt-0.5 text-xs text-neutral-500 tabular-nums">
+                                                    {priced(tier) ? (
+                                                        <>
+                                                            <span className="font-medium text-neutral-200">
+                                                                {formatMoney(tier.unit_price_cents, currency)}
+                                                            </span>{' '}
+                                                            c/u
+                                                            {tier.units_per_pack > 1 &&
+                                                                ` · pack ${formatMoney(packCents(tier), currency)}`}
+                                                        </>
+                                                    ) : (
+                                                        'A cotizar'
+                                                    )}
+                                                    {` · ${tier.units_per_pack} u.`}
+                                                    {tier.min_packs > 1 && ` · mín. ${tier.min_packs}`}
+                                                </p>
+                                            </div>
+                                            <PackStepper
+                                                packs={cart[tier.id] ?? 0}
+                                                min={tier.min_packs}
+                                                label={tier.label}
+                                                disabled={selected.stock_status === 'out_of_stock'}
+                                                onChange={(packs) => setPacks(tier, packs)}
+                                            />
+                                        </li>
+                                    );
+                                })}
+                            </ul>
+                            <button
+                                type="button"
+                                onClick={closeProduct}
+                                className={`gloss-raised h-11 cursor-pointer rounded-xl text-sm font-medium text-white transition-transform duration-150 ease-out active:scale-[0.98] ${focus}`}
+                            >
+                                Listo
                             </button>
                         </div>
-                        {lines.length === 0 ? (
-                            <p className="buyer-empty">Todavía no agregaste productos.</p>
-                        ) : (
-                            <Form
-                                action={`/c/${link.token}/quotes`}
-                                method="post"
-                                options={{ preserveState: true }}
-                                transform={(values) => ({
-                                    buyer_name: values.buyer_name,
-                                    buyer_phone: values.buyer_phone,
-                                    buyer_note: values.buyer_note || null,
-                                    items: lines.map((line) => ({ tier_id: line.tier.id, packs: line.packs })),
-                                })}
-                                onSuccess={(page) => {
-                                    const flashed = (page.flash ?? {}) as { quote?: Receipt };
-                                    setCart({});
-                                    setDrawerOpen(false);
-                                    if (flashed.quote?.whatsapp_url) {
-                                        // Navigate this tab: async window.open is popup-blocked on mobile.
-                                        window.location.href = flashed.quote.whatsapp_url;
-                                        return;
-                                    }
-                                    if (flashed.quote) {
-                                        setReceipt(flashed.quote);
-                                    }
-                                }}
-                            >
-                                {({ errors, processing }) => (
-                                    <>
-                                        <ul className="buyer-cart-lines">
-                                            {lines.map(({ product, tier, packs }) => (
-                                                <li key={tier.id}>
-                                                    <div>
-                                                        <strong>{product.name}</strong>
-                                                        <small>
-                                                            {packs} × {tier.label} = {packs * tier.units_per_pack} u.
-                                                        </small>
-                                                    </div>
-                                                    <span className="buyer-stepper">
-                                                        <button
-                                                            type="button"
-                                                            aria-label={`Quitar una presentación de ${tier.label}`}
-                                                            onClick={() => setPacks(tier, packs - 1)}
-                                                        >
-                                                            −
-                                                        </button>
-                                                        <span>{packs}</span>
-                                                        <button
-                                                            type="button"
-                                                            aria-label={`Agregar una presentación de ${tier.label}`}
-                                                            onClick={() => setPacks(tier, packs + 1)}
-                                                        >
-                                                            +
-                                                        </button>
-                                                    </span>
-                                                    <strong>
+                    )}
+                </Sheet>
+            )}
+
+            {!locked && lines.length > 0 && !cartOpen && (
+                <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setProductOpen(false);
+                            setCartOpen(true);
+                        }}
+                        className={`cart-rise gloss-light pointer-events-auto mx-auto flex h-14 w-full max-w-md cursor-pointer items-center justify-between gap-3 rounded-xl px-4 text-neutral-950 transition-transform duration-150 ease-out active:scale-[0.98] ${focus}`}
+                    >
+                        <span className="flex items-center gap-2.5">
+                            <span className="grid h-6 min-w-6 place-items-center rounded-md bg-neutral-950 px-1.5 font-mono text-xs text-white tabular-nums">
+                                {lines.length}
+                            </span>
+                            <span className="text-sm font-medium">Ver pedido · {totalUnits} u.</span>
+                        </span>
+                        <span className="font-semibold tabular-nums">{total}</span>
+                    </button>
+                </div>
+            )}
+
+            {!locked && (
+                <Sheet open={cartOpen} onClose={closeCart} label="Tu pedido">
+                    <div className="flex items-center justify-between px-5 pt-4 pb-2">
+                        <h2 className="text-base font-semibold text-white">Tu pedido</h2>
+                        <CloseButton onClick={closeCart} />
+                    </div>
+                    {lines.length === 0 ? (
+                        <p className="px-5 pt-6 pb-10 text-center text-sm text-neutral-500">
+                            Todavía no agregaste productos.
+                        </p>
+                    ) : (
+                        <Form
+                            action={`/c/${link.token}/quotes`}
+                            method="post"
+                            className="grid gap-4 px-5 pb-5"
+                            options={{ preserveState: true }}
+                            transform={(values) => ({
+                                buyer_name: values.buyer_name,
+                                buyer_phone: values.buyer_phone,
+                                buyer_note: values.buyer_note || null,
+                                items: lines.map((line) => ({ tier_id: line.tier.id, packs: line.packs })),
+                            })}
+                            onSuccess={(page) => {
+                                const flashed = (page.flash ?? {}) as { quote?: Receipt };
+                                setCart({});
+                                setCartOpen(false);
+                                if (flashed.quote?.whatsapp_url) {
+                                    // Navigate this tab: async window.open is popup-blocked on mobile.
+                                    window.location.href = flashed.quote.whatsapp_url;
+                                    return;
+                                }
+                                if (flashed.quote) {
+                                    setReceipt(flashed.quote);
+                                }
+                            }}
+                        >
+                            {({ errors, processing }) => (
+                                <>
+                                    <ul className="divide-y divide-neutral-600/20">
+                                        {lines.map(({ product, tier, packs }) => (
+                                            <li key={tier.id} className="flex items-center gap-3 py-3">
+                                                <ProductImage
+                                                    src={product.thumb_url}
+                                                    className="size-11 shrink-0 rounded-lg"
+                                                />
+                                                <div className="min-w-0 flex-1">
+                                                    <p className="truncate text-sm font-medium text-white">
+                                                        {product.name}
+                                                    </p>
+                                                    <p className="text-xs text-neutral-500">
+                                                        {packs} × {tier.label} = {packs * tier.units_per_pack} u.
+                                                    </p>
+                                                </div>
+                                                <div className="grid justify-items-end gap-1.5">
+                                                    <span className="text-sm font-medium text-white tabular-nums">
                                                         {tier.hidden
                                                             ? 'A cotizar'
-                                                            : formatMoney(lineTotal(tier, packs), currency, false)}
-                                                    </strong>
-                                                </li>
-                                            ))}
-                                        </ul>
-                                        <p className="buyer-cart-total">
-                                            Total ({totalUnits} u.):{' '}
-                                            <strong>
-                                                {show_prices ? formatMoney(totalCents, currency, false) : 'A cotizar'}
-                                            </strong>
-                                        </p>
-                                        <label className="buyer-field" htmlFor="buyer-name">
+                                                            : formatMoney(packCents(tier) * BigInt(packs), currency)}
+                                                    </span>
+                                                    <PackStepper
+                                                        size="sm"
+                                                        packs={packs}
+                                                        min={tier.min_packs}
+                                                        label={tier.label}
+                                                        onChange={(next) => setPacks(tier, next)}
+                                                    />
+                                                </div>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                    <div className="gloss flex items-baseline justify-between rounded-xl px-4 py-3">
+                                        <span className="text-sm text-neutral-400">Total · {totalUnits} u.</span>
+                                        <span className="text-xl font-semibold text-white tabular-nums">{total}</span>
+                                    </div>
+                                    <div className="grid gap-3 sm:grid-cols-2">
+                                        <label className="grid gap-1.5 text-xs text-neutral-400" htmlFor="buyer-name">
                                             Tu nombre o comercio
+                                            <TextInput
+                                                id="buyer-name"
+                                                name="buyer_name"
+                                                required
+                                                maxLength={120}
+                                                autoComplete="organization"
+                                                placeholder="Ej.: Ferretería San Martín"
+                                                aria-invalid={errors.buyer_name ? true : undefined}
+                                            />
+                                            {errors.buyer_name && (
+                                                <span className="text-red-400">{errors.buyer_name}</span>
+                                            )}
                                         </label>
-                                        <input
-                                            id="buyer-name"
-                                            name="buyer_name"
-                                            required
-                                            maxLength={120}
-                                            autoComplete="organization"
-                                            aria-invalid={errors.buyer_name ? true : undefined}
-                                        />
-                                        {errors.buyer_name && <p className="buyer-error">{errors.buyer_name}</p>}
-                                        <label className="buyer-field" htmlFor="buyer-phone">
+                                        <label className="grid gap-1.5 text-xs text-neutral-400" htmlFor="buyer-phone">
                                             Teléfono de contacto
+                                            <TextInput
+                                                id="buyer-phone"
+                                                name="buyer_phone"
+                                                type="tel"
+                                                required
+                                                minLength={6}
+                                                maxLength={40}
+                                                autoComplete="tel"
+                                                placeholder="11 5555-5555"
+                                                aria-invalid={errors.buyer_phone ? true : undefined}
+                                            />
+                                            {errors.buyer_phone && (
+                                                <span className="text-red-400">{errors.buyer_phone}</span>
+                                            )}
                                         </label>
-                                        <input
-                                            id="buyer-phone"
-                                            name="buyer_phone"
-                                            type="tel"
-                                            required
-                                            minLength={6}
-                                            maxLength={40}
-                                            autoComplete="tel"
-                                            aria-invalid={errors.buyer_phone ? true : undefined}
-                                        />
-                                        {errors.buyer_phone && <p className="buyer-error">{errors.buyer_phone}</p>}
-                                        <label className="buyer-field" htmlFor="buyer-note">
-                                            Nota (opcional)
-                                        </label>
-                                        <textarea
+                                    </div>
+                                    <label className="grid gap-1.5 text-xs text-neutral-400" htmlFor="buyer-note">
+                                        Nota (opcional)
+                                        <Textarea
                                             id="buyer-note"
                                             name="buyer_note"
                                             maxLength={1000}
                                             rows={2}
+                                            className="min-h-16"
+                                            placeholder="Horario de entrega, forma de pago…"
                                             aria-invalid={errors.buyer_note ? true : undefined}
                                         />
-                                        {errors.buyer_note && <p className="buyer-error">{errors.buyer_note}</p>}
-                                        {Object.entries(errors)
-                                            .filter(([field]) => field === 'items' || field.startsWith('items.'))
-                                            .flatMap(([field, message]) =>
-                                                (Array.isArray(message) ? message : [message]).map((text) => (
-                                                    <p
-                                                        key={`${field}:${String(text)}`}
-                                                        className="buyer-error"
-                                                        role="alert"
-                                                    >
-                                                        {String(text)}
-                                                    </p>
-                                                )),
-                                            )}
-                                        <button
-                                            type="submit"
-                                            className="buyer-submit"
-                                            disabled={processing || lines.length === 0}
-                                        >
-                                            Enviar pedido por WhatsApp
-                                        </button>
-                                        <p className="buyer-hint">
-                                            Guardamos tu pedido y lo abrimos en WhatsApp para tu vendedor.
-                                        </p>
-                                    </>
-                                )}
-                            </Form>
-                        )}
-                    </div>
-                </div>
+                                        {errors.buyer_note && <span className="text-red-400">{errors.buyer_note}</span>}
+                                    </label>
+                                    {Object.entries(errors)
+                                        .filter(([field]) => field === 'items' || field.startsWith('items.'))
+                                        .flatMap(([field, message]) =>
+                                            (Array.isArray(message) ? message : [message]).map((text) => (
+                                                <p
+                                                    key={`${field}:${String(text)}`}
+                                                    className="text-sm text-red-400"
+                                                    role="alert"
+                                                >
+                                                    {String(text)}
+                                                </p>
+                                            )),
+                                        )}
+                                    <button
+                                        type="submit"
+                                        disabled={processing}
+                                        className={`flex h-12 cursor-pointer items-center justify-center gap-2 rounded-xl bg-emerald-400 text-[15px] font-semibold text-neutral-950 shadow-[inset_0_1px_0_rgb(255_255_255/0.3),0_1px_2px_rgb(0_0_0/0.3)] transition-[filter,transform] duration-150 ease-out hover:brightness-105 active:scale-[0.98] disabled:cursor-default disabled:opacity-60 ${focus}`}
+                                    >
+                                        <WhatsAppIcon className="size-5" />
+                                        Enviar pedido por WhatsApp
+                                    </button>
+                                    <p className="-mt-1 text-center text-xs text-neutral-500">
+                                        Guardamos tu pedido y lo abrimos en WhatsApp para tu vendedor.
+                                    </p>
+                                </>
+                            )}
+                        </Form>
+                    )}
+                </Sheet>
             )}
         </div>
     );

@@ -7,6 +7,7 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/db/sqlite"
 	"go.laravel.com/inertia"
+	"go.laravel.com/model"
 	"go.laravel.com/web"
 
 	"app/commands"
@@ -61,11 +62,24 @@ func Options() laravel.Options {
 
 func share(r *web.Request) (inertia.Props, error) {
 	return inertia.Props{
-		"name":        config.From(r).App.Name,
-		"status":      r.Session().Get("status"),
-		"auth":        map[string]any{"user": models.CurrentUser(r)},
-		"member_role": workspaceRole(r),
+		"name":            config.From(r).App.Name,
+		"status":          r.Session().Get("status"),
+		"auth":            map[string]any{"user": models.CurrentUser(r)},
+		"member_role":     workspaceRole(r),
+		"many_workspaces": belongsToManyWorkspaces(r),
 	}, nil
+}
+
+// belongsToManyWorkspaces gates the "Empresas" switcher: with a single
+// workspace /admin redirects straight back to its dashboard.
+func belongsToManyWorkspaces(r *web.Request) bool {
+	user := models.CurrentUser(r)
+	if user == nil {
+		return false
+	}
+	count, err := model.Query[models.WorkspaceMember]().
+		WhereEq("user_id", user.ID).WhereEq("active", true).Count(r)
+	return err == nil && count > 1
 }
 
 // workspaceRole is the signed-in member's role in the route workspace, or

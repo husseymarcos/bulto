@@ -27,6 +27,7 @@ import (
 	"app/handlers/quotes"
 	"app/handlers/registrations"
 	"app/handlers/sessions"
+	"app/handlers/verification"
 	"app/handlers/welcome"
 	"app/models"
 )
@@ -42,9 +43,18 @@ func Web(route *routing.Router, cfg *config.Config) {
 	})
 
 	route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
+		route.Post("/logout", sessions.Destroy).Name("logout")
+
+		route.Get("/email/verify", verification.Notice).Name("verification.notice")
+		route.Post("/email/verification-notification", verification.Resend).
+			Middleware(middleware.ThrottlePerMinute(6).WithBucket("verification-resend"))
+		route.Get("/email/verify/{id}/{hash}", verification.Verify).Name("verification.verify").
+			Middleware(middleware.ThrottlePerMinute(6).WithBucket("verification-verify"))
+	})
+
+	route.Middleware(auth.Authenticate{}, auth.RequireVerifiedEmail{}).Group(func(route *routing.Router) {
 		route.Get("/admin", admin.Index).Name("dashboard")
 		route.Get("/admin/ui", designsystem.Show).Name("design-system")
-		route.Post("/logout", sessions.Destroy).Name("logout")
 
 		manage := route.Prefix("/admin/{workspace}").Name("admin.")
 		manage.Get("", dashboard.Show).Name("dashboard")

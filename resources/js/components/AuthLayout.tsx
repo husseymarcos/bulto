@@ -38,7 +38,7 @@ export function AuthInput({
 }: { label: string; error?: string } & InputHTMLAttributes<HTMLInputElement>) {
     const id = useId();
     return (
-        <div className="grid gap-1.5">
+        <div className="grid min-w-0 gap-1.5">
             <label htmlFor={id} className="text-xs font-medium text-neutral-400">
                 {label}
             </label>
@@ -46,7 +46,7 @@ export function AuthInput({
                 id={id}
                 aria-invalid={error ? true : undefined}
                 aria-describedby={error ? `${id}-error` : undefined}
-                className="gloss-inset h-10 rounded-lg bg-neutral-950 px-3 text-sm text-white transition placeholder:text-neutral-600 focus:shadow-[inset_0_0_0_1px_var(--color-emerald-400)] focus:outline-none aria-invalid:shadow-[inset_0_0_0_1px_var(--color-red-400)]"
+                className="gloss-inset h-10 w-full min-w-0 rounded-lg bg-neutral-950 px-3 text-sm text-white transition placeholder:text-neutral-600 focus:shadow-[inset_0_0_0_1px_var(--color-emerald-400)] focus:outline-none aria-invalid:shadow-[inset_0_0_0_1px_var(--color-red-400)]"
                 {...input}
             />
             {error && (

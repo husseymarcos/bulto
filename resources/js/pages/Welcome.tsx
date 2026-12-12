@@ -18,17 +18,14 @@ import {
 
 export default function Welcome() {
     return (
-        <div className="min-h-screen overflow-x-clip bg-neutral-950 text-neutral-100">
+        <div className="relative isolate min-h-screen overflow-x-clip bg-neutral-950 text-neutral-100">
             <Head title="Bulto · Catálogos privados para mayoristas">
                 <meta
                     name="description"
                     content="Un link por comprador, precios por unidad, caja y bulto, y todos los pedidos de WhatsApp en una bandeja."
                 />
             </Head>
-            <div
-                aria-hidden
-                className="pointer-events-none absolute inset-x-0 top-0 h-[720px] bg-[radial-gradient(ellipse_60%_50%_at_50%_0%,rgb(52_211_153/0.10),transparent_70%)]"
-            />
+            <div aria-hidden className="landing-rays" />
             <Nav />
             <main>
                 <Hero />
@@ -77,12 +74,12 @@ function Hero() {
                     </CTA>
                 </div>
             </section>
-            <section
-                aria-label="Bandeja de pedidos"
-                className="relative mx-auto mt-20 max-w-6xl px-6 [perspective:1600px]"
-            >
-                <div className="landing-tilt">
-                    <AppWindow />
+            <section aria-label="Bandeja de pedidos" className="relative mx-auto mt-20 max-w-6xl px-6">
+                <div aria-hidden className="landing-horizon" />
+                <div className="[perspective:1600px]">
+                    <div className="landing-tilt">
+                        <AppWindow />
+                    </div>
                 </div>
             </section>
         </>

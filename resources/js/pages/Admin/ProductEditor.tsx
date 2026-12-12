@@ -148,6 +148,7 @@ export default function ProductEditor({
                         {(input) => (
                             <Textarea
                                 {...input}
+                                placeholder="Ej.: Caja de 12 unidades, ideal para reventa. Material, medidas, colores disponibles…"
                                 rows={3}
                                 value={data.description}
                                 onChange={(event) => setData('description', event.target.value)}

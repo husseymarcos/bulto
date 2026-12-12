@@ -375,9 +375,9 @@ function Stepper({ label, value, onChange }: { label: string; value: number; onC
 }
 
 const reps = [
-    { name: 'Valentina Ruiz', initials: 'VR', links: 14, opens: 212, orders: 31, cents: 184560000 },
-    { name: 'Bruno Medina', initials: 'BM', links: 9, opens: 147, orders: 18, cents: 97230000 },
-    { name: 'Laura Díaz', initials: 'LD', links: 6, opens: 64, orders: 7, cents: 31480000 },
+    { name: 'Mora Linar', initials: 'ML', links: 14, opens: 212, orders: 31, cents: 184560000 },
+    { name: 'Teo Brisal', initials: 'TB', links: 9, opens: 147, orders: 18, cents: 97230000 },
+    { name: 'Lía Narel', initials: 'LN', links: 6, opens: 64, orders: 7, cents: 31480000 },
 ];
 
 export function RepBoard() {

@@ -2,13 +2,10 @@ package quotes
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
@@ -18,6 +15,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/handlers/catalog"
+	"app/intent"
 	pricing "app/internal/catalog"
 	"app/models"
 	"app/offers"
@@ -70,7 +68,8 @@ func Store(r *web.Request) *web.Response {
 	if !ok {
 		return web.Abort(http.StatusNotFound)
 	}
-	if !catalog.Unlocked(r, link) {
+	buyer := intent.BuyerFromRequest(r, link)
+	if !buyer.Unlocked {
 		return web.Abort(http.StatusForbidden)
 	}
 	form, err := r.Validate[quoteForm]()
@@ -109,7 +108,7 @@ func Store(r *web.Request) *web.Response {
 			return err
 		}
 		saved.ID = request.ID
-		if err := recordQuoteEvents(ctx, r, link, request.ID, priced.Items); err != nil {
+		if err := intent.RecordQuote(ctx, link, buyer, request.ID, priced.Items); err != nil {
 			return err
 		}
 
@@ -188,35 +187,6 @@ func repPhones(ctx context.Context, link models.CatalogLink, workspace models.Wo
 		phones = append(phones, *workspace.WhatsappDefault)
 	}
 	return phones, nil
-}
-
-// recordQuoteEvents writes one quote_submit event per quoted product, in
-// the same transaction as the quote, so product-level conversion signals
-// never depend on a browser beacon surviving the WhatsApp handoff.
-func recordQuoteEvents(ctx context.Context, r *web.Request, link models.CatalogLink, quoteID int64, items []models.QuoteItem) error {
-	sessionHash := catalog.BuyerSessionHash(r)
-	seen := map[int64]bool{}
-	for _, item := range items {
-		if seen[item.ProductID] {
-			continue
-		}
-		seen[item.ProductID] = true
-		hash := sessionHash
-		if hash == "" {
-			sum := sha256.Sum256([]byte(fmt.Sprintf("quote:%d:%d", quoteID, item.ProductID)))
-			hash = hex.EncodeToString(sum[:])
-		}
-		productID := item.ProductID
-		event := models.CatalogEvent{
-			WorkspaceID: link.WorkspaceID, CatalogLinkID: link.ID, ProductID: &productID,
-			EventType: models.EventQuoteSubmit, SessionHash: hash, OccurredAt: time.Now().UTC(),
-		}
-		event.Metadata.V = map[string]string{"quote_id": fmt.Sprint(quoteID)}
-		if err := model.Create(ctx, &event); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func note(raw *string) *string {

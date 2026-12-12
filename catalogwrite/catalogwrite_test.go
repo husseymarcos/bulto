@@ -228,6 +228,105 @@ func TestSetTiersReordersMatchesAndDeletes(t *testing.T) {
 	}
 }
 
+func TestSetTiersForeignTierLeavesStoredTiersUntouched(t *testing.T) {
+	s := newWriteSetup(t)
+	ctx := s.client.Context()
+	product, err := s.writes.UpsertProduct(ctx, catalogwrite.ProductPatch{SKU: "TAZA-12", Name: "Taza"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tiers, err := s.writes.SetTiers(ctx, product, []catalogwrite.TierInput{
+		{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1},
+		{Label: "Caja x12", UnitsPerPack: 12, MinPacks: 1},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.writes.SetPrice(ctx, s.list.ID, tiers[1].ID, cents(1500)); err != nil {
+		t.Fatal(err)
+	}
+	foreign := s.client.Create(factories.PackagingTier)
+	_, err = s.writes.SetTiers(ctx, product, []catalogwrite.TierInput{
+		{ID: tiers[0].ID, Label: "Unidad grande", UnitsPerPack: 2, MinPacks: 1},
+		{ID: foreign.ID, Label: "Ajena", UnitsPerPack: 1, MinPacks: 1},
+	})
+	var tierErr *catalogwrite.Error
+	if !errors.As(err, &tierErr) || tierErr.Index != 1 || !errors.Is(err, catalogwrite.ErrTierNotOnProduct) {
+		t.Fatalf("foreign tier err = %v, want ErrTierNotOnProduct at index 1", err)
+	}
+	stored := s.tiers(t, product.ID)
+	if len(stored) != 2 || stored[0].ID != tiers[0].ID || stored[0].Label != "Unidad" ||
+		stored[0].UnitsPerPack != 1 || stored[0].SortOrder != 0 ||
+		stored[1].ID != tiers[1].ID || stored[1].Label != "Caja x12" || stored[1].SortOrder != 1 {
+		t.Fatalf("tiers after rejected write = %+v, want the originals untouched", stored)
+	}
+	if got := s.price(t, tiers[1].ID); got == nil || *got != 1500 {
+		t.Fatalf("price after rejected write = %v, want 1500 kept", got)
+	}
+}
+
+func TestSetTiersKeepsKeptPricesAndDropsRemovedOnes(t *testing.T) {
+	s := newWriteSetup(t)
+	ctx := s.client.Context()
+	otherList := s.client.Create(factories.PriceList.Recycle(s.workspace))
+	product, err := s.writes.UpsertProduct(ctx, catalogwrite.ProductPatch{SKU: "TAZA-12", Name: "Taza"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tiers, err := s.writes.SetTiers(ctx, product, []catalogwrite.TierInput{
+		{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1},
+		{Label: "Caja x12", UnitsPerPack: 12, MinPacks: 1},
+		{Label: "Bulto x48", UnitsPerPack: 48, MinPacks: 1},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unidad, caja, bulto := tiers[0], tiers[1], tiers[2]
+	for _, list := range []models.PriceList{s.list, otherList} {
+		for _, tier := range tiers {
+			if err := s.writes.SetPrice(ctx, list.ID, tier.ID, cents(1000)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	// Keep Caja and Unidad (reordered, Caja retitled), drop Bulto,
+	// add a new tier. Kept prices survive in both lists; Bulto's go.
+	saved, err := s.writes.SetTiers(ctx, product, []catalogwrite.TierInput{
+		{ID: caja.ID, Label: "Caja", UnitsPerPack: 12, MinPacks: 2},
+		{Label: "Pack x6", UnitsPerPack: 6, MinPacks: 1},
+		{ID: unidad.ID, Label: "Unidad", UnitsPerPack: 1, MinPacks: 1},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(saved) != 3 || saved[0].ID != caja.ID || saved[0].Label != "Caja" || saved[0].SortOrder != 0 ||
+		saved[1].ID == 0 || saved[1].Label != "Pack x6" || saved[1].SortOrder != 1 ||
+		saved[2].ID != unidad.ID || saved[2].SortOrder != 2 {
+		t.Fatalf("saved tiers = %+v", saved)
+	}
+	stored := s.tiers(t, product.ID)
+	if len(stored) != 3 || stored[0].ID != saved[0].ID || stored[1].ID != saved[1].ID || stored[2].ID != saved[2].ID {
+		t.Fatalf("stored tiers = %+v, want the returned rows", stored)
+	}
+	for _, list := range []models.PriceList{s.list, otherList} {
+		for _, kept := range []int64{caja.ID, unidad.ID} {
+			item, err := model.Query[models.PriceListItem]().
+				WhereEq("workspace_id", s.workspace.ID).WhereEq("price_list_id", list.ID).
+				WhereEq("packaging_tier_id", kept).First(ctx)
+			if err != nil || item.UnitPriceCents != 1000 {
+				t.Fatalf("kept price in list %d tier %d = %+v, err %v, want 1000", list.ID, kept, item, err)
+			}
+		}
+		removed, err := model.Query[models.PriceListItem]().
+			WhereEq("workspace_id", s.workspace.ID).WhereEq("price_list_id", list.ID).
+			WhereEq("packaging_tier_id", bulto.ID).Exists(ctx)
+		if err != nil || removed {
+			t.Fatalf("removed tier still priced in list %d = %v, err %v, want gone", list.ID, removed, err)
+		}
+	}
+}
+
 func TestInvalidTierIsRejectedBeforeWriting(t *testing.T) {
 	s := newWriteSetup(t)
 	ctx := s.client.Context()

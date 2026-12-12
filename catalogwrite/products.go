@@ -3,7 +3,10 @@ package catalogwrite
 import (
 	"context"
 	"fmt"
+	"strings"
+	"time"
 
+	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/model"
 
@@ -140,13 +143,16 @@ func (w Writer) SaveProduct(ctx context.Context, product models.Product, in Prod
 	}); err != nil {
 		return models.Product{}, err
 	}
-	return model.Find[models.Product](ctx, product.ID)
+	return product, nil
 }
 
 // SetTiers replaces a product's tiers with the inputs, in input order:
 // matched tiers keep their IDs (and the prices hanging off them),
 // unmatched inputs are created, and tiers nobody claimed are deleted.
-// Every tier is validated before anything is written.
+// Every tier is validated before anything is written. The diff is
+// claimed in memory first, so a foreign tier rejects the whole set
+// before any row moves; the writes then run as one update, one
+// insert, and one delete, all inside the caller's transaction.
 func (w Writer) SetTiers(ctx context.Context, product models.Product, inputs []TierInput) ([]models.PackagingTier, error) {
 	for i, in := range inputs {
 		if err := pricingTier(in).Validate(); err != nil {
@@ -157,37 +163,110 @@ func (w Writer) SetTiers(ctx context.Context, product models.Product, inputs []T
 	if err != nil {
 		return nil, err
 	}
-	claimed := make(map[int64]models.PackagingTier, len(remaining))
+	byID := make(map[int64]models.PackagingTier, len(remaining))
 	for _, tier := range remaining {
-		claimed[tier.ID] = tier
+		byID[tier.ID] = tier
 	}
+	now := date.Now(ctx)
+	result := make([]models.PackagingTier, len(inputs))
+	claimed := make(map[int64]bool, len(remaining))
+	var updates []tierChange
+	var creates []int
 	for i, in := range inputs {
-		tier, found := w.claimTier(claimed, in)
+		stored, found := w.claimTier(remaining, byID, claimed, in)
 		if in.ID != 0 && !found {
 			return nil, &Error{Index: i, Kind: ErrTierNotOnProduct}
 		}
 		if !found {
-			tier = models.PackagingTier{
-				WorkspaceID: w.workspaceID, ProductID: product.ID, Label: in.Label,
-				UnitsPerPack: in.UnitsPerPack, MinPacks: in.MinPacks, SortOrder: int64(i),
-			}
-			if err := model.Create(ctx, &tier); err != nil {
-				return nil, err
-			}
+			creates = append(creates, i)
 			continue
 		}
-		if err := model.Update(ctx, &tier, db.Values{
-			"label": in.Label, "units_per_pack": in.UnitsPerPack, "min_packs": in.MinPacks, "sort_order": int64(i),
-		}); err != nil {
+		claimed[stored.ID] = true
+		tier := stored
+		tier.Label, tier.UnitsPerPack, tier.MinPacks = in.Label, in.UnitsPerPack, in.MinPacks
+		tier.SortOrder = int64(i)
+		result[i] = tier
+		if tier.Label != stored.Label || tier.UnitsPerPack != stored.UnitsPerPack ||
+			tier.MinPacks != stored.MinPacks || tier.SortOrder != stored.SortOrder {
+			result[i].UpdatedAt = now
+			updates = append(updates, tierChange{stored: stored, input: in, index: i})
+		}
+	}
+	if len(updates) > 0 {
+		if err := w.updateTiers(ctx, product, updates, now); err != nil {
 			return nil, err
 		}
 	}
-	for _, tier := range claimed {
-		if err := model.Delete(ctx, &tier); err != nil {
+	if len(creates) > 0 {
+		rows := make([]db.Values, 0, len(creates))
+		for _, i := range creates {
+			in := inputs[i]
+			rows = append(rows, db.Values{
+				"workspace_id": w.workspaceID, "product_id": product.ID, "label": in.Label,
+				"units_per_pack": in.UnitsPerPack, "min_packs": in.MinPacks, "sort_order": int64(i),
+				"created_at": now, "updated_at": now,
+			})
+		}
+		inserted, err := db.Table("packaging_tiers").InsertReturning[[]models.PackagingTier](ctx, rows...)
+		if err != nil {
+			return nil, err
+		}
+		for _, tier := range inserted {
+			result[tier.SortOrder] = tier
+		}
+	}
+	var removed []int64
+	for _, tier := range remaining {
+		if !claimed[tier.ID] {
+			removed = append(removed, tier.ID)
+		}
+	}
+	if len(removed) > 0 {
+		if _, err := scoped[models.PackagingTier](w.workspaceID).
+			WhereEq("product_id", product.ID).WhereIn("id", removed).Delete(ctx); err != nil {
 			return nil, err
 		}
 	}
-	return w.productTiers(ctx, product.ID)
+	return result, nil
+}
+
+type tierChange struct {
+	stored models.PackagingTier
+	input  TierInput
+	index  int
+}
+
+// updateTiers rewrites every changed tier in one statement: each
+// column takes its new value from a CASE keyed by tier ID.
+func (w Writer) updateTiers(ctx context.Context, product models.Product, changes []tierChange, now time.Time) error {
+	ids := make([]int64, 0, len(changes))
+	caseFor := func(column string, value func(tierChange) any) db.Expr {
+		var b strings.Builder
+		b.WriteString("CASE id")
+		args := make([]any, 0, len(changes)*2)
+		for _, change := range changes {
+			b.WriteString(" WHEN ? THEN ?")
+			args = append(args, change.stored.ID, value(change))
+		}
+		b.WriteString(" ELSE ")
+		b.WriteString(column)
+		b.WriteString(" END")
+		return db.Raw(b.String(), args...)
+	}
+	for _, change := range changes {
+		ids = append(ids, change.stored.ID)
+	}
+	_, err := db.Table("packaging_tiers").
+		WhereEq("workspace_id", w.workspaceID).WhereEq("product_id", product.ID).
+		WhereIn("id", ids).
+		Update(ctx, db.Values{
+			"label":          caseFor("label", func(c tierChange) any { return c.input.Label }),
+			"units_per_pack": caseFor("units_per_pack", func(c tierChange) any { return c.input.UnitsPerPack }),
+			"min_packs":      caseFor("min_packs", func(c tierChange) any { return c.input.MinPacks }),
+			"sort_order":     caseFor("sort_order", func(c tierChange) any { return int64(c.index) }),
+			"updated_at":     now,
+		})
+	return err
 }
 
 // UpsertTier stores one tier on a product without disturbing its
@@ -240,20 +319,19 @@ func (w Writer) UpsertTier(ctx context.Context, product models.Product, in TierI
 	return tier, nil
 }
 
-// claimTier takes the tier an input refers to out of the unclaimed pool:
-// by ID when the input carries one, otherwise the first unclaimed tier
-// with the input's label.
-func (w Writer) claimTier(pool map[int64]models.PackagingTier, in TierInput) (models.PackagingTier, bool) {
+// claimTier finds the stored tier an input refers to: by ID when the
+// input carries one, otherwise the first unclaimed tier in stored
+// order with the input's label. Claiming is recorded by the caller.
+func (w Writer) claimTier(remaining []models.PackagingTier, byID map[int64]models.PackagingTier, claimed map[int64]bool, in TierInput) (models.PackagingTier, bool) {
 	if in.ID != 0 {
-		tier, found := pool[in.ID]
-		if found {
-			delete(pool, in.ID)
+		tier, found := byID[in.ID]
+		if found && !claimed[in.ID] {
+			return tier, true
 		}
-		return tier, found
+		return models.PackagingTier{}, false
 	}
-	for id, tier := range pool {
-		if tier.Label == in.Label {
-			delete(pool, id)
+	for _, tier := range remaining {
+		if !claimed[tier.ID] && tier.Label == in.Label {
 			return tier, true
 		}
 	}

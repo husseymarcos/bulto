@@ -67,6 +67,9 @@
     .quick-link {
         @apply flex items-center gap-2 text-neutral-400 hover:text-white;
     }
+    .admin-muted {
+        @apply text-sm text-neutral-400;
+    }
     .admin-context,
     .admin-empty {
         @apply text-neutral-400;
@@ -103,7 +106,7 @@
     .admin-register {
         @apply gloss overflow-hidden rounded-xl bg-neutral-900;
     }
-    .admin-register li {
+    .admin-register > li {
         @apply flex items-center justify-between gap-4 border-b border-white/5 px-4 py-3.5 [overflow-wrap:anywhere] last:border-b-0;
     }
 
@@ -128,7 +131,10 @@
     }
     /* Text fields, selects and textareas come from components/ui.tsx; only file inputs stay raw. */
     .admin-field input[type='file'] {
-        @apply gloss-inset min-h-9 w-full rounded-lg bg-neutral-950 px-3 py-2 text-sm text-neutral-100 transition placeholder:text-neutral-600 focus:shadow-[inset_0_0_0_1px_var(--color-emerald-400)] focus:outline-none;
+        @apply gloss-inset min-h-9 w-full rounded-lg bg-neutral-950 px-1.5 py-1.5 text-sm text-neutral-100 transition placeholder:text-neutral-600 focus:shadow-[inset_0_0_0_1px_var(--color-emerald-400)] focus:outline-none;
+    }
+    .admin-field input[type='file']::file-selector-button {
+        @apply mr-3 cursor-pointer rounded-md border-0 bg-white/10 px-2.5 py-0.5 text-xs font-medium text-neutral-100 transition hover:bg-white/15;
     }
     .admin-field [aria-invalid] {
         @apply shadow-[inset_0_0_0_1px_var(--color-red-400)];

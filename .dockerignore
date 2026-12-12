@@ -16,3 +16,4 @@ storage/app/public/*
 .kamal/secrets
 Dockerfile
 .dockerignore
+docs/launch/*.mp4

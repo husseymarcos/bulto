@@ -6,9 +6,9 @@ type Membership = { role: 'admin' | 'rep'; workspace: Workspace };
 export default function Workspaces({ memberships }: { memberships?: Membership[]; workspaces?: Workspace[] }) {
     const rows = memberships ?? [];
     return (
-        <AdminShell title="Espacios de trabajo">
+        <AdminShell title="Empresas">
             {rows.length === 0 ? (
-                <p className="admin-empty">No tenés espacios de trabajo.</p>
+                <p className="admin-empty">Todavía no formás parte de ninguna empresa.</p>
             ) : (
                 <ul className="admin-register">
                     {rows.map(({ role, workspace }) => (

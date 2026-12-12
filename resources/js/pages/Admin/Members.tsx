@@ -77,7 +77,7 @@ export default function Members({
                 >
                     {({ errors, processing }) => (
                         <>
-                            <h2>{member ? 'Acceso al espacio' : 'Agregar miembro'}</h2>
+                            <h2>{member ? 'Acceso a la empresa' : 'Agregar miembro'}</h2>
                             {member ? (
                                 <p className="admin-context">{member.user.email}</p>
                             ) : (
@@ -124,7 +124,7 @@ export default function Members({
                 <DeleteRecord
                     url={`${url}/${member.id}`}
                     label="Eliminar miembro"
-                    message="¿Quitar el acceso de este miembro al espacio?"
+                    message="¿Quitar el acceso de este miembro a la empresa?"
                 />
             )}
         </AdminShell>

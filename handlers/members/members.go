@@ -90,7 +90,7 @@ func Store(r *web.Request) *web.Response {
 			return err
 		}
 		if exists {
-			return admin.Invalid("email", "Esa cuenta ya es miembro de este espacio.")
+			return admin.Invalid("email", "Esa cuenta ya es miembro de esta empresa.")
 		}
 		return model.Create(r, &models.WorkspaceMember{
 			WorkspaceID: workspace.ID, UserID: user.ID, Role: form.Role,
@@ -184,7 +184,7 @@ func keepAdmin(r *web.Request, access admin.Access, member models.WorkspaceMembe
 		return err
 	}
 	if !another {
-		return admin.Invalid(field, "El espacio necesita al menos un administrador activo.")
+		return admin.Invalid(field, "La empresa necesita al menos un administrador activo.")
 	}
 	return nil
 }

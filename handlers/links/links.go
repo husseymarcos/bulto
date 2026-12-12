@@ -133,7 +133,7 @@ func apply(ctx context.Context, access admin.Access, link *models.CatalogLink, f
 		return err
 	}
 	if !found {
-		return admin.Invalid("price_list_id", "Elegí una lista de precios de este espacio.")
+		return admin.Invalid("price_list_id", "Elegí una lista de precios de esta empresa.")
 	}
 	expiresAt, err := parseExpiry(form.ExpiresAt, link.ExpiresAt)
 	if err != nil {
@@ -197,7 +197,7 @@ func pickedProducts(ctx context.Context, access admin.Access, form linkForm) ([]
 			return nil, err
 		}
 		if !found {
-			return nil, admin.Invalid("product_ids", "Todos los productos deben estar activos en este espacio.")
+			return nil, admin.Invalid("product_ids", "Todos los productos deben estar activos en esta empresa.")
 		}
 	}
 	return ids, nil

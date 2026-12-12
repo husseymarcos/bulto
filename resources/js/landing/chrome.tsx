@@ -1,6 +1,6 @@
 import { Link } from '@inertiajs/react';
 import type { CSSProperties, ReactNode } from 'react';
-import bultoIcon from '../../images/bulto-icon.webp';
+import { Logo } from '../components/Logo';
 
 export const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400';
 
@@ -32,10 +32,10 @@ export function CTA({
     );
 }
 
-function Logo() {
+function Brand() {
     return (
         <Link href="/" className={`flex items-center gap-2.5 rounded-lg text-[15px] font-semibold text-white ${focus}`}>
-            <img src={bultoIcon} alt="" width={28} height={28} className="size-7 rounded-lg" />
+            <Logo className="size-7" />
             Bulto
         </Link>
     );
@@ -50,7 +50,7 @@ const sections = [
 export function Nav() {
     return (
         <header className="relative z-10 mx-auto flex h-16 max-w-6xl items-center justify-between px-6">
-            <Logo />
+            <Brand />
             <nav
                 className="absolute left-1/2 hidden -translate-x-1/2 items-center gap-1 text-sm text-neutral-400 md:flex"
                 aria-label="Principal"
@@ -74,7 +74,7 @@ export function Nav() {
 export function Footer() {
     return (
         <footer className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 border-t border-white/5 px-6 py-8 text-sm text-neutral-500">
-            <Logo />
+            <Brand />
             <nav className="flex flex-wrap gap-5" aria-label="Pie">
                 {sections.map(({ href, label }) => (
                     <a key={href} href={href} className="hover:text-white">

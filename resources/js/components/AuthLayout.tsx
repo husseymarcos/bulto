@@ -1,7 +1,7 @@
 import { Head, Link } from '@inertiajs/react';
 import type { InputHTMLAttributes, ReactNode } from 'react';
 import { useId } from 'react';
-import bultoIcon from '../../images/bulto-icon.webp';
+import { Logo } from './Logo';
 import { DitherDragon } from './DitherDragon';
 
 export function AuthLayout({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
@@ -10,11 +10,7 @@ export function AuthLayout({ title, subtitle, children }: { title: string; subti
             <Head title={title} />
             <div className="flex min-h-screen flex-1 flex-col px-6 py-8 sm:px-10">
                 <Link href="/" className="mx-auto" aria-label="Bulto">
-                    <img
-                        src={bultoIcon}
-                        alt=""
-                        className="size-11 rounded-xl shadow-[0_0_40px_-6px_rgba(74,222,128,0.55)]"
-                    />
+                    <Logo className="size-11" />
                 </Link>
                 <main className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center py-10">
                     <h1 className="text-center text-3xl font-semibold tracking-tight text-white sm:text-4xl">

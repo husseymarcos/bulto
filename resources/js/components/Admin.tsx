@@ -19,7 +19,7 @@ import {
     type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import bultoIcon from '../../images/bulto-icon.webp';
+import { Logo } from './Logo';
 import { Button } from './ui';
 
 export type Workspace = { id: number; name: string };
@@ -152,8 +152,8 @@ function readCollapsed() {
 
 function Brand({ collapsed = false }: { collapsed?: boolean }) {
     return (
-        <Link href="/admin" className="flex items-center gap-2.5 text-base font-semibold text-white">
-            <img src={bultoIcon} alt="" className="size-8 shrink-0 rounded-lg" />
+        <Link href="/admin" aria-label="Bulto" className="flex items-center gap-2.5 text-base font-semibold text-white">
+            <Logo className="size-8" />
             {!collapsed && <span>Bulto</span>}
         </Link>
     );

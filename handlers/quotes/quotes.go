@@ -22,6 +22,15 @@ func (f *inboxFilters) Rules() validation.Rules {
 	return validation.For(f, rule.Field(&f.Status, rule.In(statuses...)))
 }
 
+// statusCounts tallies the visible quotes per status for the filter tabs.
+// All is the sum of the three, so the tabs always add up.
+type statusCounts struct {
+	All       int `json:"all"`
+	New       int `json:"new"`
+	Contacted int `json:"contacted"`
+	Closed    int `json:"closed"`
+}
+
 type statusForm struct {
 	Status models.QuoteStatus `json:"status"`
 }
@@ -42,6 +51,24 @@ func Index(r *web.Request) *web.Response {
 	if err := r.QueryInto(&filters); err != nil {
 		return web.Fail(err)
 	}
+	// Counts cover every visible quote, so the tabs keep their totals
+	// while one status is filtered.
+	counts := statusCounts{}
+	for _, status := range statuses {
+		n, err := access.Quotes().WhereEq("status", status).Count(r)
+		if err != nil {
+			return web.Fail(err)
+		}
+		counts.All += n
+		switch status {
+		case models.QuoteNew:
+			counts.New = n
+		case models.QuoteContacted:
+			counts.Contacted = n
+		case models.QuoteClosed:
+			counts.Closed = n
+		}
+	}
 	query := access.Quotes()
 	if filters.Status != "" {
 		query = query.WhereEq("status", filters.Status)
@@ -52,7 +79,7 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	return inertia.Render("Admin/Quotes", inertia.Props{
-		"workspace": workspace, "quotes": quotes, "filter": filters.Status,
+		"workspace": workspace, "quotes": quotes, "filter": filters.Status, "counts": counts,
 	})
 }
 

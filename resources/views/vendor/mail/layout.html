@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="dark">
+<meta name="supported-color-schemes" content="dark">
+<title>Bulto</title>
+{{mso `<noscript><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml></noscript>`}}
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root { color-scheme: dark; supported-color-schemes: dark; }
+body { margin: 0; padding: 0; background-color: #0a0a0a; -webkit-text-size-adjust: 100%; }
+.content h1 { margin: 0 0 16px; color: #ffffff; font-size: 26px; font-weight: 600; line-height: 1.25; letter-spacing: -0.025em; }
+.content h2 { margin: 32px 0 12px; color: #ffffff; font-size: 18px; font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; }
+.content h3 { margin: 24px 0 8px; color: #ffffff; font-size: 16px; font-weight: 600; line-height: 1.4; }
+.content p { margin: 0 0 16px; }
+.content a { color: #34d399; text-decoration: underline; }
+.fine-print a { color: #a3a3a3; text-decoration: underline; }
+.content strong, .content b { color: #ffffff; font-weight: 600; }
+.content ul, .content ol { margin: 0 0 16px; padding-left: 24px; }
+.content li { margin: 0 0 4px; }
+.content code { background-color: #0a0a0a; border: 1px solid #262626; border-radius: 6px; padding: 2px 6px; color: #e5e5e5; font-family: 'Geist Mono', ui-monospace, Menlo, monospace; font-size: 13px; }
+.content .table table { width: 100%; border-collapse: collapse; margin: 0 0 16px; }
+.content .table th { border-bottom: 1px solid #262626; padding: 8px 12px 8px 0; color: #737373; font-size: 13px; font-weight: 500; text-align: left; }
+.content .table td { border-bottom: 1px solid #262626; padding: 10px 12px 10px 0; color: #e5e5e5; text-align: left; font-variant-numeric: tabular-nums; }
+@media only screen and (max-width: 600px) {
+.inner { width: 100% !important; }
+.outer-cell { padding: 32px 16px !important; }
+.card-cell { padding: 28px 22px !important; }
+.content h1 { font-size: 23px !important; }
+}
+</style>
+{{block "head" .}}{{end}}
+</head>
+<body style="margin: 0; padding: 0; background-color: #0a0a0a;">
+{{if not isText}}<div style="display: none; max-height: 0; overflow: hidden; opacity: 0; color: #0a0a0a; font-size: 1px; line-height: 1px;">{{block "preheader" .}}{{end}}</div>{{end}}
+<table class="wrapper" width="100%" cellpadding="0" cellspacing="0" role="presentation" bgcolor="#0a0a0a" style="background-color: #0a0a0a;">
+<tr>
+<td class="outer-cell" align="center" style="padding: 48px 24px;">
+<table class="inner" width="560" cellpadding="0" cellspacing="0" role="presentation" style="width: 560px; max-width: 100%; font-family: Geist, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; text-align: left;">
+{{block "header" .}}{{template "mail::header"}}{{end}}
+<tr>
+<td class="card-cell" bgcolor="#171717" style="padding: 36px 32px; background-color: #171717; background-image: linear-gradient(180deg, #1c1c1c, #161616); border: 1px solid #262626; border-radius: 16px;">
+<table width="100%" cellpadding="0" cellspacing="0" role="presentation">
+<tr>
+<td class="content" style="color: #d4d4d4; font-size: 15px; line-height: 1.65;">
+{{template "content" .}}
+</td>
+</tr>
+{{if false}}{{block "subcopy" .}}{{end}}{{end}}
+{{with render "subcopy" .}}
+<tr>
+<td class="fine-print" style="padding-top: 20px; border-top: 1px solid #262626; color: #737373; font-size: 13px; line-height: 1.6;">
+{{.}}
+</td>
+</tr>
+{{end}}
+</table>
+</td>
+</tr>
+<tr>
+<td class="fine-print" align="center" style="padding: 28px 8px 0; color: #737373; font-size: 12px; line-height: 1.6; text-align: center;">
+{{block "footer" .}}{{template "mail::footer" "© Bulto."}}{{end}}
+</td>
+</tr>
+</table>
+</td>
+</tr>
+</table>
+</body>
+</html>

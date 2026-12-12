@@ -1,0 +1,16 @@
+{{if isText}}
+<p><a href="{{config.App.URL}}">Bulto</a></p>
+{{else}}
+<tr>
+<td class="header" style="padding: 0 0 24px;">
+<a href="{{config.App.URL}}" style="text-decoration: none;">
+<table cellpadding="0" cellspacing="0" role="presentation">
+<tr>
+<td style="padding-right: 10px; vertical-align: middle;"><img src="{{url "/icon-192.png"}}" alt="" width="32" height="32" style="display: block; width: 32px; height: 32px; border: 0; border-radius: 9px;"></td>
+<td style="vertical-align: middle; color: #ffffff; font-size: 17px; font-weight: 600; letter-spacing: -0.01em;">Bulto</td>
+</tr>
+</table>
+</a>
+</td>
+</tr>
+{{end}}

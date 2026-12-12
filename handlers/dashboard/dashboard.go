@@ -76,7 +76,7 @@ func Show(r *web.Request) *web.Response {
 	activityStart := tomorrow.AddDate(0, 0, -7*activityWeeks)
 
 	metrics := intent.NewMetrics(workspace.ID, linkIDs, access.Quotes)
-	quotes, err := metrics.QuoteRows(r, intent.Range{
+	quotes, err := metrics.QuoteDashboardRows(r, intent.Range{
 		Start: earliest(previousSeriesStart, activityStart), End: tomorrow,
 	})
 	if err != nil {

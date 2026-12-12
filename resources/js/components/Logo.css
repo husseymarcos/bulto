@@ -1,50 +1,42 @@
 @media (prefers-reduced-motion: no-preference) {
     .dragon-flight {
-        animation: dragon-glide 4s ease-in-out infinite;
+        transform-origin: 242px 330px;
+        animation: dragon-glide 1.55s ease-in-out infinite;
     }
 
     .dragon-near,
     .dragon-far {
         transform-origin: 218px 335px;
-        animation: dragon-beat 4s ease-in-out infinite;
+        animation: dragon-beat 1.55s ease-in-out infinite;
     }
 
     .dragon-far {
-        --stroke: 17deg;
+        --fold: 0.68;
+        --sweep: 7deg;
     }
 
     .dragon-near {
-        --stroke: 20deg;
+        --fold: 0.56;
+        --sweep: 11deg;
     }
 }
 
 @keyframes dragon-beat {
     0%,
     100% {
-        transform: rotate(0);
+        transform: skewX(0deg) scaleY(1);
     }
-    22%,
-    54% {
-        transform: rotate(var(--stroke)) scaleY(0.9);
-    }
-    39%,
-    74% {
-        transform: rotate(-5deg);
+    43% {
+        transform: skewX(calc(-1 * var(--sweep))) scaleY(var(--fold));
     }
 }
 
 @keyframes dragon-glide {
     0%,
     100% {
-        transform: translateY(3%);
+        transform: translateY(2%) rotate(-1deg);
     }
-    30% {
-        transform: translateY(-2%);
-    }
-    46% {
-        transform: translateY(1%);
-    }
-    63% {
-        transform: translateY(-4%);
+    55% {
+        transform: translateY(-2%) rotate(1deg);
     }
 }

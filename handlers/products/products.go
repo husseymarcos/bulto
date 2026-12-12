@@ -59,6 +59,13 @@ func (f *tierForm) Rules() validation.Rules {
 	)
 }
 
+// productRow is one index row: the product plus the URL of its first
+// photo's thumbnail (nil when it has none), used by the grid view.
+type productRow struct {
+	models.Product
+	ThumbURL *string `json:"thumb_url"`
+}
+
 func Index(r *web.Request) *web.Response {
 	access, err := admin.Resolve(r)
 	if err != nil {
@@ -73,7 +80,18 @@ func Index(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	return inertia.Render("Admin/Products", inertia.Props{"workspace": workspace, "products": products})
+	ids := make([]int64, 0, len(products.Items()))
+	for _, product := range products.Items() {
+		ids = append(ids, product.ID)
+	}
+	thumbs, err := images.FirstThumbs(r, access, ids)
+	if err != nil {
+		return web.Fail(err)
+	}
+	rows := products.Map(func(product models.Product) productRow {
+		return productRow{Product: product, ThumbURL: thumbs[product.ID]}
+	})
+	return inertia.Render("Admin/Products", inertia.Props{"workspace": workspace, "products": rows})
 }
 
 func Create(r *web.Request) *web.Response {

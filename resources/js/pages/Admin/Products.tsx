@@ -1,5 +1,6 @@
 import { Link } from '@inertiajs/react';
-import { Boxes, Plus, Upload } from 'lucide-react';
+import { Boxes, LayoutGrid, List, Package, Plus, Upload } from 'lucide-react';
+import { useState } from 'react';
 import { AdminShell, EmptyState, Pagination, adminUrl, type Page, type Workspace } from '../../components/Admin';
 import { buttonClass } from '../../components/ui';
 
@@ -16,10 +17,119 @@ type ProductRow = {
     category?: { name: string };
     active: boolean;
     stock_status: keyof typeof stockLabels;
+    thumb_url: string | null;
 };
+
+type ViewMode = 'compacta' | 'grilla';
+
+const viewKey = 'bulto.products.view';
+
+function readView(): ViewMode {
+    try {
+        return typeof localStorage !== 'undefined' && localStorage.getItem(viewKey) === 'grilla'
+            ? 'grilla'
+            : 'compacta';
+    } catch {
+        return 'compacta';
+    }
+}
+
+function ViewToggle({ view, onChange }: { view: ViewMode; onChange: (view: ViewMode) => void }) {
+    const options: { value: ViewMode; label: string; icon: typeof List }[] = [
+        { value: 'compacta', label: 'Compacta', icon: List },
+        { value: 'grilla', label: 'Grilla', icon: LayoutGrid },
+    ];
+    return (
+        <div className="mb-4 flex justify-end" role="group" aria-label="Vista de productos">
+            <div className="gloss-inset flex gap-1 rounded-lg p-1">
+                {options.map((option) => {
+                    const Icon = option.icon;
+                    const active = view === option.value;
+                    return (
+                        <button
+                            key={option.value}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => onChange(option.value)}
+                            className={`flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm transition ${
+                                active ? 'gloss-raised text-white' : 'text-neutral-400 hover:text-white'
+                            }`}
+                        >
+                            <Icon className="size-4" aria-hidden />
+                            {option.label}
+                        </button>
+                    );
+                })}
+            </div>
+        </div>
+    );
+}
+
+function ProductCard({ product, url }: { product: ProductRow; url: string }) {
+    return (
+        <li>
+            <Link
+                href={`${url}/${product.id}/edit`}
+                aria-label={`Editar ${product.name}`}
+                className="gloss group grid h-full content-start gap-2.5 rounded-xl p-2 transition hover:brightness-125"
+            >
+                <span className="relative block">
+                    {product.thumb_url ? (
+                        <span className="gloss-inset relative block aspect-square w-full overflow-hidden rounded-lg">
+                            <img
+                                src={product.thumb_url}
+                                alt=""
+                                loading="lazy"
+                                className="absolute inset-0 size-full object-cover"
+                            />
+                        </span>
+                    ) : (
+                        <span
+                            className="gloss-inset grid aspect-square w-full place-items-center rounded-lg"
+                            aria-hidden
+                        >
+                            <span className="grid justify-items-center gap-1.5">
+                                <Package className="size-10 text-neutral-600" strokeWidth={1.4} />
+                                <span className="text-xs text-neutral-500">Sin foto</span>
+                            </span>
+                        </span>
+                    )}
+                    <span
+                        className={`absolute top-2 left-2 rounded-md px-2 py-1 text-[11px] font-medium ${
+                            product.active
+                                ? 'bg-emerald-400 text-emerald-950'
+                                : 'bg-neutral-950/85 text-neutral-200 backdrop-blur'
+                        }`}
+                    >
+                        {product.active ? 'Activo' : 'Inactivo'}
+                    </span>
+                </span>
+                <span className="grid gap-1 px-1 pb-1">
+                    <span className="line-clamp-2 min-h-10 text-sm leading-5 font-medium text-white">
+                        {product.name}
+                    </span>
+                    <span className="text-xs text-neutral-500">{product.sku}</span>
+                    <span className="truncate text-xs text-neutral-400">
+                        {product.category?.name ?? 'Sin categoría'}
+                    </span>
+                    <span className="text-xs text-neutral-400">{stockLabels[product.stock_status]}</span>
+                </span>
+            </Link>
+        </li>
+    );
+}
 
 export default function Products({ workspace, products }: { workspace: Workspace; products: Page<ProductRow> }) {
     const url = adminUrl(workspace, 'products');
+    const [view, setView] = useState<ViewMode>(readView);
+    const changeView = (next: ViewMode) => {
+        setView(next);
+        try {
+            localStorage.setItem(viewKey, next);
+        } catch {
+            // Storage may be unavailable; the toggle still works for this visit.
+        }
+    };
     return (
         <AdminShell
             workspace={workspace}
@@ -32,39 +142,53 @@ export default function Products({ workspace, products }: { workspace: Workspace
             }
         >
             {products.data.length > 0 ? (
-                <div className="admin-table-wrap">
-                    <table className="admin-table">
-                        <thead>
-                            <tr>
-                                <th>Producto</th>
-                                <th>Categoría</th>
-                                <th>Stock</th>
-                                <th>Estado</th>
-                                <th>
-                                    <span className="sr-only">Acción</span>
-                                </th>
-                            </tr>
-                        </thead>
-                        <tbody>
+                <>
+                    <ViewToggle view={view} onChange={changeView} />
+                    {view === 'grilla' ? (
+                        <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
                             {products.data.map((product) => (
-                                <tr key={product.id}>
-                                    <th scope="row">
-                                        <strong>{product.name}</strong>
-                                        <small>{product.sku}</small>
-                                    </th>
-                                    <td>{product.category?.name ?? 'Sin categoría'}</td>
-                                    <td>{stockLabels[product.stock_status]}</td>
-                                    <td>{product.active ? 'Activo' : 'Inactivo'}</td>
-                                    <td>
-                                        <Link href={`${url}/${product.id}/edit`} aria-label={`Editar ${product.name}`}>
-                                            Editar
-                                        </Link>
-                                    </td>
-                                </tr>
+                                <ProductCard key={product.id} product={product} url={url} />
                             ))}
-                        </tbody>
-                    </table>
-                </div>
+                        </ul>
+                    ) : (
+                        <div className="admin-table-wrap">
+                            <table className="admin-table">
+                                <thead>
+                                    <tr>
+                                        <th>Producto</th>
+                                        <th>Categoría</th>
+                                        <th>Stock</th>
+                                        <th>Estado</th>
+                                        <th>
+                                            <span className="sr-only">Acción</span>
+                                        </th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {products.data.map((product) => (
+                                        <tr key={product.id}>
+                                            <th scope="row">
+                                                <strong>{product.name}</strong>
+                                                <small>{product.sku}</small>
+                                            </th>
+                                            <td>{product.category?.name ?? 'Sin categoría'}</td>
+                                            <td>{stockLabels[product.stock_status]}</td>
+                                            <td>{product.active ? 'Activo' : 'Inactivo'}</td>
+                                            <td>
+                                                <Link
+                                                    href={`${url}/${product.id}/edit`}
+                                                    aria-label={`Editar ${product.name}`}
+                                                >
+                                                    Editar
+                                                </Link>
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
+                </>
             ) : (
                 <EmptyState
                     icon={Boxes}

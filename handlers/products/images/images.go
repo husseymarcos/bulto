@@ -115,6 +115,34 @@ func Destroy(r *web.Request) *web.Response {
 		With("status", "Foto eliminada.")
 }
 
+// FirstThumbs resolves the public URL of each product's first photo
+// (lowest sort order), preferring its generated thumbnail. Products
+// without photos are absent from the result.
+func FirstThumbs(r *web.Request, access admin.Access, productIDs []int64) (map[int64]*string, error) {
+	thumbs := make(map[int64]*string, len(productIDs))
+	if len(productIDs) == 0 {
+		return thumbs, nil
+	}
+	rows, err := admin.Scoped[models.ProductImage](access).WhereIn("product_id", productIDs).
+		OrderBy("sort_order").OrderBy("id").Limit(1).LimitPer("product_id").Get(r)
+	if err != nil {
+		return nil, err
+	}
+	disk := storage.Use("public")
+	for _, row := range rows {
+		path := row.StoragePath
+		if row.ThumbPath != nil && *row.ThumbPath != "" {
+			path = *row.ThumbPath
+		}
+		url, err := disk.URL(r, path)
+		if err != nil {
+			return nil, err
+		}
+		thumbs[row.ProductID] = &url
+	}
+	return thumbs, nil
+}
+
 // View is the editor-ready shape of one product image.
 type View struct {
 	ID       int64  `json:"id"`

@@ -5,11 +5,13 @@ import (
 	"math"
 	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
 	"go.laravel.com/queuetest"
+	"go.laravel.com/storage"
 	"go.laravel.com/webtest"
 
 	"app/database/factories"
@@ -243,6 +245,59 @@ func TestAdminCatalogDeniesRepsAndCrossWorkspaceReferences(t *testing.T) {
 		"category_id": otherCategory.ID, "sku": "X", "name": "X", "stock_status": "in_stock", "active": true,
 		"tiers": []map[string]any{{"label": "Unidad", "units_per_pack": 1, "min_packs": 1}},
 	}).AssertUnprocessable().AssertInvalid("category_id")
+}
+
+func TestAdminProductIndexCarriesFirstThumbnail(t *testing.T) {
+	client, workspace, base := adminCatalog(t)
+	ctx := client.Context()
+	makeProduct := func(sku, name string) models.Product {
+		t.Helper()
+		product := models.Product{
+			WorkspaceID: workspace.ID, SKU: sku, Name: name,
+			StockStatus: models.InStock, Active: true,
+		}
+		if err := model.Create(ctx, &product); err != nil {
+			t.Fatal(err)
+		}
+		return product
+	}
+	makeImage := func(productID int64, storagePath string, thumbPath *string, sortOrder int64) {
+		t.Helper()
+		image := models.ProductImage{
+			WorkspaceID: workspace.ID, ProductID: productID,
+			StoragePath: storagePath, ThumbPath: thumbPath, SortOrder: sortOrder,
+		}
+		if err := model.Create(ctx, &image); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	makeProduct("SIN-FOTO", "Aaa sin foto")
+	thumb := "products/first-thumb.webp"
+	withThumb := makeProduct("CON-MINIATURA", "Bbb con miniatura")
+	makeImage(withThumb.ID, "products/late.jpg", nil, 5)
+	makeImage(withThumb.ID, "products/first.jpg", &thumb, 1)
+	withoutThumb := makeProduct("SIN-MINIATURA", "Ccc sin miniatura")
+	makeImage(withoutThumb.ID, "products/only.jpg", nil, 0)
+
+	// The handler resolves URLs against the test request's host, while a
+	// bare context falls back to the app URL; compare on the request host.
+	thumbURL, err := storage.Use("public").URL(ctx, thumb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	onlyURL, err := storage.Use("public").URL(ctx, "products/only.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	onTestHost := func(raw string) string {
+		return "http://example.com" + raw[strings.Index(raw, "/storage/"):]
+	}
+	thumbURL, onlyURL = onTestHost(thumbURL), onTestHost(onlyURL)
+	client.Get(base+"/products").AssertInertia("Admin/Products").
+		AssertProp("products.data.0.thumb_url", nil).
+		AssertProp("products.data.1.thumb_url", thumbURL).
+		AssertProp("products.data.2.thumb_url", onlyURL)
 }
 
 func TestAdminCreatesProductWithOptionalImage(t *testing.T) {

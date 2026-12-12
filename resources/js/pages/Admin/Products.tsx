@@ -1,5 +1,6 @@
 import { Link } from '@inertiajs/react';
-import { AdminShell, Pagination, adminUrl, type Page, type Workspace } from '../../components/Admin';
+import { Boxes, Plus, Upload } from 'lucide-react';
+import { AdminShell, EmptyState, Pagination, adminUrl, type Page, type Workspace } from '../../components/Admin';
 import { buttonClass } from '../../components/ui';
 
 export const stockLabels = {
@@ -65,7 +66,23 @@ export default function Products({ workspace, products }: { workspace: Workspace
                     </table>
                 </div>
             ) : (
-                <p className="admin-empty">No hay productos en esta página.</p>
+                <EmptyState
+                    icon={Boxes}
+                    title="Todavía no cargaste productos"
+                    actions={
+                        <>
+                            <Link className={buttonClass('primary')} href={`${url}/create`}>
+                                <Plus className="size-4" /> Nuevo producto
+                            </Link>
+                            <Link className={buttonClass('secondary')} href={adminUrl(workspace, 'imports')}>
+                                <Upload className="size-4" /> Importar planilla
+                            </Link>
+                        </>
+                    }
+                >
+                    Sumá tu primer producto con sus presentaciones (unidad, caja y bulto) o traé el catálogo entero
+                    desde una planilla.
+                </EmptyState>
             )}
             <Pagination page={products} />
         </AdminShell>

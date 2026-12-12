@@ -1,5 +1,6 @@
 import { Link } from '@inertiajs/react';
-import { AdminShell, adminUrl, type Workspace } from '../../components/Admin';
+import { Building2 } from 'lucide-react';
+import { AdminShell, EmptyState, adminUrl, type Workspace } from '../../components/Admin';
 
 type Membership = { role: 'admin' | 'rep'; workspace: Workspace };
 
@@ -8,7 +9,9 @@ export default function Workspaces({ memberships }: { memberships?: Membership[]
     return (
         <AdminShell title="Empresas">
             {rows.length === 0 ? (
-                <p className="admin-empty">Todavía no formás parte de ninguna empresa.</p>
+                <EmptyState icon={Building2} title="Todavía no formás parte de ninguna empresa">
+                    Cuando un administrador te invite a su empresa, vas a verla acá.
+                </EmptyState>
             ) : (
                 <ul className="admin-register">
                     {rows.map(({ role, workspace }) => (

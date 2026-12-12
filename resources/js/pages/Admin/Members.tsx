@@ -2,12 +2,14 @@ import { Form, Link } from '@inertiajs/react';
 import {
     AdminShell,
     DeleteRecord,
+    EmptyState,
     Field,
     Pagination,
     adminUrl,
     type Page,
     type Workspace,
 } from '../../components/Admin';
+import { Users } from 'lucide-react';
 import { Button, Select, TextInput } from '../../components/ui';
 
 type Member = {
@@ -58,7 +60,9 @@ export default function Members({
                                 ))}
                             </ul>
                         ) : (
-                            <p className="admin-empty">No hay miembros en esta página.</p>
+                            <EmptyState icon={Users} title="Todavía no hay miembros">
+                                Sumá a tus vendedores: cada uno tiene sus propios enlaces y ve solo sus pedidos.
+                            </EmptyState>
                         )}
                         <Pagination page={members} />
                     </div>

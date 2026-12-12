@@ -77,6 +77,36 @@
     .admin-empty {
         @apply py-4;
     }
+    .admin-empty-state {
+        @apply relative isolate flex min-h-80 flex-col items-center justify-center px-4 py-12 text-center;
+        animation: admin-empty-rise 260ms cubic-bezier(0.23, 1, 0.32, 1) both;
+    }
+    /* As the page's only content it fills the panel, sitting slightly above center. */
+    .admin-main > .admin-empty-state {
+        @apply min-h-[calc(100svh-10rem)] pb-24;
+    }
+    /* A faint dot grid that fades out around the icon, so the empty area reads as a place, not a gap. */
+    .admin-empty-state::before {
+        @apply absolute inset-0 -z-10 content-[''];
+        background-image: radial-gradient(rgb(255 255 255 / 0.07) 1px, transparent 1px);
+        background-size: 20px 20px;
+        mask-image: radial-gradient(ellipse 340px 220px at 50% 40%, #000 20%, transparent 75%);
+    }
+    .admin-empty-state-icon {
+        @apply relative mb-5 grid size-14 place-items-center rounded-[14px] text-neutral-200;
+    }
+    .admin-empty-state-badge {
+        @apply absolute -right-1.5 -bottom-1.5 grid size-[22px] place-items-center rounded-full bg-emerald-400 text-emerald-950 shadow-[0_0_0_3px_#141414];
+    }
+    .admin-main .admin-empty-state h2 {
+        @apply text-[17px] tracking-tight;
+    }
+    .admin-empty-state p {
+        @apply mt-2 max-w-[26rem] text-sm/relaxed text-pretty text-neutral-400;
+    }
+    .admin-empty-state-actions {
+        @apply mt-6 flex flex-wrap justify-center gap-2;
+    }
 
     .admin-table-wrap {
         @apply gloss overflow-x-auto rounded-xl bg-neutral-900;
@@ -707,6 +737,19 @@
     .landing-tilt,
     .landing-rays,
     .landing-horizon {
+        animation: none;
+    }
+}
+
+@keyframes admin-empty-rise {
+    from {
+        opacity: 0;
+        transform: translateY(6px);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .admin-empty-state {
         animation: none;
     }
 }

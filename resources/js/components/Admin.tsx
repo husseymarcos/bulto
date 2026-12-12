@@ -386,6 +386,32 @@ export function Field({
     );
 }
 
+export function EmptyState({
+    icon: Icon,
+    title,
+    children,
+    actions,
+}: {
+    icon: LucideIcon;
+    title: string;
+    children: ReactNode;
+    actions?: ReactNode;
+}) {
+    return (
+        <div className="admin-empty-state">
+            <span className="admin-empty-state-icon gloss-raised" aria-hidden>
+                <Icon className="size-6" strokeWidth={1.75} />
+                <span className="admin-empty-state-badge">
+                    <Plus className="size-3.5" strokeWidth={2.5} />
+                </span>
+            </span>
+            <h2>{title}</h2>
+            <p>{children}</p>
+            {actions && <div className="admin-empty-state-actions">{actions}</div>}
+        </div>
+    );
+}
+
 export function Pagination({ page }: { page: Page<unknown> }) {
     return (
         (page.prev_page_url || page.next_page_url) && (

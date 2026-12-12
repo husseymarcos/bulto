@@ -1,5 +1,6 @@
 import { Form, Link } from '@inertiajs/react';
-import { AdminShell, DeleteRecord, Field, adminUrl, type Workspace } from '../../components/Admin';
+import { FolderTree } from 'lucide-react';
+import { AdminShell, DeleteRecord, EmptyState, Field, adminUrl, type Workspace } from '../../components/Admin';
 import { Button, TextInput } from '../../components/ui';
 
 type Category = { id: number; name: string; slug: string };
@@ -38,7 +39,10 @@ export default function Categories({
                             ))}
                         </ul>
                     ) : (
-                        <p className="admin-empty">Todavía no hay categorías.</p>
+                        <EmptyState icon={FolderTree} title="Sin categorías todavía">
+                            Agrupá productos (Almacén, Limpieza, Bebidas) para que tus compradores encuentren todo más
+                            rápido. Creá la primera con el formulario.
+                        </EmptyState>
                     ))}
                 <Form
                     key={category?.id ?? 'new'}

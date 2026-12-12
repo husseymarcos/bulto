@@ -36,6 +36,8 @@ func TestNewAccountsVerifyTheirEmailBeforeUsingTheAdmin(t *testing.T) {
 	dashboard := fmt.Sprintf("/admin/%d", member.WorkspaceID)
 
 	client.Get(dashboard).AssertRedirect("/email/verify")
+	// The registration redirect lands here, so this is the page verification returns to.
+	client.Get("/bienvenida/empresa").AssertRedirect("/email/verify")
 	client.Get("/email/verify").AssertOK().AssertInertia("Auth/VerifyEmail").AssertProp("email", "ana@example.com")
 
 	emails.AssertQueued(func(m mails.VerifyEmail, email mail.QueuedEmail) bool {
@@ -45,7 +47,8 @@ func TestNewAccountsVerifyTheirEmailBeforeUsingTheAdmin(t *testing.T) {
 			strings.Contains(email.HTML, "/icon-192.png") && !strings.Contains(email.HTML, "Laravel") && m.Name == "Ana"
 	})
 
-	client.Get(verificationPath(t, emails)).AssertRedirect(dashboard)
+	client.Get(verificationPath(t, emails)).AssertRedirect("/bienvenida/empresa")
+	client.Get("/bienvenida/empresa").AssertOK().AssertInertia("Onboarding/Company")
 	client.Get(dashboard).AssertOK().AssertInertia("Admin/Dashboard")
 	client.Get("/email/verify").AssertRedirect("/admin")
 }

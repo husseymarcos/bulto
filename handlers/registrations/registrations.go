@@ -39,8 +39,9 @@ func Create(r *web.Request) *web.Response {
 	return inertia.Render("Auth/Register", inertia.Props{})
 }
 
-// Store opens an account together with its first workspace, so a new
-// wholesaler lands on a dashboard they administer instead of an empty list.
+// Store opens an account together with its first workspace and sends the
+// new wholesaler into the setup wizard, which waits behind email
+// verification and is where the verification link brings them back to.
 func Store(r *web.Request) *web.Response {
 	form, err := r.Validate[SignUp]()
 	if err != nil {
@@ -53,12 +54,11 @@ func Store(r *web.Request) *web.Response {
 	}
 
 	user := models.User{Name: form.Name, Email: form.Email, Password: hashed}
-	var workspace models.Workspace
 	err = db.Transaction(r, func(ctx context.Context) error {
 		if err := model.Create(ctx, &user); err != nil {
 			return err
 		}
-		workspace = models.Workspace{
+		workspace := models.Workspace{
 			Name:            form.Company,
 			Slug:            slugPrefix(form.Company) + "-" + strings.ToLower(str.Random(6)),
 			DefaultCurrency: models.ARS,
@@ -83,7 +83,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	return web.RedirectRoute("admin.dashboard", "workspace", workspace.ID)
+	return web.RedirectRoute("onboarding.company")
 }
 
 func slugPrefix(company string) string {

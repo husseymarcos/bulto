@@ -157,7 +157,7 @@ func apply(ctx context.Context, access admin.Access, link *models.CatalogLink, f
 		link.PinHash = pinHash
 		link.ExpiresAt = expiresAt
 		link.Active = *form.Active
-		if err := createWithToken(ctx, link); err != nil {
+		if err := CreateWithToken(ctx, link); err != nil {
 			return err
 		}
 	} else {
@@ -263,7 +263,9 @@ func pinHashFor(ctx context.Context, form linkForm, creating bool, current *stri
 	return &hashed, true, nil
 }
 
-func createWithToken(ctx context.Context, link *models.CatalogLink) error {
+// CreateWithToken saves a new link under a fresh random token, retrying on
+// the rare collision.
+func CreateWithToken(ctx context.Context, link *models.CatalogLink) error {
 	for attempt := 0; attempt < 5; attempt++ {
 		token, err := newToken()
 		if err != nil {

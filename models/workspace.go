@@ -12,15 +12,16 @@ const (
 )
 
 type Workspace struct {
-	ID              int64     `json:"id"`
-	Name            string    `json:"name"`
-	Slug            string    `json:"slug"`
-	DefaultCurrency Currency  `json:"default_currency"`
-	WhatsappDefault *string   `json:"whatsapp_default"`
-	LogoPath        *string   `json:"logo_path"`
-	BrandColor      *string   `json:"brand_color"`
-	CreatedAt       time.Time `json:"created_at"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	ID              int64      `json:"id"`
+	Name            string     `json:"name"`
+	Slug            string     `json:"slug"`
+	DefaultCurrency Currency   `json:"default_currency"`
+	WhatsappDefault *string    `json:"whatsapp_default"`
+	LogoPath        *string    `json:"logo_path"`
+	BrandColor      *string    `json:"brand_color"`
+	OnboardedAt     *time.Time `json:"onboarded_at"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
 
 	Members      []WorkspaceMember `json:"members,omitzero" model:"has_many"`
 	Categories   []Category        `json:"categories,omitzero" model:"has_many"`

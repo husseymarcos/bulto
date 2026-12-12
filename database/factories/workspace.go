@@ -1,6 +1,8 @@
 package factories
 
 import (
+	"time"
+
 	"go.laravel.com/factory"
 
 	"app/models"
@@ -11,8 +13,14 @@ var Workspace = factory.New(func(fake *factory.Faker) models.Workspace {
 		Name:            fake.Company(),
 		Slug:            fake.Unique().Slug(),
 		DefaultCurrency: models.ARS,
+		OnboardedAt:     new(time.Now()),
 	}
 })
+
+// Onboarding leaves a workspace in the setup wizard, as a fresh sign-up is.
+func Onboarding(_ *factory.Faker, workspace *models.Workspace) {
+	workspace.OnboardedAt = nil
+}
 
 // WorkspaceMember makes an active rep in a workspace of its own.
 var WorkspaceMember = factory.New(func(fake *factory.Faker) models.WorkspaceMember {

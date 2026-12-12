@@ -26,7 +26,11 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	if len(memberships) == 1 {
-		return web.RedirectRoute("admin.dashboard", "workspace", memberships[0].WorkspaceID)
+		only := memberships[0]
+		if only.IsAdmin() && only.Workspace != nil && only.Workspace.OnboardedAt == nil {
+			return web.RedirectRoute("onboarding.company")
+		}
+		return web.RedirectRoute("admin.dashboard", "workspace", only.WorkspaceID)
 	}
 
 	workspaces := make([]models.Workspace, 0, len(memberships))
@@ -58,6 +62,12 @@ func Resolve(r *web.Request) (Access, error) {
 	if err != nil {
 		return Access{}, err
 	}
+	return For(r, workspace)
+}
+
+// For resolves the signed-in user's active membership in a workspace that
+// was found some other way than the route, such as the setup wizard's.
+func For(r *web.Request, workspace models.Workspace) (Access, error) {
 	user := models.CurrentUser(r)
 	if user == nil {
 		return Access{}, auth.Deny("Iniciá sesión para continuar.")

@@ -19,6 +19,11 @@ import (
 	"app/handlers/imports"
 	"app/handlers/links"
 	"app/handlers/members"
+	"app/handlers/onboarding"
+	"app/handlers/onboarding/company"
+	"app/handlers/onboarding/completion"
+	"app/handlers/onboarding/link"
+	"app/handlers/onboarding/product"
 	"app/handlers/pricelists"
 	"app/handlers/pricelists/prices"
 	"app/handlers/products"
@@ -55,6 +60,14 @@ func Web(route *routing.Router, cfg *config.Config) {
 	route.Middleware(auth.Authenticate{}, auth.RequireVerifiedEmail{}).Group(func(route *routing.Router) {
 		route.Get("/admin", admin.Index).Name("dashboard")
 		route.Get("/admin/ui", designsystem.Show).Name("design-system")
+
+		route.Get("/bienvenida", onboarding.Show).Name("onboarding")
+		route.Get("/bienvenida/empresa", company.Edit).Name("onboarding.company")
+		route.Put("/bienvenida/empresa", company.Update)
+		route.Get("/bienvenida/producto", product.Create).Name("onboarding.product")
+		route.Post("/bienvenida/producto", product.Store)
+		route.Get("/bienvenida/enlace", link.Show).Name("onboarding.link")
+		route.Post("/bienvenida/listo", completion.Store).Name("onboarding.completion")
 
 		manage := route.Prefix("/admin/{workspace}").Name("admin.")
 		manage.Get("", dashboard.Show).Name("dashboard")

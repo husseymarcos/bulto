@@ -1,7 +1,6 @@
 package feature_test
 
 import (
-	"fmt"
 	"testing"
 
 	"go.laravel.com/db"
@@ -68,6 +67,9 @@ func TestRegistrationOpensAnAccountWithItsOwnWorkspace(t *testing.T) {
 	if member.Role != models.RoleAdmin || !member.Active || member.Workspace.Name != "Distribuidora Ñandú" {
 		t.Fatalf("membership = %+v", member)
 	}
-	response.AssertRedirect(fmt.Sprintf("/admin/%d", member.WorkspaceID))
+	response.AssertRedirect("/bienvenida/empresa")
+	if member.Workspace.OnboardedAt != nil {
+		t.Fatal("a new workspace should start in the setup wizard")
+	}
 	client.AssertDatabaseCount("workspaces", 1).AssertDatabaseHas("users", db.Values{"name": "Ana"})
 }

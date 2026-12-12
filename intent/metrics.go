@@ -2,6 +2,7 @@ package intent
 
 import (
 	"context"
+	"encoding/json"
 	"sort"
 	"strings"
 	"time"
@@ -114,13 +115,19 @@ type Counts struct {
 	Sessions     int64
 }
 
-func (m Metrics) Counts(ctx context.Context, rng Range) (Counts, error) {
-	type eventCount struct {
-		EventType string
-		Total     int64
-	}
-	rows, err := db.Table("catalog_events").
+type eventTypeLinkCount struct {
+	EventType     string
+	CatalogLinkID int64
+	Total         int64
+}
+
+// eventTypeLinkCounts counts open, view, and search events per type and
+// link in one grouped scan, so a page that needs both the totals and the
+// per-link opens does not scan the event range twice.
+func (m Metrics) eventTypeLinkCounts(ctx context.Context, rng Range) ([]eventTypeLinkCount, error) {
+	return db.Table("catalog_events").
 		Select("event_type").
+		Select("catalog_link_id").
 		SelectRaw("count(*) as total").
 		WhereEq("workspace_id", m.workspaceID).
 		WhereIn("catalog_link_id", m.linkIDs).
@@ -129,8 +136,12 @@ func (m Metrics) Counts(ctx context.Context, rng Range) (Counts, error) {
 		}).
 		WhereGe("occurred_at", rng.Start).
 		WhereLt("occurred_at", rng.End).
-		GroupBy("event_type").
-		Get[eventCount](ctx)
+		GroupBy("event_type", "catalog_link_id").
+		Get[eventTypeLinkCount](ctx)
+}
+
+func (m Metrics) Counts(ctx context.Context, rng Range) (Counts, error) {
+	rows, err := m.eventTypeLinkCounts(ctx, rng)
 	if err != nil {
 		return Counts{}, err
 	}
@@ -138,11 +149,11 @@ func (m Metrics) Counts(ctx context.Context, rng Range) (Counts, error) {
 	for _, row := range rows {
 		switch models.EventType(row.EventType) {
 		case models.EventLinkOpen:
-			counts.Opens = row.Total
+			counts.Opens += row.Total
 		case models.EventProductView:
-			counts.ProductViews = row.Total
+			counts.ProductViews += row.Total
 		case models.EventSearch:
-			counts.Searches = row.Total
+			counts.Searches += row.Total
 		}
 	}
 	counts.Sessions, err = m.Sessions(ctx, rng)
@@ -150,6 +161,34 @@ func (m Metrics) Counts(ctx context.Context, rng Range) (Counts, error) {
 		return Counts{}, err
 	}
 	return counts, nil
+}
+
+// CountsAndOpensByLink answers Counts and OpensByLink from a single
+// grouped event scan (plus the distinct-sessions scan Counts needs), for
+// pages that render both.
+func (m Metrics) CountsAndOpensByLink(ctx context.Context, rng Range) (Counts, map[int64]int64, error) {
+	rows, err := m.eventTypeLinkCounts(ctx, rng)
+	if err != nil {
+		return Counts{}, nil, err
+	}
+	var counts Counts
+	opensByLink := map[int64]int64{}
+	for _, row := range rows {
+		switch models.EventType(row.EventType) {
+		case models.EventLinkOpen:
+			counts.Opens += row.Total
+			opensByLink[row.CatalogLinkID] += row.Total
+		case models.EventProductView:
+			counts.ProductViews += row.Total
+		case models.EventSearch:
+			counts.Searches += row.Total
+		}
+	}
+	counts.Sessions, err = m.Sessions(ctx, rng)
+	if err != nil {
+		return Counts{}, nil, err
+	}
+	return counts, opensByLink, nil
 }
 
 // Sessions counts distinct buyer session hashes in a range.
@@ -160,26 +199,15 @@ func (m Metrics) Sessions(ctx context.Context, rng Range) (int64, error) {
 
 // OpensByLink counts link_open events per link in a range.
 func (m Metrics) OpensByLink(ctx context.Context, rng Range) (map[int64]int64, error) {
-	type groupedCount struct {
-		ID    int64
-		Total int64
-	}
-	rows, err := db.Table("catalog_events").
-		SelectRaw("catalog_link_id as id").
-		SelectRaw("count(*) as total").
-		WhereEq("workspace_id", m.workspaceID).
-		WhereIn("catalog_link_id", m.linkIDs).
-		WhereEq("event_type", string(models.EventLinkOpen)).
-		WhereGe("occurred_at", rng.Start).
-		WhereLt("occurred_at", rng.End).
-		GroupBy("catalog_link_id").
-		Get[groupedCount](ctx)
+	rows, err := m.eventTypeLinkCounts(ctx, rng)
 	if err != nil {
 		return nil, err
 	}
 	out := map[int64]int64{}
 	for _, row := range rows {
-		out[row.ID] = row.Total
+		if models.EventType(row.EventType) == models.EventLinkOpen {
+			out[row.CatalogLinkID] += row.Total
+		}
 	}
 	return out, nil
 }
@@ -243,12 +271,22 @@ func (m Metrics) ProductActivity(ctx context.Context, rng Range, productQuotes m
 	if len(ids) == 0 {
 		return []ProductActivity{}, nil
 	}
+	// Only the columns the activity list renders, so wide product rows
+	// (descriptions) never cross the wire just to be summarized.
+	type productLite struct {
+		ID          int64
+		SKU         string
+		Name        string
+		StockStatus string
+	}
 	products, err := model.Query[models.Product]().
-		WhereEq("workspace_id", m.workspaceID).WhereIn("id", ids).Get(ctx)
+		WhereEq("workspace_id", m.workspaceID).WhereIn("id", ids).
+		Select("id", "sku", "name", "stock_status").
+		Get[productLite](ctx)
 	if err != nil {
 		return nil, err
 	}
-	byID := map[int64]models.Product{}
+	byID := map[int64]productLite{}
 	for _, product := range products {
 		byID[product.ID] = product
 	}
@@ -260,7 +298,7 @@ func (m Metrics) ProductActivity(ctx context.Context, rng Range, productQuotes m
 		}
 		stats = append(stats, ProductActivity{
 			ProductID: id, SKU: product.SKU, Name: product.Name,
-			StockStatus: string(product.StockStatus), Views: views[id], Quotes: productQuotes[id],
+			StockStatus: product.StockStatus, Views: views[id], Quotes: productQuotes[id],
 		})
 	}
 	sort.Slice(stats, func(i, j int) bool {
@@ -309,21 +347,45 @@ type QuoteStats struct {
 }
 
 func (m Metrics) Quotes(ctx context.Context, rng Range) (QuoteStats, error) {
-	rows, err := m.QuoteRows(ctx, rng)
-	if err != nil {
-		return QuoteStats{}, err
-	}
 	stats := QuoteStats{
-		Total:     int64(len(rows)),
 		ByLink:    map[int64]int64{},
 		ByRep:     map[int64]int64{},
 		ByProduct: map[int64]int64{},
 	}
-	for _, quote := range rows {
-		stats.ByLink[quote.CatalogLinkID]++
-		stats.ByRep[quote.RepMemberID]++
-		seen := map[int64]bool{}
-		for _, item := range quote.Items.V {
+	// Read only the columns the tallies need: full quote rows also carry
+	// buyer fields and timestamps the counts never look at. The scan
+	// still starts from the caller's visible-quote builder, so the
+	// workspace and admin/rep scope applies unchanged. Item snapshots
+	// decode into a product-only shape, since the other snapshot fields
+	// (names, prices) are irrelevant to counting.
+	type quoteRow struct {
+		CatalogLinkID int64
+		RepMemberID   int64
+		ItemsJSON     string `db:"items_json"`
+	}
+	type quoteItemRef struct {
+		ProductID int64 `json:"product_id"`
+	}
+	rows, err := m.quotes().
+		WhereIn("catalog_link_id", m.linkIDs).
+		WhereGe("created_at", rng.Start).
+		WhereLt("created_at", rng.End).
+		Select("catalog_link_id", "rep_member_id", "items_json").
+		Get[quoteRow](ctx)
+	if err != nil {
+		return QuoteStats{}, err
+	}
+	seen := map[int64]bool{}
+	var items []quoteItemRef
+	for _, row := range rows {
+		stats.Total++
+		stats.ByLink[row.CatalogLinkID]++
+		stats.ByRep[row.RepMemberID]++
+		if err := json.Unmarshal([]byte(row.ItemsJSON), &items); err != nil {
+			return QuoteStats{}, err
+		}
+		clear(seen)
+		for _, item := range items {
 			if !seen[item.ProductID] {
 				seen[item.ProductID] = true
 				stats.ByProduct[item.ProductID]++

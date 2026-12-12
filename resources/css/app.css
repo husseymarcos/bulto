@@ -12,6 +12,13 @@
     --font-mono: 'Geist Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
 }
 
+@media (max-width: 1023px), (hover: none) and (pointer: coarse) {
+    html {
+        background-color: var(--color-neutral-950);
+        color-scheme: dark;
+    }
+}
+
 /* Glossy surfaces: a faint top-lit gradient, a 1px highlight on the top edge and a soft drop. */
 @utility gloss {
     background-image: linear-gradient(180deg, rgb(255 255 255 / 0.055), rgb(255 255 255 / 0.015));

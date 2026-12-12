@@ -46,7 +46,7 @@ export default function Import({
                         <p className="admin-muted">
                             CSV o Excel con columnas sku, name, category, stock_status, active, tier_label,
                             units_per_pack, min_packs y price. Los precios aceptan formato 1.234,56 y 1,234.56. Los SKUs
-                            existentes se actualizan; los enlaces ya compartidos no se rompen.
+                            existentes se actualizan; los links ya compartidos no se rompen.
                         </p>
                         <div className="admin-fields">
                             <Field label="Archivo" error={errors.file}>

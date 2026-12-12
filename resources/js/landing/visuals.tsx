@@ -70,7 +70,7 @@ export function AppWindow() {
         { icon: ShoppingCart, label: 'Pedidos', on: true, count: 8 },
         { icon: Boxes, label: 'Productos' },
         { icon: Tags, label: 'Listas de precios' },
-        { icon: Link2, label: 'Enlaces' },
+        { icon: Link2, label: 'Links' },
         { icon: BarChart3, label: 'Analítica' },
         { icon: Upload, label: 'Importar' },
     ];

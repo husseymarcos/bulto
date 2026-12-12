@@ -40,7 +40,7 @@ export const adminSections: Section[] = [
     { path: 'products', label: 'Productos' },
     { path: 'categories', label: 'Categorías' },
     { path: 'price-lists', label: 'Listas de precios' },
-    { path: 'links', label: 'Enlaces' },
+    { path: 'links', label: 'Links' },
     { path: 'quotes', label: 'Pedidos' },
     { path: 'analytics', label: 'Analítica' },
     { path: 'members', label: 'Miembros' },
@@ -48,7 +48,7 @@ export const adminSections: Section[] = [
 ];
 
 export const repSections: Section[] = [
-    { path: 'links', label: 'Enlaces' },
+    { path: 'links', label: 'Links' },
     { path: 'quotes', label: 'Pedidos' },
     { path: 'analytics', label: 'Analítica' },
 ];
@@ -305,7 +305,7 @@ function Sidebar({
                         )}
                         <li>
                             <Link href={adminUrl(workspace, 'links')} className="quick-link">
-                                <Plus className="size-3.5" /> Nuevo enlace
+                                <Plus className="size-3.5" /> Nuevo link
                             </Link>
                         </li>
                         {isAdmin && (

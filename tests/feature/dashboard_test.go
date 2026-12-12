@@ -154,3 +154,14 @@ func TestDemoSeedFillsTheDashboard(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkspaceSwitcherShowsOnlyForMembersOfSeveralWorkspaces(t *testing.T) {
+	s := newLinksSetup(t)
+
+	s.client.ActingAs(s.admin.User).Get(s.base).AssertOK().AssertProp("many_workspaces", false)
+
+	s.client.Create(factories.WorkspaceMember, func(m *models.WorkspaceMember) {
+		m.UserID = s.admin.User.ID
+	})
+	s.client.ActingAs(s.admin.User).Get(s.base).AssertOK().AssertProp("many_workspaces", true)
+}

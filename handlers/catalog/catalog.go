@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"time"
 
-	"go.laravel.com/cookie"
 	"go.laravel.com/db"
 	"go.laravel.com/hash"
 	"go.laravel.com/head"
@@ -15,6 +14,7 @@ import (
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/intent"
 	"app/models"
 	"app/offers"
 )
@@ -39,7 +39,8 @@ func Show(r *web.Request) *web.Response {
 	if !ok {
 		return web.Abort(http.StatusNotFound)
 	}
-	locked := link.PinHash != nil && !Unlocked(r, link)
+	buyer := intent.BuyerFromRequest(r, link)
+	locked := link.PinHash != nil && !buyer.Unlocked
 	props := inertia.Props{
 		"workspace":   workspace,
 		"link":        buyerLinkView(link),
@@ -66,15 +67,8 @@ func Show(r *web.Request) *web.Response {
 	}
 	mergeHead(r, link, workspace, image, !locked)
 	resp := inertia.Render("Catalog/Show", props)
-	if !locked && link.PinHash != nil {
-		// Buyers who unlocked through the session before the beacon
-		// existed hold no unlock cookie yet; issue it here so their
-		// product views keep recording.
-		resp = resp.WithCookie(cookie.Session(unlockCookieName(link), *link.PinHash))
-	}
-	// Every catalog visit carries the buyer session cookie the analytics
-	// beacon deduplicates on.
-	return ensureBuyerCookie(r, resp)
+	resp = buyer.EnsureUnlockCookie(resp, link)
+	return intent.EnsureSessionCookie(r, resp)
 }
 
 func Unlock(r *web.Request) *web.Response {
@@ -95,13 +89,7 @@ func Unlock(r *web.Request) *web.Response {
 	if !hash.Check(form.Pin, *link.PinHash) {
 		return web.Fail(Invalid("pin", "PIN incorrecto."))
 	}
-	// Store the current hash so changing or clearing the PIN relocks the
-	// link for sessions that unlocked under the old PIN. The cookie mirrors
-	// it for the session-free analytics beacon, which cannot read the
-	// session without aging its flash data (see routes/web.go).
-	r.Session().Put(unlockKey(link), *link.PinHash)
-	return web.RedirectRoute("catalog.show", "token", link.Token).
-		WithCookie(cookie.Session(unlockCookieName(link), *link.PinHash))
+	return intent.GrantUnlock(r, link, web.RedirectRoute("catalog.show", "token", link.Token))
 }
 
 // buyerLink is the only link shape buyers receive: the internal
@@ -118,22 +106,6 @@ func buyerLinkView(link models.CatalogLink) buyerLink {
 
 func Invalid(field, message string) error {
 	return &web.InputError{Fields: validation.Errors{{Field: field, Messages: []string{message}}}}
-}
-
-func unlockKey(link models.CatalogLink) string {
-	return fmt.Sprintf("catalog_unlock_%d", link.ID)
-}
-
-func unlockCookieName(link models.CatalogLink) string {
-	return fmt.Sprintf("bulto_unlock_%d", link.ID)
-}
-
-func Unlocked(r *web.Request, link models.CatalogLink) bool {
-	if link.PinHash == nil {
-		return true
-	}
-	value, ok := r.Session().Value[string](unlockKey(link))
-	return ok && link.PinHash != nil && value == *link.PinHash
 }
 
 // Available loads the link for the route token and reports whether buyers

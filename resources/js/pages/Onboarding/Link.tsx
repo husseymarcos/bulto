@@ -1,7 +1,6 @@
 import { Link } from '@inertiajs/react';
 import { ArrowRight, Check, Copy, MessageCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import bultoIcon from '../../../images/bulto-icon.webp';
 import { OnboardingActions, OnboardingLayout } from '../../components/OnboardingLayout';
 import { Button, buttonClass } from '../../components/ui';
 
@@ -47,7 +46,7 @@ export default function LinkStep({
                         <div className="ml-auto max-w-[300px] rounded-xl rounded-tr-sm bg-[#005c4b] p-1 text-[13px] text-white shadow">
                             <div className="overflow-hidden rounded-lg bg-black/25">
                                 <div className="flex h-28 items-center justify-center bg-gradient-to-br from-emerald-900 to-neutral-900">
-                                    <img src={bultoIcon} alt="" className="size-12 rounded-xl" />
+                                    <img src="/icon-192.png" alt="" className="size-12 rounded-xl" />
                                 </div>
                                 <div className="px-2.5 py-2">
                                     <div className="font-semibold">{workspace.name} · Catálogo mayorista</div>

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import dragonSrc from '../../images/bulto-icon.png';
+import dragonSrc from '../../images/dragon-flight.webp';
 
 const PIXEL = 3;
 const FPS = 12;
@@ -70,7 +70,7 @@ export function DitherDragon() {
             scene.fillStyle = sky;
             scene.fillRect(0, 0, w, h);
 
-            const size = Math.min(w * 1.05, h * 0.78);
+            const size = Math.min(w * 0.92, h * 0.78);
             const cx = w * 0.52;
             const cy = h * 0.4 + Math.sin(t * 0.8) * h * 0.012;
 
@@ -140,7 +140,7 @@ function featherDragon(image: HTMLImageElement) {
     sprite.height = side;
     const ctx = sprite.getContext('2d')!;
     ctx.drawImage(image, 0, 0);
-    const mask = ctx.createRadialGradient(side / 2, side / 2, side * 0.3, side / 2, side / 2, side * 0.5);
+    const mask = ctx.createRadialGradient(side / 2, side / 2, side * 0.41, side / 2, side / 2, side * 0.52);
     mask.addColorStop(0, 'rgba(0, 0, 0, 1)');
     mask.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.globalCompositeOperation = 'destination-in';

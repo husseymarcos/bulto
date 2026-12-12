@@ -104,10 +104,11 @@ type recentEvent struct {
 // over their own links because every query is scoped to the visible link
 // set before any number is computed.
 func Index(r *web.Request) *web.Response {
-	workspace, member, err := admin.MemberWorkspace(r)
+	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
+	workspace := access.Workspace
 	var f filters
 	if err := r.QueryInto(&f); err != nil {
 		return web.Fail(err)
@@ -116,14 +117,13 @@ func Index(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	links, err := models.CatalogLinksVisibleTo(member)(model.Query[models.CatalogLink]()).
-		OrderBy("title").OrderBy("id").Get(r)
+	links, err := access.Links().OrderBy("title").OrderBy("id").Get(r)
 	if err != nil {
 		return web.Fail(err)
 	}
 	linkIDs, scopedLinks := scopeLinks(links, f.LinkID)
 
-	members, err := admin.Scoped[models.WorkspaceMember](workspace).With("user").Get(r)
+	members, err := admin.Scoped[models.WorkspaceMember](access).With("user").Get(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -171,8 +171,7 @@ func Index(r *web.Request) *web.Response {
 	// each quote's item snapshot counted once per product. Unlike
 	// quote_submit events, snapshots exist for orders placed before
 	// event tracking shipped, so they cannot invent zero-quote signals.
-	quoteRows, err := model.Query[models.QuoteRequest]().
-		WhereEq("workspace_id", workspace.ID).
+	quoteRows, err := access.Quotes().
 		WhereIn("catalog_link_id", linkIDs).
 		WhereGe("created_at", rng.Start).
 		WhereLt("created_at", rng.End).
@@ -233,11 +232,10 @@ func Index(r *web.Request) *web.Response {
 	}
 
 	props := inertia.Props{
-		"workspace":   workspace,
-		"member_role": member.Role,
-		"range":       rng,
-		"link_id":     f.LinkID,
-		"links":       options,
+		"workspace": workspace,
+		"range":     rng,
+		"link_id":   f.LinkID,
+		"links":     options,
 		"totals": totals{
 			Opens: openCount, ProductViews: viewCount, Searches: searchCount,
 			Quotes: quoteTotal, Sessions: int64(sessionCount),
@@ -246,7 +244,7 @@ func Index(r *web.Request) *web.Response {
 		"recent":  recent,
 	}
 
-	if member.IsAdmin() {
+	if access.IsAdmin() {
 		stats, err := productStats(r, workspace.ID, linkIDs, rng, productQuotes)
 		if err != nil {
 			return web.Fail(err)

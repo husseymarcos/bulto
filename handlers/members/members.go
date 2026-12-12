@@ -1,7 +1,6 @@
 package members
 
 import (
-	"go.laravel.com/auth"
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
@@ -30,11 +29,15 @@ func (f *memberForm) Rules() validation.Rules {
 }
 
 func Index(r *web.Request) *web.Response {
-	workspace, err := admin.Workspace(r)
+	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	members, err := admin.Scoped[models.WorkspaceMember](workspace).With("user").
+	if err := access.RequireAdmin(); err != nil {
+		return web.Fail(err)
+	}
+	workspace := access.Workspace
+	members, err := admin.Scoped[models.WorkspaceMember](access).With("user").
 		OrderBy("id").SimplePaginate(r, r.Page(30))
 	if err != nil {
 		return web.Fail(err)
@@ -43,11 +46,15 @@ func Index(r *web.Request) *web.Response {
 }
 
 func Edit(r *web.Request) *web.Response {
-	workspace, err := admin.Workspace(r)
+	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	member, err := admin.Scoped[models.WorkspaceMember](workspace).With("user").FromRoute(r, "member")
+	if err := access.RequireAdmin(); err != nil {
+		return web.Fail(err)
+	}
+	workspace := access.Workspace
+	member, err := admin.Scoped[models.WorkspaceMember](access).With("user").FromRoute(r, "member")
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -55,14 +62,15 @@ func Edit(r *web.Request) *web.Response {
 }
 
 func Store(r *web.Request) *web.Response {
-	workspace, err := admin.Workspace(r)
+	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	err = admin.Write(r, workspace, func(r *web.Request) error {
-		if err := auth.Authorize(r, models.CreateWorkspaceMember(&workspace)); err != nil {
-			return err
-		}
+	if err := access.RequireAdmin(); err != nil {
+		return web.Fail(err)
+	}
+	workspace := access.Workspace
+	err = access.Write(r, func(r *web.Request) error {
 		form, err := r.Validate[memberForm]()
 		if err != nil {
 			return err
@@ -77,7 +85,7 @@ func Store(r *web.Request) *web.Response {
 		if err != nil {
 			return err
 		}
-		exists, err := admin.Scoped[models.WorkspaceMember](workspace).WhereEq("user_id", user.ID).Exists(r)
+		exists, err := admin.Scoped[models.WorkspaceMember](access).WhereEq("user_id", user.ID).Exists(r)
 		if err != nil {
 			return err
 		}
@@ -96,16 +104,16 @@ func Store(r *web.Request) *web.Response {
 }
 
 func Update(r *web.Request) *web.Response {
-	workspace, err := admin.Workspace(r)
+	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	err = admin.Write(r, workspace, func(r *web.Request) error {
-		member, err := admin.Scoped[models.WorkspaceMember](workspace).FromRoute(r, "member")
+	if err := access.RequireAdmin(); err != nil {
+		return web.Fail(err)
+	}
+	err = access.Write(r, func(r *web.Request) error {
+		member, err := admin.ScopedRoute[models.WorkspaceMember](access, r, "member")
 		if err != nil {
-			return err
-		}
-		if err := auth.Authorize(r, models.UpdateWorkspaceMember(&member)); err != nil {
 			return err
 		}
 		form, err := r.Validate[memberForm]()
@@ -113,7 +121,7 @@ func Update(r *web.Request) *web.Response {
 			return err
 		}
 		if form.Role != models.RoleAdmin || !*form.Active {
-			if err := keepAdmin(r, workspace, member, "role"); err != nil {
+			if err := keepAdmin(r, access, member, "role"); err != nil {
 				return err
 			}
 		}
@@ -124,30 +132,30 @@ func Update(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	return memberRedirect(r, workspace, "Miembro guardado.")
+	return memberRedirect(access.Workspace.ID, "Miembro guardado.")
 }
 
 func Destroy(r *web.Request) *web.Response {
-	workspace, err := admin.Workspace(r)
+	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	err = admin.Write(r, workspace, func(r *web.Request) error {
-		member, err := admin.Scoped[models.WorkspaceMember](workspace).FromRoute(r, "member")
+	if err := access.RequireAdmin(); err != nil {
+		return web.Fail(err)
+	}
+	err = access.Write(r, func(r *web.Request) error {
+		member, err := admin.ScopedRoute[models.WorkspaceMember](access, r, "member")
 		if err != nil {
 			return err
 		}
-		if err := auth.Authorize(r, models.DeleteWorkspaceMember(&member)); err != nil {
+		if err := keepAdmin(r, access, member, "delete"); err != nil {
 			return err
 		}
-		if err := keepAdmin(r, workspace, member, "delete"); err != nil {
-			return err
-		}
-		links, err := admin.Scoped[models.CatalogLink](workspace).WhereEq("created_by_member_id", member.ID).Exists(r)
+		links, err := admin.Scoped[models.CatalogLink](access).WhereEq("created_by_member_id", member.ID).Exists(r)
 		if err != nil {
 			return err
 		}
-		quotes, err := admin.Scoped[models.QuoteRequest](workspace).WhereEq("rep_member_id", member.ID).Exists(r)
+		quotes, err := admin.Scoped[models.QuoteRequest](access).WhereEq("rep_member_id", member.ID).Exists(r)
 		if err != nil {
 			return err
 		}
@@ -159,25 +167,18 @@ func Destroy(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	return memberRedirect(r, workspace, "Miembro eliminado.")
+	return memberRedirect(access.Workspace.ID, "Miembro eliminado.")
 }
 
-func memberRedirect(r *web.Request, workspace models.Workspace, message string) *web.Response {
-	allowed, err := auth.Can(r, models.UpdateWorkspace(&workspace))
-	if err != nil {
-		return web.Fail(err)
-	}
-	if !allowed {
-		return web.RedirectRoute("dashboard").With("status", message)
-	}
-	return web.RedirectRoute("admin.members.index", "workspace", workspace.ID).With("status", message)
+func memberRedirect(workspaceID int64, message string) *web.Response {
+	return web.RedirectRoute("admin.members.index", "workspace", workspaceID).With("status", message)
 }
 
-func keepAdmin(r *web.Request, workspace models.Workspace, member models.WorkspaceMember, field string) error {
+func keepAdmin(r *web.Request, access admin.Access, member models.WorkspaceMember, field string) error {
 	if !member.Active || !member.IsAdmin() {
 		return nil
 	}
-	another, err := admin.Scoped[models.WorkspaceMember](workspace).
+	another, err := admin.Scoped[models.WorkspaceMember](access).
 		WhereEq("active", true).WhereEq("role", models.RoleAdmin).WhereNe("id", member.ID).Exists(r)
 	if err != nil {
 		return err

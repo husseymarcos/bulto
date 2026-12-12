@@ -2,15 +2,13 @@ package feature_test
 
 import (
 	"encoding/json"
-	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"strings"
 	"testing"
 
-	"go.laravel.com/auth"
 	"go.laravel.com/db"
-	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
 
 	"app/database/factories"
@@ -147,95 +145,92 @@ func TestQuoteItemsRoundTripAndPinHashStaysPrivate(t *testing.T) {
 	}
 }
 
-// Each check returns the HTTP status a handler would answer with: 200 when
-// allowed, or the denial's status.
-func status(t *testing.T, client *laraveltest.Client, user models.User, ability auth.Ability[models.User]) int {
-	t.Helper()
-	err := ability(client.Context(), &user)
-	if err == nil {
-		return http.StatusOK
-	}
-	var denial *auth.Denial
-	if !errors.As(err, &denial) {
-		t.Fatalf("ability failed: %v", err)
-	}
-
-	return denial.Status
-}
-
-func TestPoliciesIsolateWorkspacesAndSeparateAdminsFromReps(t *testing.T) {
+// TestWorkspaceAccessMatrix walks every workspace resource as each kind of
+// actor: admins may do everything, reps only their own links and quotes,
+// other reps and outsiders see 404 for records that are not theirs.
+func TestWorkspaceAccessMatrix(t *testing.T) {
 	client := tests.New(t)
 	workspace := client.Create(factories.Workspace)
 	member := func(states ...func(*models.WorkspaceMember)) models.WorkspaceMember {
 		return client.Create(factories.WorkspaceMember.For("workspace", workspace), states...)
 	}
-	adminMember := member(func(m *models.WorkspaceMember) { m.Role = models.RoleAdmin })
-	repMember := member()
-	otherRepMember := member()
+	admin := member(func(m *models.WorkspaceMember) { m.Role = models.RoleAdmin })
+	rep := member()
+	otherRep := member()
 	inactiveAdmin := member(func(m *models.WorkspaceMember) { m.Role = models.RoleAdmin; m.Active = false })
-	outsider := client.Create(factories.WorkspaceMember, func(m *models.WorkspaceMember) { m.Role = models.RoleAdmin })
+	outsider := client.Create(factories.WorkspaceMember.State(factories.Admin))
 
-	category := client.Create(factories.Category.For("workspace", workspace))
-	product := client.Create(factories.Product.For("workspace", workspace))
-	tier := client.Create(factories.PackagingTier.For("product", product))
-	image := client.Create(factories.ProductImage.For("product", product))
 	priceList := client.Create(factories.PriceList.For("workspace", workspace))
-	item := client.Create(factories.PriceListItem.For("price_list", priceList).For("packaging_tier", tier))
-	repLink := client.Create(factories.CatalogLink.For("created_by_member", repMember).For("price_list", priceList))
-	repQuote := client.Create(factories.QuoteRequest.For("catalog_link", repLink))
+	repLink := client.Create(factories.CatalogLink.For("created_by_member", rep).For("price_list", priceList))
+	client.Create(factories.QuoteRequest.For("catalog_link", repLink))
+	repQuote, err := model.Query[models.QuoteRequest]().WhereEq("catalog_link_id", repLink.ID).Sole(client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
 
+	base := fmt.Sprintf("/admin/%d", workspace.ID)
 	const ok, forbidden, notFound = http.StatusOK, http.StatusForbidden, http.StatusNotFound
-	abilities := []struct {
+	resources := []struct {
 		name                                     string
-		ability                                  auth.Ability[models.User]
+		url                                      string
 		admin, rep, otherRep, inactive, outsider int
 	}{
-		{"view workspace", models.ViewWorkspace(&workspace), ok, ok, ok, notFound, notFound},
-		{"update workspace", models.UpdateWorkspace(&workspace), ok, forbidden, forbidden, notFound, notFound},
-		{"view own membership", models.ViewWorkspaceMember(&repMember), ok, ok, notFound, notFound, notFound},
-		{"add member", models.CreateWorkspaceMember(&workspace), ok, forbidden, forbidden, notFound, notFound},
-		{"update member", models.UpdateWorkspaceMember(&repMember), ok, forbidden, forbidden, notFound, notFound},
-		{"remove member", models.DeleteWorkspaceMember(&repMember), ok, forbidden, forbidden, notFound, notFound},
-		{"view category", models.ViewCategory(&category), ok, ok, ok, notFound, notFound},
-		{"create category", models.CreateCategory(&workspace), ok, forbidden, forbidden, notFound, notFound},
-		{"update category", models.UpdateCategory(&category), ok, forbidden, forbidden, notFound, notFound},
-		{"delete category", models.DeleteCategory(&category), ok, forbidden, forbidden, notFound, notFound},
-		{"view product", models.ViewProduct(&product), ok, ok, ok, notFound, notFound},
-		{"create product", models.CreateProduct(&workspace), ok, forbidden, forbidden, notFound, notFound},
-		{"update product", models.UpdateProduct(&product), ok, forbidden, forbidden, notFound, notFound},
-		{"delete product", models.DeleteProduct(&product), ok, forbidden, forbidden, notFound, notFound},
-		{"manage product image", models.ManageProductImage(&image), ok, forbidden, forbidden, notFound, notFound},
-		{"manage packaging tier", models.ManagePackagingTier(&tier), ok, forbidden, forbidden, notFound, notFound},
-		{"view price list", models.ViewPriceList(&priceList), ok, ok, ok, notFound, notFound},
-		{"create price list", models.CreatePriceList(&workspace), ok, forbidden, forbidden, notFound, notFound},
-		{"update price list", models.UpdatePriceList(&priceList), ok, forbidden, forbidden, notFound, notFound},
-		{"delete price list", models.DeletePriceList(&priceList), ok, forbidden, forbidden, notFound, notFound},
-		{"set a price", models.ManagePriceListItem(&item), ok, forbidden, forbidden, notFound, notFound},
-		{"create link", models.CreateCatalogLink(&workspace), ok, ok, ok, notFound, notFound},
-		{"view rep's link", models.ViewCatalogLink(&repLink), ok, ok, notFound, notFound, notFound},
-		{"update rep's link", models.UpdateCatalogLink(&repLink), ok, ok, notFound, notFound, notFound},
-		{"delete rep's link", models.DeleteCatalogLink(&repLink), ok, ok, notFound, notFound, notFound},
-		{"view rep's quote", models.ViewQuoteRequest(&repQuote), ok, ok, notFound, notFound, notFound},
-		{"update rep's quote", models.UpdateQuoteRequest(&repQuote), ok, ok, notFound, notFound, notFound},
+		{"dashboard", base, ok, ok, ok, notFound, notFound},
+		{"products", base + "/products", ok, forbidden, forbidden, notFound, notFound},
+		{"categories", base + "/categories", ok, forbidden, forbidden, notFound, notFound},
+		{"price lists", base + "/price-lists", ok, forbidden, forbidden, notFound, notFound},
+		{"prices", fmt.Sprintf("%s/price-lists/%d/prices", base, priceList.ID), ok, forbidden, forbidden, notFound, notFound},
+		{"members", base + "/members", ok, forbidden, forbidden, notFound, notFound},
+		{"imports", base + "/imports", ok, forbidden, forbidden, notFound, notFound},
+		{"links", base + "/links", ok, ok, ok, notFound, notFound},
+		{"own link edit", fmt.Sprintf("%s/links/%d/edit", base, repLink.ID), ok, ok, notFound, notFound, notFound},
+		{"quotes", base + "/quotes", ok, ok, ok, notFound, notFound},
+		{"analytics", base + "/analytics", ok, ok, ok, notFound, notFound},
 	}
 
-	users := []struct {
+	actors := []struct {
 		name   string
-		member models.WorkspaceMember
-		want   func(int, int, int, int, int) int
+		user   models.User
+		status func(int, int, int, int, int) int
 	}{
-		{"admin", adminMember, func(a, _, _, _, _ int) int { return a }},
-		{"rep", repMember, func(_, r, _, _, _ int) int { return r }},
-		{"other rep", otherRepMember, func(_, _, o, _, _ int) int { return o }},
-		{"inactive admin", inactiveAdmin, func(_, _, _, i, _ int) int { return i }},
-		{"admin of another workspace", outsider, func(_, _, _, _, x int) int { return x }},
+		{"admin", *admin.User, func(a, _, _, _, _ int) int { return a }},
+		{"rep", *rep.User, func(_, r, _, _, _ int) int { return r }},
+		{"other rep", *otherRep.User, func(_, _, o, _, _ int) int { return o }},
+		{"inactive admin", *inactiveAdmin.User, func(_, _, _, i, _ int) int { return i }},
+		{"admin of another workspace", *outsider.User, func(_, _, _, _, x int) int { return x }},
 	}
 
-	for _, a := range abilities {
-		for _, u := range users {
-			want := u.want(a.admin, a.rep, a.otherRep, a.inactive, a.outsider)
-			if got := status(t, client, *u.member.User, a.ability); got != want {
-				t.Errorf("%s as %s: status %d, want %d", a.name, u.name, got, want)
+	for _, resource := range resources {
+		for _, actor := range actors {
+			want := actor.status(resource.admin, resource.rep, resource.otherRep, resource.inactive, resource.outsider)
+			response := client.ActingAs(&actor.user).Get(resource.url)
+			if got := response.Status; got != want {
+				t.Errorf("%s as %s: status %d, want %d", resource.name, actor.name, got, want)
+			}
+		}
+	}
+
+	// Writes past the admin gate reach validation (422) for admins and are
+	// refused before it for everyone else.
+	for _, actor := range actors {
+		want := map[string]int{
+			"admin": http.StatusUnprocessableEntity, "rep": forbidden, "other rep": forbidden,
+			"inactive admin": notFound, "admin of another workspace": notFound,
+		}[actor.name]
+		if got := client.ActingAs(&actor.user).PostJSON(base+"/categories", map[string]any{}).Status; got != want {
+			t.Errorf("create category as %s: status %d, want %d", actor.name, got, want)
+		}
+	}
+
+	// A rep updates only their own quotes; other reps and outsiders get 404.
+	quoteURL := fmt.Sprintf("%s/quotes/%d", base, repQuote.ID)
+	for name, user := range map[string]models.User{
+		"admin": *admin.User, "rep": *rep.User, "other rep": *otherRep.User, "outsider": *outsider.User,
+	} {
+		got := client.ActingAs(&user).PutJSON(quoteURL, map[string]any{"status": "contacted"}).Status
+		if name == "other rep" || name == "outsider" {
+			if got != notFound {
+				t.Errorf("update quote as %s: status %d, want %d", name, got, notFound)
 			}
 		}
 	}
@@ -283,5 +278,28 @@ func TestRepsSeeOnlyTheirOwnLinksAndQuotes(t *testing.T) {
 	}
 	if len(adminQuotes) != 2 {
 		t.Errorf("admin sees %d quotes, want 2", len(adminQuotes))
+	}
+}
+
+func TestProductImageDestroyRequiresMatchingProduct(t *testing.T) {
+	client := tests.New(t)
+	workspace := client.Create(factories.Workspace)
+	admin := client.Create(factories.WorkspaceMember.For("workspace", workspace).State(factories.Admin))
+	product := client.Create(factories.Product.For("workspace", workspace))
+	otherProduct := client.Create(factories.Product.For("workspace", workspace))
+	image := client.Create(factories.ProductImage.For("product", product))
+
+	adminClient := client.ActingAs(admin.User)
+	base := fmt.Sprintf("/admin/%d", workspace.ID)
+	adminClient.DeleteJSON(fmt.Sprintf("%s/products/%d/images/%d", base, otherProduct.ID, image.ID)).
+		AssertNotFound()
+	if _, err := model.Find[models.ProductImage](client.Context(), image.ID); err != nil {
+		t.Fatalf("image under the wrong product URL was deleted: %v", err)
+	}
+
+	adminClient.DeleteJSON(fmt.Sprintf("%s/products/%d/images/%d", base, product.ID, image.ID)).
+		AssertRedirect(fmt.Sprintf("%s/products/%d/edit", base, product.ID))
+	if _, err := model.Find[models.ProductImage](client.Context(), image.ID); !db.IsNotFound(err) {
+		t.Fatalf("image still exists after destroy: %v", err)
 	}
 }

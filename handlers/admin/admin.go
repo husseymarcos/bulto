@@ -38,47 +38,115 @@ func Index(r *web.Request) *web.Response {
 	return inertia.Render("Admin/Workspaces", inertia.Props{"workspaces": workspaces, "memberships": memberships})
 }
 
-// MemberWorkspace resolves the route workspace for any active member, admin
-// or rep. Non-members answer 404 so tenants can't probe each other's IDs.
-func MemberWorkspace(r *web.Request) (models.Workspace, models.WorkspaceMember, error) {
-	var member models.WorkspaceMember
+// Access is the workspace a request acts in and the member acting there,
+// resolved once per request. Every admin handler starts from Resolve and
+// gets both from it, so membership is looked up a single time and the
+// admin-versus-rep rule lives only here and in the models' visible-to
+// scopes (see Links and Quotes).
+type Access struct {
+	Workspace models.Workspace
+	Member    models.WorkspaceMember
+
+	userID int64
+}
+
+// Resolve loads the route workspace and the signed-in user's active
+// membership in it. Non-members and inactive members answer 404 so tenants
+// can't probe each other's IDs.
+func Resolve(r *web.Request) (Access, error) {
 	workspace, err := model.FromRoute[models.Workspace](r, "workspace")
 	if err != nil {
-		return workspace, member, err
+		return Access{}, err
 	}
 	user := models.CurrentUser(r)
 	if user == nil {
-		return workspace, member, auth.Deny("Iniciá sesión para continuar.")
+		return Access{}, auth.Deny("Iniciá sesión para continuar.")
 	}
-	member, err = models.ActiveMember(r, user.ID, workspace.ID)
+	member, err := models.ActiveMember(r, user.ID, workspace.ID)
 	if db.IsNotFound(err) {
-		return workspace, member, auth.DenyAsNotFound()
+		return Access{}, auth.DenyAsNotFound()
 	}
-	return workspace, member, err
-}
-
-func Workspace(r *web.Request) (models.Workspace, error) {
-	workspace, err := model.FromRoute[models.Workspace](r, "workspace")
 	if err != nil {
-		return workspace, err
+		return Access{}, err
 	}
-	return workspace, auth.Authorize(r, models.UpdateWorkspace(&workspace))
+	return Access{Workspace: workspace, Member: member, userID: user.ID}, nil
 }
 
-func Scoped[T any](workspace models.Workspace) *model.Builder[T] {
-	return model.Query[T]().WhereEq("workspace_id", workspace.ID)
+func (a Access) IsAdmin() bool {
+	return a.Member.IsAdmin()
 }
 
-// Write serializes changes that share workspace constraints, including default
-// price list switches and category assignment versus deletion.
-func Write(r *web.Request, workspace models.Workspace, apply func(*web.Request) error) error {
+// RequireAdmin refuses reps. Resolve has already answered 404 for
+// non-members, so the only members left to refuse are reps.
+func (a Access) RequireAdmin() error {
+	if !a.IsAdmin() {
+		return auth.Deny("Only workspace admins can do this.")
+	}
+	return nil
+}
+
+// Scoped limits a query to this workspace's rows.
+func Scoped[T any](a Access) *model.Builder[T] {
+	return model.Query[T]().WhereEq("workspace_id", a.Workspace.ID)
+}
+
+// ScopedRoute loads the route record within this workspace, answering 404
+// for records of other workspaces.
+func ScopedRoute[T any](a Access, r model.Request, param string) (T, error) {
+	return Scoped[T](a).FromRoute(r, param)
+}
+
+// Links is every catalog link the member may see.
+func (a Access) Links() *model.Builder[models.CatalogLink] {
+	return models.CatalogLinksVisibleTo(a.Member)(model.Query[models.CatalogLink]())
+}
+
+// Quotes is every quote request the member may see.
+func (a Access) Quotes() *model.Builder[models.QuoteRequest] {
+	return models.QuoteRequestsVisibleTo(a.Member)(model.Query[models.QuoteRequest]())
+}
+
+// LinkFromRoute loads the route link within the visible scope, answering
+// 404 for another rep's link.
+func (a Access) LinkFromRoute(r model.Request, param string) (models.CatalogLink, error) {
+	return a.Links().FromRoute(r, param)
+}
+
+// QuoteFromRoute loads the route quote within the visible scope, answering
+// 404 for another rep's quote.
+func (a Access) QuoteFromRoute(r model.Request, param string) (models.QuoteRequest, error) {
+	return a.Quotes().FromRoute(r, param)
+}
+
+// Write serializes changes that share workspace constraints, including
+// default price list switches and category assignment versus deletion. It
+// locks the workspace row first and re-checks admin membership inside the
+// transaction, so a role change that landed after Resolve still refuses.
+func (a Access) Write(r *web.Request, apply func(*web.Request) error) error {
 	return db.Transaction(r, func(ctx context.Context) error {
-		if _, err := model.Query[models.Workspace]().LockForUpdate().Find(ctx, workspace.ID); err != nil {
+		if _, err := model.Query[models.Workspace]().LockForUpdate().Find(ctx, a.Workspace.ID); err != nil {
 			return err
 		}
-		if err := auth.Authorize(ctx, models.UpdateWorkspace(&workspace)); err != nil {
+		member, err := models.ActiveMember(ctx, a.userID, a.Workspace.ID)
+		if db.IsNotFound(err) {
+			return auth.DenyAsNotFound()
+		}
+		if err != nil {
 			return err
 		}
+		fresh := a
+		fresh.Member = member
+		if err := fresh.RequireAdmin(); err != nil {
+			return err
+		}
+		return apply(r.WithContext(ctx))
+	})
+}
+
+// Transaction runs work for any member in a database transaction, without
+// the workspace lock or the admin re-check Write performs.
+func (a Access) Transaction(r *web.Request, apply func(*web.Request) error) error {
+	return db.Transaction(r, func(ctx context.Context) error {
 		return apply(r.WithContext(ctx))
 	})
 }

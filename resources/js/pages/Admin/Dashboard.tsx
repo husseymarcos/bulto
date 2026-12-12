@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowUp, Info } from 'lucide-react';
 import { useId, useState, type PointerEvent, type ReactNode } from 'react';
-import { AdminShell, type Workspace } from '../../components/Admin';
+import { usePage } from '@inertiajs/react';
+import { AdminShell, type Shared, type Workspace } from '../../components/Admin';
 import { formatMoney } from '../../lib/money';
 
 type Kpi = { current: number; previous: number };
@@ -12,12 +13,6 @@ type Revenue = {
     previous_cents: number;
     points: { date: string; total_cents: number }[];
 };
-
-const repSections = [
-    { path: 'links', label: 'Enlaces' },
-    { path: 'quotes', label: 'Pedidos' },
-    { path: 'analytics', label: 'Analítica' },
-];
 
 const statusLabels: Record<string, string> = { new: 'Nuevos', contacted: 'Contactados', closed: 'Cerrados' };
 
@@ -48,7 +43,6 @@ function change(current: number, previous: number): number | null {
 
 export default function Dashboard({
     workspace,
-    member_role,
     kpis,
     revenue,
     statuses,
@@ -57,7 +51,6 @@ export default function Dashboard({
     activity,
 }: {
     workspace: Workspace;
-    member_role: 'admin' | 'rep';
     kpis: { quotes: Kpi; conversion: Kpi; average: Kpi };
     revenue: Revenue;
     statuses: Share[];
@@ -65,13 +58,9 @@ export default function Dashboard({
     by_link: Share[];
     activity: Week[];
 }) {
+    const { member_role } = usePage<Shared>().props;
     return (
-        <AdminShell
-            workspace={workspace}
-            section="dashboard"
-            title="Dashboard"
-            navSections={member_role === 'rep' ? repSections : undefined}
-        >
+        <AdminShell workspace={workspace} section="dashboard" title="Dashboard">
             <div className="grid gap-4">
                 <div className="grid gap-4 md:grid-cols-3">
                     <StatCard label="Pedidos" kpi={kpis.quotes} format={(n) => String(n)} />

@@ -1,7 +1,6 @@
 package categories
 
 import (
-	"go.laravel.com/auth"
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
@@ -26,11 +25,15 @@ func (f *categoryForm) Rules() validation.Rules {
 }
 
 func Index(r *web.Request) *web.Response {
-	workspace, err := admin.Workspace(r)
+	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	categories, err := admin.Scoped[models.Category](workspace).OrderBy("name").OrderBy("id").Get(r)
+	if err := access.RequireAdmin(); err != nil {
+		return web.Fail(err)
+	}
+	workspace := access.Workspace
+	categories, err := admin.Scoped[models.Category](access).OrderBy("name").OrderBy("id").Get(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -38,11 +41,15 @@ func Index(r *web.Request) *web.Response {
 }
 
 func Edit(r *web.Request) *web.Response {
-	workspace, err := admin.Workspace(r)
+	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	category, err := admin.Scoped[models.Category](workspace).FromRoute(r, "category")
+	if err := access.RequireAdmin(); err != nil {
+		return web.Fail(err)
+	}
+	workspace := access.Workspace
+	category, err := admin.ScopedRoute[models.Category](access, r, "category")
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -58,19 +65,20 @@ func Update(r *web.Request) *web.Response {
 }
 
 func Destroy(r *web.Request) *web.Response {
-	workspace, err := admin.Workspace(r)
+	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	err = admin.Write(r, workspace, func(r *web.Request) error {
-		category, err := admin.Scoped[models.Category](workspace).FromRoute(r, "category")
+	if err := access.RequireAdmin(); err != nil {
+		return web.Fail(err)
+	}
+	workspace := access.Workspace
+	err = access.Write(r, func(r *web.Request) error {
+		category, err := admin.ScopedRoute[models.Category](access, r, "category")
 		if err != nil {
 			return err
 		}
-		if err := auth.Authorize(r, models.DeleteCategory(&category)); err != nil {
-			return err
-		}
-		inUse, err := admin.Scoped[models.Product](workspace).WhereEq("category_id", category.ID).Exists(r)
+		inUse, err := admin.Scoped[models.Product](access).WhereEq("category_id", category.ID).Exists(r)
 		if err != nil {
 			return err
 		}
@@ -86,29 +94,28 @@ func Destroy(r *web.Request) *web.Response {
 }
 
 func save(r *web.Request, creating bool) *web.Response {
-	workspace, err := admin.Workspace(r)
+	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	err = admin.Write(r, workspace, func(r *web.Request) error {
+	if err := access.RequireAdmin(); err != nil {
+		return web.Fail(err)
+	}
+	workspace := access.Workspace
+	err = access.Write(r, func(r *web.Request) error {
 		category := models.Category{WorkspaceID: workspace.ID}
-		ability := models.CreateCategory(&workspace)
 		if !creating {
-			existing, err := admin.Scoped[models.Category](workspace).FromRoute(r, "category")
+			existing, err := admin.ScopedRoute[models.Category](access, r, "category")
 			if err != nil {
 				return err
 			}
 			category = existing
-			ability = models.UpdateCategory(&category)
-		}
-		if err := auth.Authorize(r, ability); err != nil {
-			return err
 		}
 		form, err := r.Validate[categoryForm]()
 		if err != nil {
 			return err
 		}
-		exists, err := admin.Scoped[models.Category](workspace).WhereEq("slug", form.Slug).WhereNe("id", category.ID).Exists(r)
+		exists, err := admin.Scoped[models.Category](access).WhereEq("slug", form.Slug).WhereNe("id", category.ID).Exists(r)
 		if err != nil {
 			return err
 		}

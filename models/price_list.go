@@ -2,8 +2,6 @@ package models
 
 import (
 	"time"
-
-	"go.laravel.com/auth"
 )
 
 type PriceList struct {
@@ -20,22 +18,6 @@ type PriceList struct {
 	PriceListItems []PriceListItem `json:"price_list_items,omitzero" model:"has_many"`
 }
 
-func ViewPriceList(priceList *PriceList) auth.Ability[User] {
-	return memberOf(priceList.WorkspaceID)
-}
-
-func CreatePriceList(workspace *Workspace) auth.Ability[User] {
-	return adminOf(workspace.ID)
-}
-
-func UpdatePriceList(priceList *PriceList) auth.Ability[User] {
-	return adminOf(priceList.WorkspaceID)
-}
-
-func DeletePriceList(priceList *PriceList) auth.Ability[User] {
-	return adminOf(priceList.WorkspaceID)
-}
-
 // PriceListItem prices one unit of a packaging tier, in minor units of the
 // price list's currency.
 type PriceListItem struct {
@@ -49,8 +31,4 @@ type PriceListItem struct {
 
 	PriceList     *PriceList     `json:"price_list,omitzero" model:"belongs_to"`
 	PackagingTier *PackagingTier `json:"packaging_tier,omitzero" model:"belongs_to"`
-}
-
-func ManagePriceListItem(item *PriceListItem) auth.Ability[User] {
-	return adminOf(item.WorkspaceID)
 }

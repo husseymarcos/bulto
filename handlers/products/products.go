@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 
-	"go.laravel.com/auth"
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
@@ -56,11 +55,15 @@ func (f *tierForm) Rules() validation.Rules {
 }
 
 func Index(r *web.Request) *web.Response {
-	workspace, err := admin.Workspace(r)
+	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	products, err := admin.Scoped[models.Product](workspace).With("category").
+	if err := access.RequireAdmin(); err != nil {
+		return web.Fail(err)
+	}
+	workspace := access.Workspace
+	products, err := admin.Scoped[models.Product](access).With("category").
 		OrderBy("name").OrderBy("id").SimplePaginate(r, r.Page(30))
 	if err != nil {
 		return web.Fail(err)
@@ -69,27 +72,33 @@ func Index(r *web.Request) *web.Response {
 }
 
 func Create(r *web.Request) *web.Response {
-	workspace, err := admin.Workspace(r)
+	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	return editor(r, workspace, nil)
+	if err := access.RequireAdmin(); err != nil {
+		return web.Fail(err)
+	}
+	return editor(r, access, nil)
 }
 
 func Edit(r *web.Request) *web.Response {
-	workspace, err := admin.Workspace(r)
+	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	product, err := admin.Scoped[models.Product](workspace).FromRoute(r, "product")
+	if err := access.RequireAdmin(); err != nil {
+		return web.Fail(err)
+	}
+	product, err := admin.ScopedRoute[models.Product](access, r, "product")
 	if err != nil {
 		return web.Fail(err)
 	}
-	product.PackagingTiers, err = tiersFor(workspace, product).OrderBy("sort_order").OrderBy("id").Get(r)
+	product.PackagingTiers, err = tiersFor(access, product).OrderBy("sort_order").OrderBy("id").Get(r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	return editor(r, workspace, &product)
+	return editor(r, access, &product)
 }
 
 func Store(r *web.Request) *web.Response {
@@ -101,16 +110,17 @@ func Update(r *web.Request) *web.Response {
 }
 
 func Destroy(r *web.Request) *web.Response {
-	workspace, err := admin.Workspace(r)
+	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	err = admin.Write(r, workspace, func(r *web.Request) error {
-		product, err := admin.Scoped[models.Product](workspace).FromRoute(r, "product")
+	if err := access.RequireAdmin(); err != nil {
+		return web.Fail(err)
+	}
+	workspace := access.Workspace
+	err = access.Write(r, func(r *web.Request) error {
+		product, err := admin.ScopedRoute[models.Product](access, r, "product")
 		if err != nil {
-			return err
-		}
-		if err := auth.Authorize(r, models.DeleteProduct(&product)); err != nil {
 			return err
 		}
 		return model.Delete(r, &product)
@@ -121,14 +131,15 @@ func Destroy(r *web.Request) *web.Response {
 	return web.RedirectRoute("admin.products.index", "workspace", workspace.ID).With("status", "Producto eliminado.")
 }
 
-func editor(r *web.Request, workspace models.Workspace, product *models.Product) *web.Response {
-	categories, err := admin.Scoped[models.Category](workspace).OrderBy("name").OrderBy("id").Get(r)
+func editor(r *web.Request, access admin.Access, product *models.Product) *web.Response {
+	workspace := access.Workspace
+	categories, err := admin.Scoped[models.Category](access).OrderBy("name").OrderBy("id").Get(r)
 	if err != nil {
 		return web.Fail(err)
 	}
 	var productImages []images.View
 	if product != nil {
-		productImages, err = images.Views(r, workspace, *product)
+		productImages, err = images.Views(r, access, *product)
 		if err != nil {
 			return web.Fail(err)
 		}
@@ -139,29 +150,28 @@ func editor(r *web.Request, workspace models.Workspace, product *models.Product)
 }
 
 func save(r *web.Request, creating bool) *web.Response {
-	workspace, err := admin.Workspace(r)
+	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	err = admin.Write(r, workspace, func(r *web.Request) error {
+	if err := access.RequireAdmin(); err != nil {
+		return web.Fail(err)
+	}
+	workspace := access.Workspace
+	err = access.Write(r, func(r *web.Request) error {
 		product := models.Product{WorkspaceID: workspace.ID}
-		ability := models.CreateProduct(&workspace)
 		if !creating {
-			existing, err := admin.Scoped[models.Product](workspace).FromRoute(r, "product")
+			existing, err := admin.ScopedRoute[models.Product](access, r, "product")
 			if err != nil {
 				return err
 			}
 			product = existing
-			ability = models.UpdateProduct(&product)
-		}
-		if err := auth.Authorize(r, ability); err != nil {
-			return err
 		}
 		form, err := r.Validate[productForm]()
 		if err != nil {
 			return err
 		}
-		return saveProduct(r, workspace, product, form)
+		return saveProduct(r, access, product, form)
 	})
 	if err != nil {
 		return web.Fail(err)
@@ -169,9 +179,9 @@ func save(r *web.Request, creating bool) *web.Response {
 	return web.RedirectRoute("admin.products.index", "workspace", workspace.ID).With("status", "Producto guardado.")
 }
 
-func saveProduct(ctx context.Context, workspace models.Workspace, product models.Product, form productForm) error {
+func saveProduct(ctx context.Context, access admin.Access, product models.Product, form productForm) error {
 	if form.CategoryID != nil {
-		found, err := admin.Scoped[models.Category](workspace).WhereEq("id", *form.CategoryID).Exists(ctx)
+		found, err := admin.Scoped[models.Category](access).WhereEq("id", *form.CategoryID).Exists(ctx)
 		if err != nil {
 			return err
 		}
@@ -179,7 +189,7 @@ func saveProduct(ctx context.Context, workspace models.Workspace, product models
 			return admin.Invalid("category_id", "Elegí una categoría de este espacio.")
 		}
 	}
-	exists, err := admin.Scoped[models.Product](workspace).WhereEq("sku", form.SKU).WhereNe("id", product.ID).Exists(ctx)
+	exists, err := admin.Scoped[models.Product](access).WhereEq("sku", form.SKU).WhereNe("id", product.ID).Exists(ctx)
 	if err != nil {
 		return err
 	}
@@ -199,15 +209,16 @@ func saveProduct(ctx context.Context, workspace models.Workspace, product models
 		return err
 	}
 
-	return saveTiers(ctx, workspace, product, form.Tiers)
+	return saveTiers(ctx, access, product, form.Tiers)
 }
 
-func tiersFor(workspace models.Workspace, product models.Product) *model.Builder[models.PackagingTier] {
-	return admin.Scoped[models.PackagingTier](workspace).WhereEq("product_id", product.ID)
+func tiersFor(access admin.Access, product models.Product) *model.Builder[models.PackagingTier] {
+	return admin.Scoped[models.PackagingTier](access).WhereEq("product_id", product.ID)
 }
 
-func saveTiers(ctx context.Context, workspace models.Workspace, product models.Product, forms []tierForm) error {
-	tiers, err := tiersFor(workspace, product).Get(ctx)
+func saveTiers(ctx context.Context, access admin.Access, product models.Product, forms []tierForm) error {
+	workspace := access.Workspace
+	tiers, err := tiersFor(access, product).Get(ctx)
 	if err != nil {
 		return err
 	}
@@ -225,9 +236,6 @@ func saveTiers(ctx context.Context, workspace models.Workspace, product models.P
 			}
 			delete(remaining, form.ID)
 		}
-		if err := auth.Authorize(ctx, models.ManagePackagingTier(&tier)); err != nil {
-			return err
-		}
 		if tier.ID == 0 {
 			tier.Label, tier.UnitsPerPack, tier.MinPacks, tier.SortOrder = form.Label, form.UnitsPerPack, form.MinPacks, int64(order)
 			if err := model.Create(ctx, &tier); err != nil {
@@ -240,9 +248,6 @@ func saveTiers(ctx context.Context, workspace models.Workspace, product models.P
 		}
 	}
 	for _, tier := range remaining {
-		if err := auth.Authorize(ctx, models.ManagePackagingTier(&tier)); err != nil {
-			return err
-		}
 		if err := model.Delete(ctx, &tier); err != nil {
 			return err
 		}

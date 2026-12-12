@@ -30,15 +30,19 @@ func (f *importForm) Rules() validation.Rules {
 }
 
 func Index(r *web.Request) *web.Response {
-	workspace, err := admin.Workspace(r)
+	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	lists, err := admin.Scoped[models.PriceList](workspace).OrderBy("name").OrderBy("id").Get(r)
+	if err := access.RequireAdmin(); err != nil {
+		return web.Fail(err)
+	}
+	workspace := access.Workspace
+	lists, err := admin.Scoped[models.PriceList](access).OrderBy("name").OrderBy("id").Get(r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	imports, err := admin.Scoped[models.CatalogImport](workspace).
+	imports, err := admin.Scoped[models.CatalogImport](access).
 		OrderByDesc("created_at").OrderByDesc("id").SimplePaginate(r, r.Page(30))
 	if err != nil {
 		return web.Fail(err)
@@ -49,21 +53,20 @@ func Index(r *web.Request) *web.Response {
 }
 
 func Store(r *web.Request) *web.Response {
-	workspace, err := admin.Workspace(r)
+	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	user := models.CurrentUser(r)
-	member, err := model.Query[models.WorkspaceMember]().
-		WhereEq("workspace_id", workspace.ID).WhereEq("user_id", user.ID).WhereEq("active", true).First(r)
-	if err != nil {
+	if err := access.RequireAdmin(); err != nil {
 		return web.Fail(err)
 	}
+	workspace := access.Workspace
+	member := access.Member
 	form, err := r.Validate[importForm]()
 	if err != nil {
 		return web.Fail(err)
 	}
-	exists, err := admin.Scoped[models.PriceList](workspace).WhereEq("id", form.PriceListID).Exists(r)
+	exists, err := admin.Scoped[models.PriceList](access).WhereEq("id", form.PriceListID).Exists(r)
 	if err != nil {
 		return web.Fail(err)
 	}

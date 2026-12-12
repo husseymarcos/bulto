@@ -119,7 +119,7 @@ func TestAdminManagesPriceListsAndExactTierPrices(t *testing.T) {
 	client.Get(pricesURL).AssertInertia("Admin/Prices").AssertProp(prop, strconv.FormatInt(math.MaxInt64, 10))
 	client.PutJSON(priceURL, map[string]any{"unit_price_cents": "9223372036854775808"}).AssertUnprocessable().AssertInvalid("unit_price_cents")
 	client.PutJSON(priceURL, map[string]any{"unit_price_cents": "-1"}).AssertUnprocessable().AssertInvalid("unit_price_cents")
-	client.PutJSON(priceURL, map[string]any{}).AssertUnprocessable().AssertInvalid("unit_price_cents")
+	client.PutJSON(priceURL, map[string]any{}).AssertUnprocessable().AssertInvalid("unit_price")
 
 	form["name"], form["show_prices"], form["is_default"] = "Sin precios", false, false
 	client.PutJSON(listURL, form).AssertRedirect(pricesURL)
@@ -135,6 +135,51 @@ func TestAdminManagesPriceListsAndExactTierPrices(t *testing.T) {
 	client.Get(pricesURL).AssertInertia("Admin/Prices").AssertProp("list.currency", "ARS")
 	client.DeleteJSON(listURL).AssertRedirect(lists)
 	client.Get(pricesURL).AssertNotFound()
+}
+
+// Prices are typed in major units ("266,80") and stored as exact int64
+// cents; the first product photo (thumbnail when present) rides along.
+func TestAdminPricesAcceptMajorUnitsAndFirstPhoto(t *testing.T) {
+	client, workspace, base := adminCatalog(t)
+	ctx := client.Context()
+	product := client.Create(factories.Product.Recycle(workspace))
+	tier := client.Create(factories.PackagingTier.Recycle(workspace).
+		For("product", product).State(factories.Units("Caja x12", 12, 1)))
+	list := client.Create(factories.PriceList.Recycle(workspace))
+	thumb := "products/first.webp"
+	for _, image := range []models.ProductImage{
+		{WorkspaceID: workspace.ID, ProductID: product.ID, StoragePath: "products/late.jpg", SortOrder: 2},
+		{WorkspaceID: workspace.ID, ProductID: product.ID, StoragePath: "products/first.jpg", ThumbPath: &thumb, SortOrder: 1},
+	} {
+		row := image
+		if err := model.Create(ctx, &row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The handler resolves the thumbnail against the request host, which
+	// the test client serves as example.com.
+	photoURL := "http://example.com/storage/" + thumb
+	pricesURL := fmt.Sprintf("%s/price-lists/%d/prices", base, list.ID)
+	priceURL := fmt.Sprintf("%s/%d", pricesURL, tier.ID)
+	prop := fmt.Sprintf("prices.%d.0.unit_price_cents", product.ID)
+
+	client.From(pricesURL).PutJSON(priceURL, map[string]any{"unit_price": "266,80"}).AssertRedirectBack()
+	client.From(pricesURL).PutJSON(priceURL, map[string]any{"unit_price": "1.234,56"}).AssertRedirectBack()
+	client.From(pricesURL).PutJSON(priceURL, map[string]any{"unit_price": "$ 850"}).AssertRedirectBack()
+	client.Get(pricesURL).AssertInertia("Admin/Prices").AssertProp(prop, "85000").
+		AssertProp(fmt.Sprintf("photos.%d", product.ID), photoURL)
+	client.From(pricesURL).PutJSON(priceURL, map[string]any{"unit_price": "1.23,45"}).
+		AssertUnprocessable().AssertInvalid("unit_price")
+	client.From(pricesURL).PutJSON(priceURL, map[string]any{"unit_price": "-3,50"}).
+		AssertUnprocessable().AssertInvalid("unit_price")
+	client.Get(pricesURL).AssertProp(prop, "85000")
+	client.From(pricesURL).PutJSON(priceURL, map[string]any{"unit_price_cents": "500"}).AssertRedirectBack()
+	client.Get(pricesURL).AssertProp(prop, "500")
+	client.From(pricesURL).PutJSON(priceURL, map[string]any{"unit_price": ""}).AssertRedirectBack()
+	client.Get(pricesURL).AssertProp(prop, nil)
+	client.From(pricesURL).PutJSON(priceURL, map[string]any{"unit_price": "10,00"}).AssertRedirectBack()
+	client.From(pricesURL).PutJSON(priceURL, map[string]any{"unit_price": nil}).AssertRedirectBack()
+	client.Get(pricesURL).AssertProp(prop, nil)
 }
 
 func TestAdminManagesExistingAccountMemberships(t *testing.T) {

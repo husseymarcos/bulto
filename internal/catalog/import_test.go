@@ -13,6 +13,8 @@ func TestParsePriceText(t *testing.T) {
 		present bool
 		wantErr bool
 	}{
+		{"issue example plain cents", "266,80", 26680, true, false},
+		{"issue example dollar prefix", "$ 266,80", 26680, true, false},
 		{"latam grouped", "1.234,56", 123456, true, false},
 		{"us grouped", "1,234.56", 123456, true, false},
 		{"latam dollar prefix", "$ 1.234,56", 123456, true, false},

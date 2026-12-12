@@ -6,17 +6,23 @@ import (
 
 	"go.laravel.com/auth"
 	"go.laravel.com/inertia"
+	"go.laravel.com/storage"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
 	"app/catalogwrite"
 	"app/handlers/admin"
+	pricing "app/internal/catalog"
 	"app/models"
 )
 
+// priceForm accepts the price in major units as typed ("266,80") and, for
+// existing clients, the legacy exact cents. Major units are parsed to
+// integer cents in Go; no floating-point money anywhere.
 type priceForm struct {
-	UnitPriceCents validation.Sometimes[*int64] `json:"unit_price_cents"`
+	UnitPrice      validation.Sometimes[*string] `json:"unit_price"`
+	UnitPriceCents validation.Sometimes[*int64]  `json:"unit_price_cents"`
 }
 
 func (f *priceForm) Rules() validation.Rules {
@@ -76,6 +82,26 @@ func Index(r *web.Request) *web.Response {
 		cents := strconv.FormatInt(item.UnitPriceCents, 10)
 		amounts[item.PackagingTierID] = &cents
 	}
+	photos := make(map[int64]string, len(productIDs))
+	if len(productIDs) > 0 {
+		images, err := admin.Scoped[models.ProductImage](access).WhereIn("product_id", productIDs).
+			OrderBy("sort_order").OrderBy("id").Limit(1).LimitPer("product_id").Get(r)
+		if err != nil {
+			return web.Fail(err)
+		}
+		disk := storage.Use("public")
+		for _, image := range images {
+			path := image.StoragePath
+			if image.ThumbPath != nil && *image.ThumbPath != "" {
+				path = *image.ThumbPath
+			}
+			url, err := disk.URL(r, path)
+			if err != nil {
+				return web.Fail(err)
+			}
+			photos[image.ProductID] = url
+		}
+	}
 	prices := make(map[int64][]tierPrice)
 	for _, tier := range tiers {
 		prices[tier.ProductID] = append(prices[tier.ProductID], tierPrice{
@@ -83,7 +109,7 @@ func Index(r *web.Request) *web.Response {
 		})
 	}
 	return inertia.Render("Admin/Prices", inertia.Props{
-		"workspace": workspace, "list": list, "products": products, "prices": prices,
+		"workspace": workspace, "list": list, "products": products, "prices": prices, "photos": photos,
 	})
 }
 
@@ -109,9 +135,22 @@ func Update(r *web.Request) *web.Response {
 		if err != nil {
 			return err
 		}
-		cents, present := form.UnitPriceCents.Get()
-		if !present {
-			return admin.Invalid("unit_price_cents", "Ingresá un precio o enviá el campo vacío para quitarlo.")
+		var cents *int64
+		if typed, present := form.UnitPrice.Get(); present {
+			// An explicit empty/null price clears the tier price.
+			if typed != nil {
+				parsed, hasPrice, err := pricing.ParsePriceText(*typed)
+				if err != nil {
+					return admin.Invalid("unit_price", "Ingresá un precio válido, por ejemplo 1.234,56.")
+				}
+				if hasPrice {
+					cents = &parsed
+				}
+			}
+		} else if legacy, present := form.UnitPriceCents.Get(); present {
+			cents = legacy
+		} else {
+			return admin.Invalid("unit_price", "Ingresá un precio o dejá el campo vacío para quitarlo.")
 		}
 		if err := catalogwrite.New(workspace.ID).SetPrice(r, list.ID, tier.ID, cents); err != nil {
 			if errors.Is(err, catalogwrite.ErrPriceListNotFound) || errors.Is(err, catalogwrite.ErrTierNotFound) {

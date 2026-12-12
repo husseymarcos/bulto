@@ -71,7 +71,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	if !exists {
-		return web.Fail(admin.Invalid("price_list_id", "Elegí una lista de precios de este espacio."))
+		return web.Fail(admin.Invalid("price_list_id", "Elegí una lista de precios de esta empresa."))
 	}
 	dir := fmt.Sprintf("imports/%d", workspace.ID)
 	storagePath, err := form.File.Store(r, storage.From(r), dir)

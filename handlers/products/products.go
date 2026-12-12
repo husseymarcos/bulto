@@ -191,7 +191,7 @@ func saveProduct(ctx context.Context, access admin.Access, product models.Produc
 		Active:      *form.Active,
 	})
 	if errors.Is(err, catalogwrite.ErrCategoryNotFound) {
-		return admin.Invalid("category_id", "Elegí una categoría de este espacio.")
+		return admin.Invalid("category_id", "Elegí una categoría de esta empresa.")
 	}
 	if errors.Is(err, catalogwrite.ErrSKUInUse) {
 		return admin.Invalid("sku", "Ya existe un producto con ese SKU.")

@@ -16,7 +16,7 @@ import (
 func Index(r *web.Request) *web.Response {
 	user := models.CurrentUser(r)
 	if user == nil {
-		return web.Fail(auth.Deny("Iniciá sesión para administrar un espacio de trabajo."))
+		return web.Fail(auth.Deny("Iniciá sesión para administrar una empresa."))
 	}
 
 	memberships, err := model.Query[models.WorkspaceMember]().

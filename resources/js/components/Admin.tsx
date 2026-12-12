@@ -275,7 +275,7 @@ function Sidebar({
                         href="/admin"
                         onClick={onClose}
                         aria-current={!workspace ? 'page' : undefined}
-                        title={narrow ? 'Espacios de trabajo' : undefined}
+                        title={narrow ? 'Empresas' : undefined}
                         className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm ${
                             !workspace
                                 ? 'gloss-raised text-white'
@@ -283,7 +283,7 @@ function Sidebar({
                         }`}
                     >
                         <Building2 className="size-[18px] shrink-0" strokeWidth={1.75} />
-                        {!narrow && 'Espacios de trabajo'}
+                        {!narrow && 'Empresas'}
                     </Link>
                 </div>
             </nav>

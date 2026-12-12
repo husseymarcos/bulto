@@ -1,8 +1,10 @@
-import { Form, Link } from '@inertiajs/react';
-import { Link2, ShoppingCart } from 'lucide-react';
+import { Link, useForm } from '@inertiajs/react';
+import { ChevronDown, Link2, ShoppingCart } from 'lucide-react';
+import { useState } from 'react';
 import { AdminShell, EmptyState, Pagination, adminUrl, type Page, type Workspace } from '../../components/Admin';
+import { WhatsAppIcon } from '../../components/Catalog';
 import { formatMoney } from '../../lib/money';
-import { Button, buttonClass, QuoteStatusBadge, Select } from '../../components/ui';
+import { Count, IconButton, Select, buttonClass } from '../../components/ui';
 
 type QuoteItem = {
     product_id: number;
@@ -31,43 +33,153 @@ type Quote = {
     rep_member?: { id: number; user?: { id: number; name: string } | null } | null;
 };
 
+type StatusCounts = { all: number; new: number; contacted: number; closed: number };
+
 const statusLabels: Record<Quote['status'], string> = {
     new: 'Nuevo',
     contacted: 'Contactado',
     closed: 'Cerrado',
 };
 
-const filters: { value: '' | Quote['status']; label: string }[] = [
-    { value: '', label: 'Todos' },
-    { value: 'new', label: 'Nuevos' },
-    { value: 'contacted', label: 'Contactados' },
-    { value: 'closed', label: 'Cerrados' },
+const filters: { value: '' | Quote['status']; label: string; count: keyof StatusCounts }[] = [
+    { value: '', label: 'Todos', count: 'all' },
+    { value: 'new', label: 'Nuevos', count: 'new' },
+    { value: 'contacted', label: 'Contactados', count: 'contacted' },
+    { value: 'closed', label: 'Cerrados', count: 'closed' },
 ];
+
+function QuoteRow({ quote, url }: { quote: Quote; url: string }) {
+    const [expanded, setExpanded] = useState(false);
+    const form = useForm({ status: quote.status });
+    const digits = quote.buyer_phone.replace(/\D/g, '');
+    const detailId = `quote-${quote.id}-detail`;
+
+    const changeStatus = (status: Quote['status']) => {
+        form.setData('status', status);
+        form.transform(() => ({ status }));
+        form.put(`${url}/${quote.id}`, {
+            preserveScroll: true,
+            onError: () => form.setData('status', quote.status),
+        });
+    };
+
+    return (
+        <li className="border-b border-white/5 last:border-b-0">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-3 sm:px-4">
+                <IconButton
+                    label={expanded ? `Contraer el pedido #${quote.id}` : `Expandir el pedido #${quote.id}`}
+                    active={expanded}
+                    aria-expanded={expanded}
+                    aria-controls={detailId}
+                    onClick={() => setExpanded((value) => !value)}
+                >
+                    <ChevronDown className={expanded ? 'rotate-180' : ''} />
+                </IconButton>
+                <div className="min-w-40 flex-1">
+                    <strong className="text-sm text-white">
+                        {quote.buyer_name} <span className="font-normal text-neutral-500">#{quote.id}</span>
+                    </strong>
+                    <small>
+                        {quote.catalog_link?.title ?? 'Link'} · Vendedor: {quote.rep_member?.user?.name ?? '—'} ·{' '}
+                        {new Date(quote.created_at).toLocaleString('es-AR')}
+                    </small>
+                </div>
+                <strong className="text-sm text-white">
+                    {quote.items.some((item) => item.prices_hidden)
+                        ? 'A cotizar'
+                        : formatMoney(quote.total_cents, quote.currency, false)}
+                </strong>
+                <Select
+                    className="w-36 shrink-0"
+                    aria-label={`Estado del pedido #${quote.id}`}
+                    value={form.data.status}
+                    disabled={form.processing}
+                    onChange={(event) => changeStatus(event.target.value as Quote['status'])}
+                >
+                    {Object.entries(statusLabels).map(([value, label]) => (
+                        <option key={value} value={value}>
+                            {label}
+                        </option>
+                    ))}
+                </Select>
+                {digits && (
+                    <a
+                        className={buttonClass('secondary', 'sm')}
+                        href={`https://wa.me/${digits}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        aria-label={`Abrir WhatsApp con ${quote.buyer_name}`}
+                    >
+                        <WhatsAppIcon /> WhatsApp
+                    </a>
+                )}
+            </div>
+            {form.errors.status && (
+                <p className="admin-error px-4 pb-3" role="alert">
+                    {form.errors.status}
+                </p>
+            )}
+            {expanded && (
+                <div id={detailId} className="grid gap-2 border-t border-white/5 px-4 py-3">
+                    <small>
+                        Teléfono: <a href={`tel:${quote.buyer_phone}`}>{quote.buyer_phone}</a>
+                        {quote.buyer_note && <> · Nota: {quote.buyer_note}</>}
+                    </small>
+                    <ul className="admin-quote-items">
+                        {quote.items.map((item) => (
+                            <li key={item.packaging_tier_id}>
+                                <span>
+                                    {item.sku} · {item.name} · {item.packs} × {item.tier_label} ={' '}
+                                    {item.packs * item.units_per_pack} u.
+                                </span>
+                                <strong>
+                                    {item.prices_hidden
+                                        ? 'A cotizar'
+                                        : formatMoney(item.line_total_cents, quote.currency, false)}
+                                </strong>
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            )}
+        </li>
+    );
+}
 
 export default function Quotes({
     workspace,
     quotes,
     filter,
+    counts,
 }: {
     workspace: Workspace;
     quotes: Page<Quote>;
     filter: string;
+    counts: StatusCounts;
 }) {
     const url = adminUrl(workspace, 'quotes');
 
     return (
         <AdminShell workspace={workspace} section="quotes" title="Pedidos">
-            <nav className="admin-actions" aria-label="Filtrar por estado">
-                {filters.map((entry) => (
-                    <Link
-                        key={entry.value || 'all'}
-                        href={entry.value ? `${url}?status=${entry.value}` : url}
-                        aria-current={filter === entry.value ? 'page' : undefined}
-                        className={filter === entry.value ? buttonClass('primary') : buttonClass('secondary')}
-                    >
-                        {entry.label}
-                    </Link>
-                ))}
+            <nav className="mb-4 flex flex-wrap gap-1 border-b border-white/10" aria-label="Filtrar por estado">
+                {filters.map((entry) => {
+                    const active = filter === entry.value;
+                    return (
+                        <Link
+                            key={entry.value || 'all'}
+                            href={entry.value ? `${url}?status=${entry.value}` : url}
+                            aria-current={active ? 'page' : undefined}
+                            className={`-mb-px inline-flex items-center gap-2 border-b-2 px-3 py-2 text-sm transition focus-visible:outline-2 focus-visible:outline-emerald-400 ${
+                                active
+                                    ? 'border-emerald-400 font-medium text-white'
+                                    : 'border-transparent text-neutral-400 hover:text-neutral-100'
+                            }`}
+                        >
+                            {entry.label}
+                            <Count value={counts[entry.count]} />
+                        </Link>
+                    );
+                })}
             </nav>
             {quotes.data.length === 0 ? (
                 <EmptyState
@@ -88,65 +200,7 @@ export default function Quotes({
             ) : (
                 <ul className="admin-quotes">
                     {quotes.data.map((quote) => (
-                        <li key={quote.id} className="admin-panel admin-quote">
-                            <div className="admin-quote-head">
-                                <div>
-                                    <strong>{quote.buyer_name}</strong>
-                                    <small>
-                                        <a href={`tel:${quote.buyer_phone}`}>{quote.buyer_phone}</a> · Pedido #
-                                        {quote.id} · {new Date(quote.created_at).toLocaleString('es-AR')}
-                                    </small>
-                                    <small>
-                                        {quote.catalog_link?.title ?? 'Link'} · Vendedor:{' '}
-                                        {quote.rep_member?.user?.name ?? '—'} ·{' '}
-                                        <QuoteStatusBadge status={quote.status} />
-                                    </small>
-                                    {quote.buyer_note && <small>Nota: {quote.buyer_note}</small>}
-                                </div>
-                                <strong>
-                                    {quote.items.some((item) => item.prices_hidden)
-                                        ? 'A cotizar'
-                                        : formatMoney(quote.total_cents, quote.currency, false)}
-                                </strong>
-                            </div>
-                            <ul className="admin-quote-items">
-                                {quote.items.map((item) => (
-                                    <li key={item.packaging_tier_id}>
-                                        <span>
-                                            {item.sku} · {item.name} · {item.packs} × {item.tier_label} ={' '}
-                                            {item.packs * item.units_per_pack} u.
-                                        </span>
-                                        <strong>
-                                            {item.prices_hidden
-                                                ? 'A cotizar'
-                                                : formatMoney(item.line_total_cents, quote.currency, false)}
-                                        </strong>
-                                    </li>
-                                ))}
-                            </ul>
-                            <Form action={`${url}/${quote.id}`} method="put" className="admin-quote-update">
-                                {({ errors, processing }) => (
-                                    <>
-                                        <label htmlFor={`status-${quote.id}`}>Estado</label>
-                                        <Select id={`status-${quote.id}`} name="status" defaultValue={quote.status}>
-                                            {Object.entries(statusLabels).map(([value, label]) => (
-                                                <option key={value} value={value}>
-                                                    {label}
-                                                </option>
-                                            ))}
-                                        </Select>
-                                        <Button type="submit" variant="secondary" disabled={processing}>
-                                            Guardar estado
-                                        </Button>
-                                        {errors.status && (
-                                            <p className="admin-error" role="alert">
-                                                {errors.status}
-                                            </p>
-                                        )}
-                                    </>
-                                )}
-                            </Form>
-                        </li>
+                        <QuoteRow key={quote.id} quote={quote} url={url} />
                     ))}
                 </ul>
             )}

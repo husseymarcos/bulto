@@ -319,7 +319,6 @@ function Sidebar({
                 </div>
             )}
 
-            <ThemePicker compact={narrow} />
             {auth?.user && (
                 <div
                     className={`gloss flex items-center gap-3 rounded-xl bg-neutral-900 p-2.5 ${narrow ? 'lg:flex-col' : ''}`}
@@ -333,6 +332,7 @@ function Sidebar({
                             <span className="block truncate text-xs text-neutral-500">{auth.user.email}</span>
                         </span>
                     )}
+                    <ThemePicker />
                     <Link
                         href="/logout"
                         method="post"

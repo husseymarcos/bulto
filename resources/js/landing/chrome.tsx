@@ -1,4 +1,3 @@
-import { ThemePicker } from '../components/ThemePicker';
 import { Link } from '@inertiajs/react';
 import type { CSSProperties, ReactNode } from 'react';
 import { Logo } from '../components/Logo';
@@ -63,7 +62,6 @@ export function Nav() {
                 ))}
             </nav>
             <div className="flex items-center gap-2">
-                <ThemePicker compact />
                 <CTA href="/login" look="ghost">
                     Ingresar
                 </CTA>

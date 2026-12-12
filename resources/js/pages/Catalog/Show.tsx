@@ -11,7 +11,6 @@ import {
     focus,
     stockLabels,
 } from '../../components/Catalog';
-import { ThemePicker } from '../../components/ThemePicker';
 import { Button, TextInput, Textarea } from '../../components/ui';
 import { formatMoney } from '../../lib/money';
 
@@ -219,7 +218,6 @@ export default function Show({
                             <p className="truncate text-sm font-semibold text-white">{workspace.name}</p>
                             <p className="truncate text-xs text-neutral-500">{link.title}</p>
                         </div>
-                        <ThemePicker compact />
                     </div>
                     {!locked && all.length > 0 && (
                         <>

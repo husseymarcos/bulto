@@ -1,4 +1,3 @@
-import { ThemePicker } from './ThemePicker';
 import { Head, Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 import { Logo } from './Logo';
@@ -24,7 +23,6 @@ export function OnboardingLayout({
                     <Logo className="size-8" />
                     Bulto
                 </span>
-                <ThemePicker compact />
                 <Link
                     href="/bienvenida/listo"
                     method="post"

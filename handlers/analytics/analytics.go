@@ -35,9 +35,21 @@ func (f *filters) Rules() validation.Rules {
 type totals struct {
 	Opens        int64 `json:"opens"`
 	ProductViews int64 `json:"product_views"`
+	AddToCart    int64 `json:"add_to_cart"`
 	Searches     int64 `json:"searches"`
 	Quotes       int64 `json:"quotes"`
 	Sessions     int64 `json:"sessions"`
+}
+
+// dailyPoint is one calendar day of the trend series the charts plot:
+// zero-filled days keep the x axis continuous over quiet stretches.
+type dailyPoint struct {
+	Date         string `json:"date"`
+	Opens        int64  `json:"opens"`
+	ProductViews int64  `json:"product_views"`
+	AddToCart    int64  `json:"add_to_cart"`
+	Searches     int64  `json:"searches"`
+	Quotes       int64  `json:"quotes"`
 }
 
 type productStat struct {
@@ -129,6 +141,17 @@ func Index(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	seriesRows, err := metrics.DailySeries(r, rng)
+	if err != nil {
+		return web.Fail(err)
+	}
+	series := make([]dailyPoint, 0, len(seriesRows))
+	for _, row := range seriesRows {
+		series = append(series, dailyPoint{
+			Date: row.Date, Opens: row.Opens, ProductViews: row.ProductViews,
+			AddToCart: row.AddToCart, Searches: row.Searches, Quotes: row.Quotes,
+		})
+	}
 
 	byLink := make([]linkStat, 0, len(scopedLinks))
 	opensByRep := map[int64]int64{}
@@ -190,9 +213,10 @@ func Index(r *web.Request) *web.Response {
 		"link_id":   f.LinkID,
 		"links":     options,
 		"totals": totals{
-			Opens: counts.Opens, ProductViews: counts.ProductViews, Searches: counts.Searches,
-			Quotes: quoteStats.Total, Sessions: counts.Sessions,
+			Opens: counts.Opens, ProductViews: counts.ProductViews, AddToCart: counts.AddToCart,
+			Searches: counts.Searches, Quotes: quoteStats.Total, Sessions: counts.Sessions,
 		},
+		"series":  series,
 		"by_link": byLink,
 		"recent":  recent,
 	}

@@ -8,8 +8,8 @@
 // routes and on the session-free beacon alike.
 //
 // Reading: Metrics answers counts, sessions, per-link and per-product
-// breakdowns, and weekly activity over a link set and a date range in
-// the dashboard timezone.
+// breakdowns, and daily and weekly activity over a link set and a date
+// range in the dashboard timezone.
 package intent
 
 import (
@@ -140,12 +140,12 @@ type Event struct {
 }
 
 // Record stores one event for link on behalf of buyer. Beacon events
-// (link_open, product_view, search) are deduplicated per buyer session:
-// opening the same link, viewing the same product, or repeating the
-// same normalized search records one row, and the link row is locked
-// so concurrent tabs cannot both pass the dedup check. quote_submit
-// events are never deduplicated; they join the caller's transaction
-// (see RecordQuote).
+// (link_open, product_view, add_to_cart, search) are deduplicated per
+// buyer session: opening the same link, viewing or adding the same
+// product, or repeating the same normalized search records one row,
+// and the link row is locked so concurrent tabs cannot both pass the
+// dedup check. quote_submit events are never deduplicated; they join
+// the caller's transaction (see RecordQuote).
 func Record(ctx context.Context, link models.CatalogLink, buyer Buyer, e Event) error {
 	if e.Type == models.EventQuoteSubmit {
 		return recordQuote(ctx, link, buyer, e)
@@ -160,7 +160,7 @@ func Record(ctx context.Context, link models.CatalogLink, buyer Buyer, e Event) 
 	var productID *int64
 	metadata := map[string]string{}
 	switch e.Type {
-	case models.EventProductView:
+	case models.EventProductView, models.EventAddToCart:
 		productID = e.ProductID
 	case models.EventSearch:
 		query := normalizeQuery(e.Query)
@@ -267,8 +267,8 @@ func normalizeQuery(query string) string {
 }
 
 // alreadyRecorded reports whether this session already recorded the same
-// signal on this link: same type, same product for product views, and the
-// same normalized query for searches.
+// signal on this link: same type, same product for product views and cart
+// adds, and the same normalized query for searches.
 func alreadyRecorded(ctx context.Context, link models.CatalogLink, sessionHash string, eventType models.EventType, productID *int64, query string) (bool, error) {
 	q := model.Query[models.CatalogEvent]().
 		WhereEq("workspace_id", link.WorkspaceID).

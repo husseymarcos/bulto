@@ -40,10 +40,22 @@ func Store(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	dir := fmt.Sprintf("products/%d", product.ID)
-	storagePath, err := form.Image.Store(r, storage.Use("public"), dir)
-	if err != nil {
+	if err := Attach(r, access, product, form.Image); err != nil {
 		return web.Fail(err)
+	}
+	return web.RedirectRoute("admin.products.edit", "workspace", workspace.ID, "product", product.ID).
+		With("status", "Foto subida; la miniatura se genera en segundo plano.")
+}
+
+// Attach stores one uploaded photo on an existing product, records it after
+// the product's current photos, and queues the WebP thumbnail job. The
+// product-create flow reuses it right after the product row exists, so both
+// paths generate thumbnails the same way.
+func Attach(r *web.Request, access admin.Access, product models.Product, upload *web.Upload) error {
+	dir := fmt.Sprintf("products/%d", product.ID)
+	storagePath, err := upload.Store(r, storage.Use("public"), dir)
+	if err != nil {
+		return err
 	}
 	var image models.ProductImage
 	err = access.Write(r, func(r *web.Request) error {
@@ -52,22 +64,21 @@ func Store(r *web.Request) *web.Response {
 			return err
 		}
 		image = models.ProductImage{
-			WorkspaceID: workspace.ID, ProductID: product.ID,
+			WorkspaceID: access.Workspace.ID, ProductID: product.ID,
 			StoragePath: storagePath, SortOrder: int64(count),
 		}
 		return model.Create(r, &image)
 	})
 	if err != nil {
 		_ = storage.Use("public").Delete(r, storagePath)
-		return web.Fail(err)
+		return err
 	}
 	if _, err := queue.Dispatch(r, jobs.OptimizeProductImage{
-		WorkspaceID: workspace.ID, ProductImageID: image.ID,
+		WorkspaceID: access.Workspace.ID, ProductImageID: image.ID,
 	}); err != nil {
-		return web.Fail(err)
+		return err
 	}
-	return web.RedirectRoute("admin.products.edit", "workspace", workspace.ID, "product", product.ID).
-		With("status", "Foto subida; la miniatura se genera en segundo plano.")
+	return nil
 }
 
 func Destroy(r *web.Request) *web.Response {

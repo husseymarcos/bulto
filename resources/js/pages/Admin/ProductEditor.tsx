@@ -1,6 +1,8 @@
 import { Link, router, useForm } from '@inertiajs/react';
-import { useRef, type SubmitEvent } from 'react';
+import { ImagePlus } from 'lucide-react';
+import { useEffect, useRef, useState, type SubmitEvent } from 'react';
 import { AdminShell, DeleteRecord, Field, adminUrl, type Workspace } from '../../components/Admin';
+import { ProductImage } from '../../components/Catalog';
 import { stockLabels } from './Products';
 import { Button, Select, Textarea, TextInput } from '../../components/ui';
 
@@ -47,9 +49,30 @@ export default function ProductEditor({
         stock_status: product?.stock_status ?? 'in_stock',
         active: product?.active ?? true,
         tiers: initialTiers.map(toTierInput),
+        image: null as File | null,
     });
     const { data, errors, setData, processing } = form;
     const imageUpload = useForm({ image: null as File | null });
+    const [pendingPreview, setPendingPreview] = useState<string | null>(null);
+    const pendingPreviewRef = useRef<string | null>(null);
+    const pendingInput = useRef<HTMLInputElement>(null);
+
+    useEffect(
+        () => () => {
+            if (pendingPreviewRef.current) URL.revokeObjectURL(pendingPreviewRef.current);
+        },
+        [],
+    );
+
+    function choosePendingImage(file: File | null) {
+        if (pendingPreviewRef.current) URL.revokeObjectURL(pendingPreviewRef.current);
+        const preview = file ? URL.createObjectURL(file) : null;
+        pendingPreviewRef.current = preview;
+        setPendingPreview(preview);
+        form.setData('image', file);
+        form.clearErrors('image');
+        if (pendingInput.current) pendingInput.current.value = '';
+    }
 
     function updateTier(key: number, field: 'label' | 'units_per_pack' | 'min_packs', value: string) {
         setData(
@@ -60,7 +83,7 @@ export default function ProductEditor({
 
     function submit(event: SubmitEvent) {
         event.preventDefault();
-        form.transform((values) => ({
+        form.transform(({ image, ...values }) => ({
             ...values,
             category_id: values.category_id || null,
             description: values.description || null,
@@ -70,9 +93,10 @@ export default function ProductEditor({
                 units_per_pack,
                 min_packs,
             })),
+            ...(product || !image ? {} : { image }),
         }));
         if (product) form.put(`${url}/${product.id}`);
-        else form.post(url);
+        else form.post(url, { forceFormData: true });
     }
 
     return (
@@ -252,6 +276,95 @@ export default function ProductEditor({
                         Agregar presentación
                     </Button>
                 </section>
+                {!product && (
+                    <section className="admin-panel" aria-labelledby="product-image">
+                        <h2 id="product-image">Foto (opcional)</h2>
+                        <div
+                            className="grid gap-3"
+                            onDragOver={(event) => event.preventDefault()}
+                            onDrop={(event) => {
+                                event.preventDefault();
+                                choosePendingImage(event.dataTransfer.files?.[0] ?? null);
+                            }}
+                        >
+                            <input
+                                ref={pendingInput}
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                aria-label="Foto del producto (opcional)"
+                                onChange={(event) => choosePendingImage(event.target.files?.[0] ?? null)}
+                            />
+                            {pendingPreview ? (
+                                <>
+                                    <div
+                                        className="gloss grid w-full max-w-56 content-start gap-2.5 rounded-xl p-2"
+                                        aria-label="Vista previa en el catálogo del comprador"
+                                    >
+                                        <span className="relative block">
+                                            <ProductImage
+                                                src={pendingPreview}
+                                                className={`aspect-square w-full rounded-lg ${data.stock_status === 'out_of_stock' ? 'opacity-50' : ''}`}
+                                            />
+                                            {data.stock_status !== 'in_stock' && (
+                                                <span className="absolute top-2 left-2 rounded-md bg-neutral-950/85 px-2 py-1 text-[11px] font-medium text-neutral-200 backdrop-blur">
+                                                    {stockLabels[data.stock_status]}
+                                                </span>
+                                            )}
+                                        </span>
+                                        <span className="grid gap-1 px-1 pb-1">
+                                            <span className="line-clamp-2 min-h-10 text-sm leading-5 font-medium text-white">
+                                                {data.name || 'Nombre del producto'}
+                                            </span>
+                                            <span className="text-sm font-medium text-neutral-300">A cotizar</span>
+                                            <span className="text-xs text-neutral-500">
+                                                {data.tiers
+                                                    .map((tier) => tier.label)
+                                                    .filter(Boolean)
+                                                    .join(' · ') || 'Unidad'}
+                                            </span>
+                                        </span>
+                                    </div>
+                                    <p className="admin-muted">Así se va a ver en el catálogo del comprador.</p>
+                                    <div className="flex flex-wrap items-center gap-2.5">
+                                        <Button
+                                            type="button"
+                                            variant="secondary"
+                                            onClick={() => pendingInput.current?.click()}
+                                        >
+                                            Cambiar foto
+                                        </Button>
+                                        <Button type="button" variant="danger" onClick={() => choosePendingImage(null)}>
+                                            Quitar foto
+                                        </Button>
+                                    </div>
+                                </>
+                            ) : (
+                                <>
+                                    <div>
+                                        <Button
+                                            type="button"
+                                            variant="secondary"
+                                            icon={<ImagePlus className="size-4" aria-hidden />}
+                                            onClick={() => pendingInput.current?.click()}
+                                        >
+                                            Elegir foto
+                                        </Button>
+                                    </div>
+                                    <p className="admin-muted">
+                                        Arrastrá una imagen acá o elegila desde tu dispositivo. La miniatura web se
+                                        genera al guardar, igual que en la edición.
+                                    </p>
+                                </>
+                            )}
+                            {errors.image && (
+                                <p className="admin-error" role="alert">
+                                    {errors.image}
+                                </p>
+                            )}
+                        </div>
+                    </section>
+                )}
                 <div className="admin-actions">
                     <Button variant="primary" type="submit" disabled={processing}>
                         Guardar producto

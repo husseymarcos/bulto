@@ -1,3 +1,4 @@
+import { Tooltip } from './Tooltip';
 import { Check, ChevronDown, LoaderCircle, Search } from 'lucide-react';
 import {
     Children,
@@ -76,18 +77,19 @@ export function IconButton({
     ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string; active?: boolean }) {
     return (
-        <button
-            type="button"
-            aria-label={label}
-            title={label}
-            aria-pressed={active || undefined}
-            className={`grid size-8 cursor-pointer place-items-center rounded-lg transition disabled:cursor-default disabled:opacity-40 [&>svg]:size-4 ${focus} ${
-                active ? 'gloss-raised text-white' : 'text-neutral-400 hover:bg-white/5 hover:text-white'
-            } ${className}`}
-            {...props}
-        >
-            {children}
-        </button>
+        <Tooltip content={label}>
+            <button
+                type="button"
+                aria-label={label}
+                aria-pressed={active || undefined}
+                className={`grid size-8 cursor-pointer place-items-center rounded-lg transition disabled:cursor-default disabled:opacity-40 [&>svg]:size-4 ${focus} ${
+                    active ? 'gloss-raised text-white' : 'text-neutral-400 hover:bg-white/5 hover:text-white'
+                } ${className}`}
+                {...props}
+            >
+                {children}
+            </button>
+        </Tooltip>
     );
 }
 

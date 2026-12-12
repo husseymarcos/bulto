@@ -1,3 +1,4 @@
+import { ThemePicker } from '../components/ThemePicker';
 import { Head } from '@inertiajs/react';
 import { ArrowUpRight, PanelLeft, Plus, Search, Trash2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
@@ -26,6 +27,9 @@ export default function DesignSystem() {
         <div className="min-h-screen bg-neutral-950 px-6 py-8 text-neutral-100 sm:px-10" lang="es-AR">
             <Head title="Bulto UI" />
             <header className="mb-8 border-b border-white/5 pb-6">
+                <div className="float-right">
+                    <ThemePicker />
+                </div>
                 <h1 className="text-2xl font-semibold tracking-tight text-white">Bulto UI</h1>
                 <p className="mt-1 text-sm text-neutral-500">
                     Cada componente sobre el shell (izquierda) y sobre el panel de contenido (derecha).

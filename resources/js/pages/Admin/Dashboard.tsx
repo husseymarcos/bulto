@@ -231,8 +231,8 @@ function RevenueCard({ revenue }: { revenue: Revenue }) {
                         >
                             <defs>
                                 <linearGradient id={gradient} x1="0" x2="0" y1="0" y2="1">
-                                    <stop offset="0%" stopColor="#d4d4d4" stopOpacity="0.28" />
-                                    <stop offset="100%" stopColor="#d4d4d4" stopOpacity="0" />
+                                    <stop offset="0%" stopColor="var(--color-neutral-300)" stopOpacity="0.28" />
+                                    <stop offset="100%" stopColor="var(--color-neutral-300)" stopOpacity="0" />
                                 </linearGradient>
                             </defs>
                             {ticks.map((tick) => (
@@ -242,7 +242,7 @@ function RevenueCard({ revenue }: { revenue: Revenue }) {
                                     x2={width}
                                     y1={y(tick)}
                                     y2={y(tick)}
-                                    stroke="white"
+                                    stroke="var(--color-white)"
                                     strokeOpacity="0.06"
                                     strokeDasharray="4 6"
                                     vectorEffect="non-scaling-stroke"
@@ -252,7 +252,7 @@ function RevenueCard({ revenue }: { revenue: Revenue }) {
                             <path
                                 d={line}
                                 fill="none"
-                                stroke="#e5e5e5"
+                                stroke="var(--color-neutral-200)"
                                 strokeWidth="1.5"
                                 vectorEffect="non-scaling-stroke"
                             />
@@ -262,7 +262,7 @@ function RevenueCard({ revenue }: { revenue: Revenue }) {
                                     x2={x(shown)}
                                     y1="0"
                                     y2={height}
-                                    stroke="white"
+                                    stroke="var(--color-white)"
                                     strokeOpacity="0.5"
                                     vectorEffect="non-scaling-stroke"
                                 />

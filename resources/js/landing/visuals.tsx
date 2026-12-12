@@ -174,7 +174,7 @@ export function ImportResult() {
 
 export function SharePreview() {
     return (
-        <div className="rounded-lg bg-[#0b141a] p-2.5">
+        <div className="rounded-lg [--color-white:#fff] bg-[#0b141a] p-2.5">
             <div className="ml-auto max-w-[15rem] rounded-lg rounded-tr-sm bg-[#005c4b] p-1.5">
                 <div className="flex gap-2.5 rounded-md bg-black/25 p-2">
                     <Logo className="size-10" />

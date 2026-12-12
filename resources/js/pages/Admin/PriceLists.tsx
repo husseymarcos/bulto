@@ -1,5 +1,6 @@
 import { Form, Link } from '@inertiajs/react';
-import { AdminShell, DeleteRecord, Field, adminUrl, type Workspace } from '../../components/Admin';
+import { Tags } from 'lucide-react';
+import { AdminShell, DeleteRecord, EmptyState, Field, adminUrl, type Workspace } from '../../components/Admin';
 import { Button, Select, TextInput } from '../../components/ui';
 
 export type PriceList = {
@@ -52,7 +53,10 @@ export default function PriceLists({
                             ))}
                         </ul>
                     ) : (
-                        <p className="admin-empty">Todavía no hay listas de precios.</p>
+                        <EmptyState icon={Tags} title="No hay listas de precios">
+                            Creá listas distintas para mayoristas, minoristas o zonas, con precio por unidad, caja y
+                            bulto. Empezá con el formulario.
+                        </EmptyState>
                     ))}
                 <Form
                     key={list?.id ?? 'new'}

@@ -1,5 +1,6 @@
 import { Form, Link } from '@inertiajs/react';
-import { AdminShell, Pagination, adminUrl, type Page, type Workspace } from '../../components/Admin';
+import { Link2, ShoppingCart } from 'lucide-react';
+import { AdminShell, EmptyState, Pagination, adminUrl, type Page, type Workspace } from '../../components/Admin';
 import { formatMoney } from '../../lib/money';
 import { Button, buttonClass, QuoteStatusBadge, Select } from '../../components/ui';
 
@@ -69,7 +70,21 @@ export default function Quotes({
                 ))}
             </nav>
             {quotes.data.length === 0 ? (
-                <p className="admin-empty">Todavía no hay pedidos en esta página.</p>
+                <EmptyState
+                    icon={ShoppingCart}
+                    title={filter ? 'No hay pedidos con este estado' : 'Todavía no llegaron pedidos'}
+                    actions={
+                        !filter && (
+                            <Link className={buttonClass('primary')} href={adminUrl(workspace, 'links')}>
+                                <Link2 className="size-4" /> Compartir un enlace
+                            </Link>
+                        )
+                    }
+                >
+                    {filter
+                        ? 'Probá con otro filtro para ver el resto de los pedidos.'
+                        : 'Cuando un comprador arme un carrito desde tu catálogo y lo envíe por WhatsApp, el pedido aparece acá.'}
+                </EmptyState>
             ) : (
                 <ul className="admin-quotes">
                     {quotes.data.map((quote) => (

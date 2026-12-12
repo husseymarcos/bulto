@@ -1,8 +1,10 @@
 import { Form, Link } from '@inertiajs/react';
+import { Link2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import {
     AdminShell,
     DeleteRecord,
+    EmptyState,
     Field,
     Pagination,
     adminUrl,
@@ -136,7 +138,10 @@ export default function Links({
                                 ))}
                             </ul>
                         ) : (
-                            <p className="admin-empty">Todavía no hay enlaces en esta página.</p>
+                            <EmptyState icon={Link2} title="Todavía no hay enlaces">
+                                Un enlace es un catálogo privado que mandás por WhatsApp. Creá el primero con el
+                                formulario.
+                            </EmptyState>
                         )}
                         <Pagination page={links} />
                     </div>

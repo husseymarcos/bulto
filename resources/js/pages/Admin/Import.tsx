@@ -1,6 +1,7 @@
 import { useForm } from '@inertiajs/react';
 import type { SubmitEvent } from 'react';
-import { AdminShell, Field, adminUrl, type Page, type Workspace } from '../../components/Admin';
+import { Upload } from 'lucide-react';
+import { AdminShell, EmptyState, Field, adminUrl, type Page, type Workspace } from '../../components/Admin';
 import { Button, Select } from '../../components/ui';
 
 type PriceList = { id: number; name: string; currency: string };
@@ -87,7 +88,10 @@ export default function Import({
                 <section className="admin-panel" aria-labelledby="import-history">
                     <h2 id="import-history">Historial</h2>
                     {imports.data.length === 0 ? (
-                        <p className="admin-empty">Todavía no hay importaciones.</p>
+                        <EmptyState icon={Upload} title="Todavía no hay importaciones">
+                            Subí un Excel o CSV con nombre, SKU y precio por presentación para cargar el catálogo de una
+                            vez.
+                        </EmptyState>
                     ) : (
                         <ul className="admin-register">
                             {imports.data.map((imp) => (

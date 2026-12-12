@@ -16,9 +16,9 @@ package offers
 
 import (
 	"context"
-	"errors"
-	"fmt"
+	"strconv"
 
+	"go.laravel.com/db"
 	"go.laravel.com/model"
 	"go.laravel.com/storage"
 
@@ -76,18 +76,11 @@ func (o Offer) Products(ctx context.Context) ([]Product, error) {
 	for _, product := range products {
 		ids = append(ids, product.ID)
 	}
-	tiers, err := model.Query[models.PackagingTier]().
-		WhereEq("workspace_id", o.link.WorkspaceID).WhereIn("product_id", ids).
-		OrderBy("sort_order").OrderBy("id").Get(ctx)
+	tiers, err := o.pricedTiers(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
-	tierIDs := make([]int64, 0, len(tiers))
-	for _, tier := range tiers {
-		tierIDs = append(tierIDs, tier.ID)
-	}
-	resolved, err := o.prices(ctx, tierIDs)
-	if err != nil {
+	if _, err := pricing.ParseCurrency(string(o.priceList.Currency)); err != nil {
 		return nil, err
 	}
 	thumbs, err := o.firstThumbs(ctx, ids)
@@ -96,20 +89,16 @@ func (o Offer) Products(ctx context.Context) ([]Product, error) {
 	}
 	tiersByProduct := make(map[int64][]Tier, len(products))
 	for _, tier := range tiers {
-		price, err := resolved.Lookup(tier.ID)
-		if errors.Is(err, pricing.ErrNoPrice) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
 		row := Tier{
 			ID: tier.ID, Label: tier.Label, UnitsPerPack: tier.UnitsPerPack,
-			MinPacks: tier.MinPacks, Hidden: price.Hidden,
+			MinPacks: tier.MinPacks, Hidden: !o.priceList.ShowPrices,
 		}
-		if !price.Hidden {
-			cents := fmt.Sprint(price.UnitPrice.Cents)
-			row.UnitPriceCents = &cents
+		if o.priceList.ShowPrices {
+			if tier.UnitPriceCents == nil || *tier.UnitPriceCents < 0 {
+				continue
+			}
+			centsText := strconv.FormatInt(*tier.UnitPriceCents, 10)
+			row.UnitPriceCents = &centsText
 		}
 		tiersByProduct[tier.ProductID] = append(tiersByProduct[tier.ProductID], row)
 	}
@@ -126,6 +115,40 @@ func (o Offer) Products(ctx context.Context) ([]Product, error) {
 		out = append(out, row)
 	}
 	return out, nil
+}
+
+// pricedTier is one packaging tier with its price from the link's price
+// list; UnitPriceCents is nil when the list has no item for the tier.
+type pricedTier struct {
+	ID             int64
+	ProductID      int64
+	Label          string
+	UnitsPerPack   int64
+	MinPacks       int64
+	UnitPriceCents *int64
+}
+
+// pricedTiers loads the offered products' tiers in tier order. A list
+// that shows prices joins its items in the same scan; a hidden list
+// needs no price column.
+func (o Offer) pricedTiers(ctx context.Context, productIDs []int64) ([]pricedTier, error) {
+	query := db.Table("packaging_tiers").
+		WhereEq("packaging_tiers.workspace_id", o.link.WorkspaceID).
+		WhereIn("packaging_tiers.product_id", productIDs).
+		OrderBy("packaging_tiers.sort_order").OrderBy("packaging_tiers.id")
+	columns := []string{
+		"packaging_tiers.id", "packaging_tiers.product_id", "packaging_tiers.label",
+		"packaging_tiers.units_per_pack", "packaging_tiers.min_packs",
+	}
+	if o.priceList.ShowPrices {
+		columns = append(columns, "price_list_items.unit_price_cents")
+		query = query.LeftJoinOn("price_list_items", func(q *db.Query) *db.Query {
+			return q.WhereColumn("price_list_items.packaging_tier_id", "=", "packaging_tiers.id").
+				WhereEq("price_list_items.workspace_id", o.priceList.WorkspaceID).
+				WhereEq("price_list_items.price_list_id", o.priceList.ID)
+		})
+	}
+	return query.Select(columns...).Get[pricedTier](ctx)
 }
 
 // Offers reports whether buyers of this link can see the product: an
@@ -149,9 +172,13 @@ func (o Offer) Offers(ctx context.Context, productID int64) (bool, error) {
 // offeredProducts lists the products this link shows, in link order: by
 // sort order for a full link, by pick order for a curated one.
 func (o Offer) offeredProducts(ctx context.Context) ([]models.Product, error) {
-	base := model.Query[models.Product]().WhereEq("workspace_id", o.link.WorkspaceID).WhereEq("active", true)
+	base := func() *db.Query {
+		return db.Table("products").
+			Select("id", "category_id", "sku", "name", "description", "stock_status").
+			WhereEq("workspace_id", o.link.WorkspaceID).WhereEq("active", true)
+	}
 	if o.link.Scope == models.ScopeFull {
-		return base.OrderBy("sort_order").OrderBy("id").Get(ctx)
+		return base().OrderBy("sort_order").OrderBy("id").Get[models.Product](ctx)
 	}
 	picks, err := o.picks(ctx, nil)
 	if err != nil {
@@ -160,7 +187,7 @@ func (o Offer) offeredProducts(ctx context.Context) ([]models.Product, error) {
 	if len(picks) == 0 {
 		return []models.Product{}, nil
 	}
-	rows, err := base.WhereIn("id", picks).Get(ctx)
+	rows, err := base().WhereIn("id", picks).Get[models.Product](ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -208,13 +235,13 @@ func (o Offer) activeProducts(ctx context.Context, ids []int64) (map[int64]model
 // picks returns the link's curated product IDs in pick order. When only
 // is non-empty, picks outside it are dropped.
 func (o Offer) picks(ctx context.Context, only []int64) ([]int64, error) {
-	query := model.Query[models.CatalogLinkProduct]().
+	query := db.Table("catalog_link_products").Select("product_id").
 		WhereEq("workspace_id", o.link.WorkspaceID).WhereEq("catalog_link_id", o.link.ID).
 		OrderBy("sort_order").OrderBy("id")
 	if len(only) > 0 {
 		query = query.WhereIn("product_id", only)
 	}
-	rows, err := query.Get(ctx)
+	rows, err := query.Get[models.CatalogLinkProduct](ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -239,9 +266,10 @@ func (o Offer) prices(ctx context.Context, tierIDs []int64) (pricing.PriceList, 
 	if !o.priceList.ShowPrices || len(tierIDs) == 0 {
 		return resolved, nil
 	}
-	items, err := model.Query[models.PriceListItem]().
+	items, err := db.Table("price_list_items").
+		Select("packaging_tier_id", "unit_price_cents").
 		WhereEq("workspace_id", o.priceList.WorkspaceID).WhereEq("price_list_id", o.priceList.ID).
-		WhereIn("packaging_tier_id", tierIDs).Get(ctx)
+		WhereIn("packaging_tier_id", tierIDs).Get[models.PriceListItem](ctx)
 	if err != nil {
 		return pricing.PriceList{}, err
 	}
@@ -256,17 +284,16 @@ func (o Offer) firstThumbs(ctx context.Context, productIDs []int64) (map[int64]*
 	if len(productIDs) == 0 {
 		return thumbs, nil
 	}
-	images, err := model.Query[models.ProductImage]().
+	images, err := db.Table("product_images").
+		Select("product_id", "storage_path", "thumb_path").
 		WhereEq("workspace_id", o.link.WorkspaceID).WhereIn("product_id", productIDs).
-		OrderBy("sort_order").OrderBy("id").Get(ctx)
+		OrderBy("sort_order").OrderBy("id").Limit(1).LimitPer("product_id").
+		Get[models.ProductImage](ctx)
 	if err != nil {
 		return nil, err
 	}
 	disk := storage.Use("public")
 	for _, image := range images {
-		if _, done := thumbs[image.ProductID]; done {
-			continue
-		}
 		path := image.StoragePath
 		if image.ThumbPath != nil && *image.ThumbPath != "" {
 			path = *image.ThumbPath

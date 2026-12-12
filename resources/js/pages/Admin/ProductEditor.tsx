@@ -26,6 +26,51 @@ function toTierInput(tier: Tier, key: number): TierInput {
 
 type ProductImage = { id: number; url: string; thumb_url: string };
 
+/** Live preview of the buyer catalog card, mirroring the markup in Catalog/Show. */
+function BuyerPreview({
+    name,
+    stockStatus,
+    active,
+    thumbUrl,
+    tierLabels,
+}: {
+    name: string;
+    stockStatus: keyof typeof stockLabels;
+    active: boolean;
+    thumbUrl: string | null;
+    tierLabels: string[];
+}) {
+    const labels = tierLabels.map((label) => label.trim()).filter(Boolean);
+    return (
+        <>
+            <div className="gloss grid content-start gap-2.5 rounded-xl p-2">
+                <span className="relative block">
+                    <ProductImage
+                        src={thumbUrl}
+                        className={`aspect-square w-full rounded-lg ${stockStatus === 'out_of_stock' ? 'opacity-50' : ''}`}
+                    />
+                    {stockStatus !== 'in_stock' && (
+                        <span className="absolute top-2 left-2 rounded-md bg-neutral-950/85 px-2 py-1 text-[11px] font-medium text-neutral-200 backdrop-blur">
+                            {stockLabels[stockStatus]}
+                        </span>
+                    )}
+                </span>
+                <span className="grid gap-1 px-1 pb-1">
+                    <span
+                        className={`line-clamp-2 min-h-10 text-sm leading-5 font-medium ${name.trim() ? 'text-white' : 'text-neutral-500'}`}
+                    >
+                        {name.trim() || 'Nombre del producto'}
+                    </span>
+                    <span className="text-xs text-neutral-500">
+                        {labels.length > 0 ? labels.join(' · ') : 'Sin presentaciones'}
+                    </span>
+                </span>
+            </div>
+            {!active && <p className="admin-muted">Inactivo: no aparece en el catálogo del comprador.</p>}
+        </>
+    );
+}
+
 export default function ProductEditor({
     workspace,
     product,
@@ -106,7 +151,7 @@ export default function ProductEditor({
             title={product ? product.name : 'Nuevo producto'}
             action={<Link href={url}>Volver a productos</Link>}
         >
-            <form className="admin-editor" onSubmit={submit}>
+            <form className="admin-editor-split" onSubmit={submit}>
                 <section className="admin-panel" aria-labelledby="product-details">
                     <h2 id="product-details">Datos del producto</h2>
                     <div className="admin-fields">
@@ -297,49 +342,18 @@ export default function ProductEditor({
                                 onChange={(event) => choosePendingImage(event.target.files?.[0] ?? null)}
                             />
                             {pendingPreview ? (
-                                <>
-                                    <div
-                                        className="gloss grid w-full max-w-56 content-start gap-2.5 rounded-xl p-2"
-                                        aria-label="Vista previa en el catálogo del comprador"
+                                <div className="flex flex-wrap items-center gap-2.5">
+                                    <Button
+                                        type="button"
+                                        variant="secondary"
+                                        onClick={() => pendingInput.current?.click()}
                                     >
-                                        <span className="relative block">
-                                            <ProductImage
-                                                src={pendingPreview}
-                                                className={`aspect-square w-full rounded-lg ${data.stock_status === 'out_of_stock' ? 'opacity-50' : ''}`}
-                                            />
-                                            {data.stock_status !== 'in_stock' && (
-                                                <span className="absolute top-2 left-2 rounded-md bg-neutral-950/85 px-2 py-1 text-[11px] font-medium text-neutral-200 backdrop-blur">
-                                                    {stockLabels[data.stock_status]}
-                                                </span>
-                                            )}
-                                        </span>
-                                        <span className="grid gap-1 px-1 pb-1">
-                                            <span className="line-clamp-2 min-h-10 text-sm leading-5 font-medium text-white">
-                                                {data.name || 'Nombre del producto'}
-                                            </span>
-                                            <span className="text-sm font-medium text-neutral-300">A cotizar</span>
-                                            <span className="text-xs text-neutral-500">
-                                                {data.tiers
-                                                    .map((tier) => tier.label)
-                                                    .filter(Boolean)
-                                                    .join(' · ') || 'Unidad'}
-                                            </span>
-                                        </span>
-                                    </div>
-                                    <p className="admin-muted">Así se va a ver en el catálogo del comprador.</p>
-                                    <div className="flex flex-wrap items-center gap-2.5">
-                                        <Button
-                                            type="button"
-                                            variant="secondary"
-                                            onClick={() => pendingInput.current?.click()}
-                                        >
-                                            Cambiar foto
-                                        </Button>
-                                        <Button type="button" variant="danger" onClick={() => choosePendingImage(null)}>
-                                            Quitar foto
-                                        </Button>
-                                    </div>
-                                </>
+                                        Cambiar foto
+                                    </Button>
+                                    <Button type="button" variant="danger" onClick={() => choosePendingImage(null)}>
+                                        Quitar foto
+                                    </Button>
+                                </div>
                             ) : (
                                 <>
                                     <div>
@@ -372,6 +386,19 @@ export default function ProductEditor({
                     </Button>
                     <Link href={url}>Cancelar</Link>
                 </div>
+                <aside className="admin-panel admin-preview" aria-labelledby="product-preview">
+                    <h2 id="product-preview">Vista del comprador</h2>
+                    <BuyerPreview
+                        name={data.name}
+                        stockStatus={data.stock_status}
+                        active={data.active}
+                        thumbUrl={pendingPreview ?? images[0]?.thumb_url ?? null}
+                        tierLabels={data.tiers.map((tier) => tier.label)}
+                    />
+                    <p className="admin-muted">
+                        Así se ve la tarjeta en el catálogo. Los precios se cargan desde las listas de precios.
+                    </p>
+                </aside>
             </form>
             {product && (
                 <section className="admin-panel" aria-labelledby="product-images">

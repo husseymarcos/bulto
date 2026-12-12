@@ -179,6 +179,9 @@ html[data-theme='dark'] {
     .admin-editor {
         @apply grid max-w-4xl gap-4;
     }
+    .admin-editor-split {
+        @apply grid items-start gap-4;
+    }
     .admin-panel {
         @apply gloss grid min-w-0 gap-4 rounded-xl bg-neutral-900 p-4 sm:p-5;
     }
@@ -259,6 +262,19 @@ html[data-theme='dark'] {
         }
         .admin-price-row {
             grid-template-columns: minmax(0, 1fr) minmax(0, 16rem) auto;
+        }
+    }
+    @media (min-width: 64rem) {
+        .admin-editor-split {
+            grid-template-columns: minmax(0, 1fr) minmax(14rem, 18rem);
+            gap: 1.5rem;
+            max-width: 80rem;
+        }
+        .admin-editor-split .admin-preview {
+            grid-column: 2;
+            grid-row: 1 / -1;
+            position: sticky;
+            top: 1.5rem;
         }
     }
     .admin-picker {

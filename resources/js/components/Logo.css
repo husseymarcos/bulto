@@ -1,53 +1,59 @@
 @media (prefers-reduced-motion: no-preference) {
     .dragon-flight {
-        animation: dragon-glide 4s ease-in-out infinite;
+        transform-origin: 242px 330px;
+        animation: dragon-glide 1.55s ease-in-out infinite;
     }
 
-    .dragon-left,
-    .dragon-right {
-        animation: dragon-beat 4s ease-in-out infinite;
+    .dragon-near,
+    .dragon-far {
+        transform-origin: 218px 335px;
+        animation: dragon-beat 1.55s ease-in-out infinite;
     }
 
-    .dragon-left {
-        transform-origin: 264px 311px;
-        --stroke: -16deg;
-        --fold: 0.94;
+    .dragon-tip {
+        animation: dragon-flex 1.55s ease-in-out infinite;
     }
 
-    .dragon-right {
-        transform-origin: 316px 282px;
-        --stroke: 16deg;
-        --fold: 0.85;
+    .dragon-far {
+        --fold: 0.68;
+        --sweep: 7deg;
+    }
+
+    .dragon-near {
+        --fold: 0.56;
+        --sweep: 11deg;
     }
 }
 
 @keyframes dragon-beat {
     0%,
     100% {
-        transform: rotate(0);
+        transform: skewX(0deg) scaleY(1);
     }
-    22%,
-    54% {
-        transform: rotate(var(--stroke)) scaleX(var(--fold));
-    }
-    39%,
-    74% {
-        transform: rotate(calc(var(--stroke) * -0.25));
+    43% {
+        transform: skewX(calc(-1 * var(--sweep))) scaleY(var(--fold));
     }
 }
 
 @keyframes dragon-glide {
     0%,
     100% {
-        transform: translateY(4%);
+        transform: translateY(2%) rotate(-1deg);
     }
-    30% {
-        transform: translateY(0);
+    55% {
+        transform: translateY(-2%) rotate(1deg);
     }
-    46% {
-        transform: translateY(2%);
+}
+
+@keyframes dragon-flex {
+    0%,
+    100% {
+        transform: skewY(-5deg);
     }
-    63% {
-        transform: translateY(-2%);
+    23% {
+        transform: skewY(-12deg);
+    }
+    62% {
+        transform: skewY(13deg);
     }
 }

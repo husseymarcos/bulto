@@ -1,33 +1,42 @@
-import dragon from '../../images/bulto-icon.webp';
+import dragon from '../../images/dragon-flight.webp';
 import './Logo.css';
 
-// Trace the original artwork in its 512px coordinates. The wings overlap the shoulders
-// so the dashboard background never shows through the joints during a downstroke.
+// Trace the 627px artwork in place. Both wings overlap the shoulder throughout the beat.
 export function Logo({ className }: { className: string }) {
     return (
-        <svg aria-hidden="true" viewBox="0 0 512 512" className={`dragon shrink-0 ${className}`}>
+        <svg aria-hidden="true" viewBox="0 0 627 510" className={`dragon shrink-0 ${className}`}>
             <g className="dragon-flight">
-                <image
-                    href={dragon}
-                    width="512"
-                    height="512"
-                    className="dragon-left"
-                    clipPath="path('M13 218 Q93 171 211 232 L218 238 C196 251 222 280 269 296 L294 360 Q231 297 195 314 Q177 319 173 340 Q148 280 78 321 Q109 230 13 218Z')"
+                <Wing
+                    side="far"
+                    joint={277}
+                    outline="path('M190 252 Q270 117 397 89 Q342 125 333 169 Q259 230 246 309 L186 338 Q224 290 190 252Z')"
                 />
                 <image
                     href={dragon}
-                    width="512"
-                    height="512"
-                    className="dragon-right"
-                    clipPath="path('M291 270 C327 243 344 191 310 175 Q386 107 495 108 Q426 144 458 224 Q403 212 391 275 Q352 239 329 313 L310 320Z')"
+                    width="627"
+                    height="627"
+                    clipPath="path('M26 344 Q48 310 96 298 Q142 294 157 276 Q146 301 101 309 Q129 311 148 303 Q139 315 123 319 Q173 334 202 322 L226 319 L300 316 Q357 314 426 344 C566 397 650 302 544 290 C653 277 619 412 401 368 L363 361 Q369 384 399 396 L410 413 L388 404 L392 414 Q362 408 352 391 Q330 385 317 368 L267 374 L287 394 L298 404 L281 402 L286 409 Q264 410 253 393 Q228 389 219 370 Q189 373 171 358 Q120 345 64 356 Q31 358 26 344Z')"
                 />
-                <image
-                    href={dragon}
-                    width="512"
-                    height="512"
-                    clipPath="path('M211 37 C300 10 365 87 245 107 Q180 125 199 169 L215 177 L213 161 Q232 167 245 195 Q260 201 254 178 Q281 192 282 229 L292 235 L293 218 Q305 227 306 268 L331 315 L336 290 Q363 286 381 314 Q403 324 395 339 L389 329 Q394 341 383 348 Q383 329 375 332 L371 343 Q360 334 368 321 Q351 307 331 317 L345 340 L344 321 Q378 356 370 397 L372 421 Q369 440 357 430 L285 366 L306 373 L284 355 Q260 337 233 347 L251 368 Q277 370 269 391 L260 380 Q265 393 259 401 Q247 377 243 390 L247 398 Q230 395 233 375 Q175 342 222 327 L226 311 L257 311 Q250 267 221 236 L166 208 Q145 195 143 174 Q137 123 201 93 L196 102 L236 86 L229 92 C323 78 278 34 211 37Z')"
+                <Wing
+                    side="near"
+                    joint={320}
+                    outline="path('M181 331 Q225 335 226 263 Q339 142 492 134 Q389 171 386 260 Q336 262 326 313 Q296 296 266 345 L217 354Z')"
                 />
             </g>
         </svg>
+    );
+}
+
+// Shear around the vertical joint so the tip can trail the stroke without pulling away.
+function Wing({ side, joint, outline }: { side: 'near' | 'far'; joint: number; outline: string }) {
+    const artwork = <image href={dragon} width="627" height="627" clipPath={outline} />;
+
+    return (
+        <g className={`dragon-${side}`}>
+            <g clipPath={`inset(0 ${627 - joint - 2}px 0 0)`}>{artwork}</g>
+            <g className="dragon-tip" style={{ transformOrigin: `${joint}px 0` }}>
+                <g clipPath={`inset(0 0 0 ${joint - 2}px)`}>{artwork}</g>
+            </g>
+        </g>
     );
 }

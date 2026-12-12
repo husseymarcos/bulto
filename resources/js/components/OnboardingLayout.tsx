@@ -1,7 +1,7 @@
 import { ThemePicker } from './ThemePicker';
 import { Head, Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
-import bultoIcon from '../../images/bulto-icon.webp';
+import { Logo } from './Logo';
 
 const steps = ['Empresa', 'Producto', 'Compartir'];
 
@@ -21,7 +21,7 @@ export function OnboardingLayout({
             <Head title={title} />
             <header className="flex items-center justify-between px-6 py-5 sm:px-10">
                 <span className="flex items-center gap-2.5 text-sm font-semibold text-white">
-                    <img src={bultoIcon} alt="" className="size-8 rounded-lg" />
+                    <Logo className="size-8" />
                     Bulto
                 </span>
                 <ThemePicker compact />

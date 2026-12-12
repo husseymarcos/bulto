@@ -1,0 +1,289 @@
+package catalogwrite
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"go.laravel.com/db"
+	"go.laravel.com/model"
+
+	"app/models"
+)
+
+// Batch is preloaded catalog state for applying many import-style rows
+// (see ApplyRow) inside one caller transaction without re-reading the
+// workspace's categories, products, tiers, and prices for every row.
+//
+// The caller validates that priceListID belongs to the workspace before
+// building the batch, so ApplyRow never re-checks it or the tiers it
+// writes. ApplyRow stages its writes and commits them to the batch only
+// on success, so the caller can wrap each row in a nested transaction
+// (a savepoint) and roll a failed row back without poisoning the batch.
+type Batch struct {
+	workspaceID int64
+	priceListID int64
+	categories  map[string]models.Category                // by slug
+	products    map[string]models.Product                 // by SKU
+	tiers       map[int64]map[string]models.PackagingTier // product ID -> label -> tier
+	tierLists   map[int64][]models.PackagingTier          // product ID -> tiers
+	prices      map[int64]models.PriceListItem            // tier ID -> item in priceListID
+}
+
+// NewBatch preloads the categories named by categoryNames, the products
+// with the given SKUs, their packaging tiers, and those tiers' prices in
+// priceListID. Lists may repeat or name records that do not exist yet;
+// missing categories and products are created by ApplyRow.
+func (w Writer) NewBatch(ctx context.Context, priceListID int64, categoryNames, skus []string) (*Batch, error) {
+	b := &Batch{
+		workspaceID: w.workspaceID, priceListID: priceListID,
+		categories: map[string]models.Category{}, products: map[string]models.Product{},
+		tiers: map[int64]map[string]models.PackagingTier{}, tierLists: map[int64][]models.PackagingTier{},
+		prices: map[int64]models.PriceListItem{},
+	}
+	slugs := []string{}
+	seenSlug := map[string]bool{}
+	for _, name := range categoryNames {
+		if slug := Slug(strings.TrimSpace(name)); slug != "" && !seenSlug[slug] {
+			seenSlug[slug] = true
+			slugs = append(slugs, slug)
+		}
+	}
+	if len(slugs) > 0 {
+		cats, err := scoped[models.Category](w.workspaceID).WhereIn("slug", slugs).Get(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range cats {
+			b.categories[c.Slug] = c
+		}
+	}
+	uniqSKUs := []string{}
+	seenSKU := map[string]bool{}
+	for _, sku := range skus {
+		if !seenSKU[sku] {
+			seenSKU[sku] = true
+			uniqSKUs = append(uniqSKUs, sku)
+		}
+	}
+	productIDs := []int64{}
+	if len(uniqSKUs) > 0 {
+		products, err := scoped[models.Product](w.workspaceID).WhereIn("sku", uniqSKUs).Get(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range products {
+			b.products[p.SKU] = p
+			productIDs = append(productIDs, p.ID)
+		}
+	}
+	tierIDs := []int64{}
+	if len(productIDs) > 0 {
+		tiers, err := scoped[models.PackagingTier](w.workspaceID).WhereIn("product_id", productIDs).
+			OrderBy("sort_order").OrderBy("id").Get(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, tier := range tiers {
+			if b.tiers[tier.ProductID] == nil {
+				b.tiers[tier.ProductID] = map[string]models.PackagingTier{}
+			}
+			b.tiers[tier.ProductID][tier.Label] = tier
+			b.tierLists[tier.ProductID] = append(b.tierLists[tier.ProductID], tier)
+			tierIDs = append(tierIDs, tier.ID)
+		}
+	}
+	if len(tierIDs) > 0 {
+		items, err := scoped[models.PriceListItem](w.workspaceID).
+			WhereEq("price_list_id", priceListID).WhereIn("packaging_tier_id", tierIDs).Get(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range items {
+			b.prices[item.PackagingTierID] = item
+		}
+	}
+	return b, nil
+}
+
+// ApplyRow writes one import-style row: ensure the category (when
+// category is non-nil), upsert the product by SKU, upsert the tier, and
+// set the tier's price in the batch's price list. The patch's
+// CategoryID is ignored; the category name decides it, and a nil
+// category leaves any stored category alone. A nil priceCents leaves
+// any stored price alone, which is how the importer reads price-less
+// rows; clearing a price stays SetPrice's job.
+//
+// Steps run in the same order as the one-row-at-a-time writers, so the
+// first failing step's error is the row's error. The caller must run
+// ApplyRow inside a transaction it can roll back per row: writes before
+// the failing step are undone by that rollback, and this batch commits
+// its staged state only when ApplyRow returns nil.
+func (b *Batch) ApplyRow(ctx context.Context, category *string, patch ProductPatch, tierIn TierInput, priceCents *int64) error {
+	writes := Writer{workspaceID: b.workspaceID}
+
+	var stagedCategory *models.Category
+	categorySlug := ""
+	if category != nil {
+		categorySlug = Slug(strings.TrimSpace(*category))
+		if cached, ok := b.categories[categorySlug]; ok {
+			stagedCategory = &cached
+		} else {
+			ensured, err := writes.EnsureCategory(ctx, *category)
+			if err != nil {
+				return err
+			}
+			stagedCategory = &ensured
+		}
+	}
+
+	if patch.StockStatus != nil && !validStockStatus(*patch.StockStatus) {
+		return fmt.Errorf("catalogwrite: stock status %q must be in_stock, low_stock or out_of_stock", *patch.StockStatus)
+	}
+	var categoryID *int64
+	if stagedCategory != nil {
+		categoryID = &stagedCategory.ID
+	}
+	stagedProduct, productExists := b.products[patch.SKU]
+	if productExists {
+		values := db.Values{}
+		if patch.Name != "" {
+			values["name"] = patch.Name
+		}
+		if patch.Description != nil {
+			values["description"] = patch.Description
+		}
+		if categoryID != nil {
+			values["category_id"] = categoryID
+		}
+		if patch.StockStatus != nil {
+			values["stock_status"] = *patch.StockStatus
+		}
+		if patch.Active != nil {
+			values["active"] = patch.Active
+		}
+		if len(values) > 0 {
+			if err := model.Update(ctx, &stagedProduct, values); err != nil {
+				return err
+			}
+		}
+	} else {
+		if patch.SKU == "" || patch.Name == "" {
+			return fmt.Errorf("catalogwrite: sku and name are required to create a product")
+		}
+		stagedProduct = models.Product{
+			WorkspaceID: b.workspaceID, CategoryID: categoryID, SKU: patch.SKU, Name: patch.Name,
+			Description: patch.Description, StockStatus: models.InStock, Active: true,
+		}
+		if patch.StockStatus != nil {
+			stagedProduct.StockStatus = *patch.StockStatus
+		}
+		if patch.Active != nil {
+			stagedProduct.Active = *patch.Active
+		}
+		if err := model.Create(ctx, &stagedProduct); err != nil {
+			return err
+		}
+	}
+
+	if err := pricingTier(tierIn).Validate(); err != nil {
+		return err
+	}
+	stagedTier, tierExists := b.lookupTier(stagedProduct.ID, tierIn)
+	if tierExists {
+		if err := model.Update(ctx, &stagedTier, db.Values{
+			"label": tierIn.Label, "units_per_pack": tierIn.UnitsPerPack, "min_packs": tierIn.MinPacks,
+		}); err != nil {
+			return err
+		}
+	} else {
+		if tierIn.ID != 0 {
+			return ErrTierNotOnProduct
+		}
+		stagedTier = models.PackagingTier{
+			WorkspaceID: b.workspaceID, ProductID: stagedProduct.ID, Label: tierIn.Label,
+			UnitsPerPack: tierIn.UnitsPerPack, MinPacks: tierIn.MinPacks,
+			SortOrder: nextTierSortOrder(b.tierLists[stagedProduct.ID]),
+		}
+		if err := model.Create(ctx, &stagedTier); err != nil {
+			return err
+		}
+	}
+
+	var stagedItem *models.PriceListItem
+	if priceCents != nil {
+		if *priceCents < 0 {
+			return ErrNegativePrice
+		}
+		if item, ok := b.prices[stagedTier.ID]; ok {
+			if err := model.Update(ctx, &item, db.Values{"unit_price_cents": *priceCents}); err != nil {
+				return err
+			}
+			stagedItem = &item
+		} else {
+			item := models.PriceListItem{
+				WorkspaceID: b.workspaceID, PriceListID: b.priceListID,
+				PackagingTierID: stagedTier.ID, UnitPriceCents: *priceCents,
+			}
+			if err := model.Create(ctx, &item); err != nil {
+				return err
+			}
+			stagedItem = &item
+		}
+	}
+
+	if stagedCategory != nil {
+		b.categories[categorySlug] = *stagedCategory
+	}
+	b.products[patch.SKU] = stagedProduct
+	b.storeTier(stagedProduct.ID, stagedTier, tierExists)
+	if stagedItem != nil {
+		b.prices[stagedTier.ID] = *stagedItem
+	}
+	return nil
+}
+
+func (b *Batch) lookupTier(productID int64, in TierInput) (models.PackagingTier, bool) {
+	if in.ID != 0 {
+		for _, tier := range b.tierLists[productID] {
+			if tier.ID == in.ID {
+				return tier, true
+			}
+		}
+		return models.PackagingTier{}, false
+	}
+	tier, ok := b.tiers[productID][in.Label]
+	return tier, ok
+}
+
+func (b *Batch) storeTier(productID int64, tier models.PackagingTier, existed bool) {
+	if b.tiers[productID] == nil {
+		b.tiers[productID] = map[string]models.PackagingTier{}
+	}
+	b.tiers[productID][tier.Label] = tier
+	if existed {
+		for i, held := range b.tierLists[productID] {
+			if held.ID == tier.ID {
+				if held.Label != tier.Label {
+					delete(b.tiers[productID], held.Label)
+					b.tiers[productID][tier.Label] = tier
+				}
+				b.tierLists[productID][i] = tier
+				return
+			}
+		}
+	}
+	b.tierLists[productID] = append(b.tierLists[productID], tier)
+}
+
+// nextTierSortOrder mirrors UpsertTier: one past the largest sibling
+// sort order, or zero for a product's first tier.
+func nextTierSortOrder(siblings []models.PackagingTier) int64 {
+	sortOrder := int64(0)
+	for _, sibling := range siblings {
+		if sibling.SortOrder >= sortOrder {
+			sortOrder = sibling.SortOrder + 1
+		}
+	}
+	return sortOrder
+}

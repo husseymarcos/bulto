@@ -28,7 +28,7 @@ import (
 
 // Offer is what one share link offers: its workspace catalog scope priced
 // from one price list. Build it from a link buyers may open (see
-// handlers/catalog.Available) and that link's price list.
+// sharelinks.ResolveAvailable) and that link's price list.
 type Offer struct {
 	link      models.CatalogLink
 	priceList models.PriceList

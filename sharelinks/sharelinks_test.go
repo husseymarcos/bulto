@@ -1,0 +1,554 @@
+package sharelinks_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	"go.laravel.com/hash"
+	"go.laravel.com/laraveltest"
+	"go.laravel.com/model"
+
+	"app/database/factories"
+	"app/models"
+	"app/sharelinks"
+	"app/tests"
+)
+
+type linkSetup struct {
+	client    *laraveltest.Client
+	workspace models.Workspace
+	member    models.WorkspaceMember
+	list      models.PriceList
+	svc       sharelinks.Service
+}
+
+func newLinkSetup(t *testing.T) linkSetup {
+	t.Helper()
+	client := tests.New(t)
+	workspace := client.Create(factories.Workspace)
+	member := client.Create(factories.WorkspaceMember.Recycle(workspace))
+	list := client.Create(factories.PriceList.Recycle(workspace))
+	return linkSetup{
+		client: client, workspace: workspace, member: member, list: list,
+		svc: sharelinks.New(workspace.ID),
+	}
+}
+
+func (s linkSetup) ctx() context.Context { return s.client.Context() }
+
+func (s linkSetup) products(t *testing.T, n int) []models.Product {
+	t.Helper()
+	products := make([]models.Product, 0, n)
+	for i := range n {
+		product := s.client.Create(factories.Product.Recycle(s.workspace), func(p *models.Product) {
+			p.SKU = fmt.Sprintf("SKU-LINK-%d", i)
+			p.Name = fmt.Sprintf("Producto link %d", i)
+		})
+		products = append(products, product)
+	}
+	return products
+}
+
+func idsOf(products []models.Product) []int64 {
+	ids := make([]int64, 0, len(products))
+	for _, product := range products {
+		ids = append(ids, product.ID)
+	}
+	return ids
+}
+
+func (s linkSetup) fullInput() sharelinks.Input {
+	return sharelinks.Input{
+		Title: "Catálogo general", PriceListID: s.list.ID,
+		Scope: models.ScopeFull, Active: true, CreatedByMemberID: s.member.ID,
+	}
+}
+
+func (s linkSetup) curatedInput(productIDs []int64) sharelinks.Input {
+	in := s.fullInput()
+	in.Title = "Selección"
+	in.Scope = models.ScopeCurated
+	in.ProductIDs = productIDs
+	return in
+}
+
+func (s linkSetup) picks(t *testing.T, linkID int64) []int64 {
+	t.Helper()
+	got, err := s.svc.Picks(s.ctx(), linkID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func assertIDs(t *testing.T, got, want []int64) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("ids = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("ids = %v, want %v", got, want)
+		}
+	}
+}
+
+func TestCreateFullLinkStoresFieldsWithFreshToken(t *testing.T) {
+	s := newLinkSetup(t)
+	label := "Ferretería Sur"
+	in := s.fullInput()
+	in.ClientLabel = &label
+
+	link, err := s.svc.Create(s.ctx(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(link.Token) != 64 {
+		t.Fatalf("token = %q, want 64 hex chars", link.Token)
+	}
+	if link.WorkspaceID != s.workspace.ID || link.CreatedByMemberID != s.member.ID ||
+		link.PriceListID != s.list.ID || link.Title != "Catálogo general" ||
+		link.ClientLabel == nil || *link.ClientLabel != "Ferretería Sur" ||
+		link.Scope != models.ScopeFull || !link.Active || link.PinHash != nil || link.ExpiresAt != nil {
+		t.Fatalf("link = %+v", link)
+	}
+	stored, err := model.Find[models.CatalogLink](s.ctx(), link.ID)
+	if err != nil || stored.Token != link.Token {
+		t.Fatalf("stored = %+v, err %v", stored, err)
+	}
+	if picks := s.picks(t, link.ID); len(picks) != 0 {
+		t.Fatalf("picks = %v, want none for a full link", picks)
+	}
+}
+
+func TestCreateCuratedLinkDeduplicatesPicksInOrder(t *testing.T) {
+	s := newLinkSetup(t)
+	products := s.products(t, 6)
+	ids := idsOf(products)
+	// Duplicates collapse to their first occurrence and non-positive
+	// IDs are dropped before the 5-20 bound is checked.
+	withDupes := []int64{ids[2], ids[0], ids[2], 0, ids[1], -7, ids[3], ids[4]}
+	want := []int64{ids[2], ids[0], ids[1], ids[3], ids[4]}
+
+	link, err := s.svc.Create(s.ctx(), s.curatedInput(withDupes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertIDs(t, s.picks(t, link.ID), want)
+
+	rows, err := model.Query[models.CatalogLinkProduct]().
+		WhereEq("catalog_link_id", link.ID).OrderBy("sort_order").OrderBy("id").Get(s.ctx())
+	if err != nil || len(rows) != len(want) {
+		t.Fatalf("pick rows = %v, err %v", rows, err)
+	}
+	for order, row := range rows {
+		if row.ProductID != want[order] || row.SortOrder != int64(order) || row.WorkspaceID != s.workspace.ID {
+			t.Fatalf("pick %d = %+v, want product %d order %d", order, row, want[order], order)
+		}
+	}
+}
+
+func TestCuratedPickBounds(t *testing.T) {
+	s := newLinkSetup(t)
+	products := s.products(t, 21)
+	ids := idsOf(products)
+
+	for _, tc := range []struct {
+		name string
+		pick []int64
+	}{
+		{"four picks", ids[:4]},
+		{"duplicates do not reach five", []int64{ids[0], ids[0], ids[1], ids[1], ids[2]}},
+		{"empty", nil},
+		{"twenty-one picks", ids[:21]},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := s.svc.Create(s.ctx(), s.curatedInput(tc.pick))
+			if !errors.Is(err, sharelinks.ErrPicksOutOfRange) {
+				t.Fatalf("err = %v, want ErrPicksOutOfRange", err)
+			}
+		})
+	}
+	// Both bounds themselves are accepted.
+	if _, err := s.svc.Create(s.ctx(), s.curatedInput(ids[:5])); err != nil {
+		t.Fatalf("5 picks err = %v, want nil", err)
+	}
+	if _, err := s.svc.Create(s.ctx(), s.curatedInput(ids[:20])); err != nil {
+		t.Fatalf("20 picks err = %v, want nil", err)
+	}
+	count, err := model.Query[models.CatalogLink]().WhereEq("workspace_id", s.workspace.ID).Count(s.ctx())
+	if err != nil || count != 2 {
+		t.Fatalf("links = %d, err %v, want only the two accepted creates", count, err)
+	}
+}
+
+func TestCreateRejectsUnavailablePicksAndForeignPriceList(t *testing.T) {
+	s := newLinkSetup(t)
+	products := s.products(t, 5)
+	ids := idsOf(products)
+	foreign := s.client.Create(factories.Product)
+	inactive := s.client.Create(factories.Product.Recycle(s.workspace), func(p *models.Product) {
+		p.Active = false
+	})
+
+	for _, tc := range []struct {
+		name string
+		pick []int64
+	}{
+		{"foreign product", append(append([]int64{}, ids[:4]...), foreign.ID)},
+		{"inactive product", append(append([]int64{}, ids[:4]...), inactive.ID)},
+		{"missing product", append(append([]int64{}, ids[:4]...), 999_999)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := s.svc.Create(s.ctx(), s.curatedInput(tc.pick))
+			if !errors.Is(err, sharelinks.ErrPicksUnavailable) {
+				t.Fatalf("err = %v, want ErrPicksUnavailable", err)
+			}
+		})
+	}
+
+	foreignList := s.client.Create(factories.PriceList)
+	in := s.curatedInput(ids)
+	in.PriceListID = foreignList.ID
+	if _, err := s.svc.Create(s.ctx(), in); !errors.Is(err, sharelinks.ErrPriceListNotFound) {
+		t.Fatalf("foreign price list err = %v, want ErrPriceListNotFound", err)
+	}
+	count, err := model.Query[models.CatalogLink]().WhereEq("workspace_id", s.workspace.ID).Count(s.ctx())
+	if err != nil || count != 0 {
+		t.Fatalf("links = %d, err %v, want none stored from rejected creates", count, err)
+	}
+}
+
+func TestUpdateReplacesPicksAndScopeSwitchClearsThem(t *testing.T) {
+	s := newLinkSetup(t)
+	products := s.products(t, 6)
+	ids := idsOf(products)
+
+	link, err := s.svc.Create(s.ctx(), s.curatedInput(ids))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reordered := []int64{ids[5], ids[3], ids[3], ids[1], ids[0], ids[2], ids[4]}
+	want := []int64{ids[5], ids[3], ids[1], ids[0], ids[2], ids[4]}
+	updated, err := s.svc.Update(s.ctx(), link, s.curatedInput(reordered))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.ID != link.ID {
+		t.Fatalf("updated ID = %d, want %d", updated.ID, link.ID)
+	}
+	assertIDs(t, s.picks(t, link.ID), want)
+
+	// Switching to a full link drops every pick.
+	full := s.fullInput()
+	full.ProductIDs = ids
+	if _, err := s.svc.Update(s.ctx(), link, full); err != nil {
+		t.Fatal(err)
+	}
+	if picks := s.picks(t, link.ID); len(picks) != 0 {
+		t.Fatalf("picks after switch to full = %v, want none", picks)
+	}
+
+	// A rejected update leaves the stored picks untouched.
+	if _, err := s.svc.Create(s.ctx(), s.curatedInput(ids)); err != nil {
+		t.Fatal(err)
+	}
+	curated, err := model.Query[models.CatalogLink]().WhereEq("workspace_id", s.workspace.ID).
+		WhereNe("id", link.ID).Sole(s.ctx())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.svc.Update(s.ctx(), curated, s.curatedInput(ids[:4])); !errors.Is(err, sharelinks.ErrPicksOutOfRange) {
+		t.Fatalf("err = %v, want ErrPicksOutOfRange", err)
+	}
+	assertIDs(t, s.picks(t, curated.ID), ids)
+}
+
+func TestUpdateAndRevokeRejectForeignWorkspaceLink(t *testing.T) {
+	s := newLinkSetup(t)
+	foreign := s.client.Create(factories.Workspace)
+	foreignMember := s.client.Create(factories.WorkspaceMember.Recycle(foreign))
+	foreignList := s.client.Create(factories.PriceList.Recycle(foreign))
+	link := models.CatalogLink{
+		WorkspaceID: foreign.ID, CreatedByMemberID: foreignMember.ID, PriceListID: foreignList.ID,
+		Token: "foreign-link-token", Title: "Ajena", Scope: models.ScopeFull, Active: true,
+	}
+	if err := model.Create(s.ctx(), &link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.svc.Update(s.ctx(), link, s.fullInput()); !errors.Is(err, sharelinks.ErrLinkNotFound) {
+		t.Fatalf("Update err = %v, want ErrLinkNotFound", err)
+	}
+	if err := s.svc.Revoke(s.ctx(), link); !errors.Is(err, sharelinks.ErrLinkNotFound) {
+		t.Fatalf("Revoke err = %v, want ErrLinkNotFound", err)
+	}
+	stored, err := model.Find[models.CatalogLink](s.ctx(), link.ID)
+	if err != nil || !stored.Active {
+		t.Fatalf("stored = %+v, err %v, want untouched and active", stored, err)
+	}
+}
+
+func strPtr(v string) *string { return &v }
+
+func TestExpiryRules(t *testing.T) {
+	s := newLinkSetup(t)
+	future := time.Now().Add(48 * time.Hour).Truncate(time.Minute)
+
+	// A future expiry is stored; the no-zone layout parses too.
+	in := s.fullInput()
+	in.ExpiresAt = strPtr(future.Format(time.RFC3339))
+	link, err := s.svc.Create(s.ctx(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if link.ExpiresAt == nil || !link.ExpiresAt.Equal(future) {
+		t.Fatalf("expiry = %v, want %v", link.ExpiresAt, future)
+	}
+	in.ExpiresAt = strPtr(future.Format("2006-01-02T15:04"))
+	if _, err := s.svc.Create(s.ctx(), in); err != nil {
+		t.Fatalf("no-zone expiry err = %v, want nil", err)
+	}
+
+	// Past and malformed expiries are rejected on create.
+	for _, raw := range []string{
+		time.Now().Add(-time.Hour).Format(time.RFC3339), "not-a-date", "2020-13-40T99:99",
+	} {
+		bad := s.fullInput()
+		bad.ExpiresAt = strPtr(raw)
+		if _, err := s.svc.Create(s.ctx(), bad); !errors.Is(err, sharelinks.ErrInvalidExpiry) {
+			t.Fatalf("expiry %q err = %v, want ErrInvalidExpiry", raw, err)
+		}
+	}
+
+	// Clearing the expiry works on update.
+	clear := s.fullInput()
+	if _, err := s.svc.Update(s.ctx(), link, clear); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := model.Find[models.CatalogLink](s.ctx(), link.ID)
+	if err != nil || stored.ExpiresAt != nil {
+		t.Fatalf("stored expiry = %v, err %v, want cleared", stored.ExpiresAt, err)
+	}
+}
+
+func TestExpiredLinkEditCanKeepItsExpiry(t *testing.T) {
+	s := newLinkSetup(t)
+	past := time.Now().Add(-2 * time.Hour).Truncate(time.Minute)
+	link := models.CatalogLink{
+		WorkspaceID: s.workspace.ID, CreatedByMemberID: s.member.ID, PriceListID: s.list.ID,
+		Token: "expired-link-token", Title: "Vencido", Scope: models.ScopeFull,
+		Active: true, ExpiresAt: &past,
+	}
+	if err := model.Create(s.ctx(), &link); err != nil {
+		t.Fatal(err)
+	}
+
+	// Keeping the same (already past) expiry while editing is allowed,
+	// down to the minute the form round-trips.
+	keep := s.fullInput()
+	keep.Title = "Renombrado"
+	keep.ExpiresAt = strPtr(past.Format(time.RFC3339))
+	updated, err := s.svc.Update(s.ctx(), link, keep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Title != "Renombrado" {
+		t.Fatalf("title = %q, want Renombrado", updated.Title)
+	}
+
+	// A different past expiry is still rejected.
+	changed := s.fullInput()
+	changed.ExpiresAt = strPtr(past.Add(-time.Hour).Format(time.RFC3339))
+	if _, err := s.svc.Update(s.ctx(), link, changed); !errors.Is(err, sharelinks.ErrInvalidExpiry) {
+		t.Fatalf("changed past expiry err = %v, want ErrInvalidExpiry", err)
+	}
+
+	// Moving it to a new future expiry works.
+	revived := s.fullInput()
+	revived.ExpiresAt = strPtr(time.Now().Add(time.Hour).Format(time.RFC3339))
+	if _, err := s.svc.Update(s.ctx(), link, revived); err != nil {
+		t.Fatalf("future expiry err = %v, want nil", err)
+	}
+}
+
+func TestPINHashKeepSetAndClear(t *testing.T) {
+	s := newLinkSetup(t)
+	ctx := s.ctx()
+
+	in := s.fullInput()
+	in.Pin = strPtr("2468")
+	link, err := s.svc.Create(s.ctx(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if link.PinHash == nil || *link.PinHash == "2468" {
+		t.Fatalf("pin must be stored hashed, got %v", link.PinHash)
+	}
+	if !hash.Check("2468", *link.PinHash) || hash.Check("0000", *link.PinHash) {
+		t.Fatal("stored hash must check only the submitted PIN")
+	}
+	original := *link.PinHash
+
+	// An update without a PIN keeps the current one.
+	keep := s.fullInput()
+	kept, err := s.svc.Update(s.ctx(), link, keep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept.PinHash == nil || *kept.PinHash != original {
+		t.Fatalf("kept pin = %v, want the original hash", kept.PinHash)
+	}
+	empty := s.fullInput()
+	empty.Pin = strPtr("")
+	kept, err = s.svc.Update(s.ctx(), link, empty)
+	if err != nil || kept.PinHash == nil || *kept.PinHash != original {
+		t.Fatalf("empty pin kept = %v, err %v, want the original hash kept", kept.PinHash, err)
+	}
+
+	// A new PIN replaces the hash.
+	reset := s.fullInput()
+	reset.Pin = strPtr("1357")
+	changed, err := s.svc.Update(ctx, link, reset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed.PinHash == nil || *changed.PinHash == original || !hash.Check("1357", *changed.PinHash) {
+		t.Fatalf("changed pin = %v, want a fresh hash of the new PIN", changed.PinHash)
+	}
+
+	// Clearing removes it, and stays removed on a later keep update.
+	clear := s.fullInput()
+	clear.ClearPin = true
+	cleared, err := s.svc.Update(ctx, link, clear)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cleared.PinHash != nil {
+		t.Fatalf("cleared pin = %v, want nil", cleared.PinHash)
+	}
+	stored, err := model.Find[models.CatalogLink](ctx, link.ID)
+	if err != nil || stored.PinHash != nil {
+		t.Fatalf("stored pin = %v, err %v, want nil in the row too", stored.PinHash, err)
+	}
+}
+
+func TestRevokeSoftRevokesAndUpdateReactivates(t *testing.T) {
+	s := newLinkSetup(t)
+	link, err := s.svc.Create(s.ctx(), s.fullInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.svc.Revoke(s.ctx(), link); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := model.Find[models.CatalogLink](s.ctx(), link.ID)
+	if err != nil {
+		t.Fatalf("revoked row must survive: %v", err)
+	}
+	if stored.Active {
+		t.Fatal("revoked link must be inactive")
+	}
+	if _, ok, err := sharelinks.ResolveAvailable(s.ctx(), link.Token); err != nil || ok {
+		t.Fatalf("revoked resolve = ok %v, err %v, want unavailable", ok, err)
+	}
+
+	// The edit form reactivates it, keeping attribution and token.
+	back, err := s.svc.Update(s.ctx(), stored, s.fullInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !back.Active || back.Token != link.Token || back.CreatedByMemberID != s.member.ID {
+		t.Fatalf("reactivated = %+v, want active with the same token and creator", back)
+	}
+	if _, ok, err := sharelinks.ResolveAvailable(s.ctx(), link.Token); err != nil || !ok {
+		t.Fatalf("reactivated resolve = ok %v, err %v, want available", ok, err)
+	}
+}
+
+func TestResolveAvailable(t *testing.T) {
+	s := newLinkSetup(t)
+	ctx := s.ctx()
+
+	open, err := s.svc.Create(ctx, s.fullInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, ok, err := sharelinks.ResolveAvailable(ctx, open.Token)
+	if err != nil || !ok {
+		t.Fatalf("open resolve = ok %v, err %v, want available", ok, err)
+	}
+	if resolved.Link.ID != open.ID || resolved.Workspace.ID != s.workspace.ID || resolved.PriceList.ID != s.list.ID {
+		t.Fatalf("resolved = %+v, want the link with its workspace and price list", resolved)
+	}
+
+	// A link whose expiry is still ahead resolves; one already past it
+	// does not.
+	exp := s.fullInput()
+	exp.ExpiresAt = strPtr(time.Now().Add(time.Hour).Format(time.RFC3339))
+	expiring, err := s.svc.Create(ctx, exp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := sharelinks.ResolveAvailable(ctx, expiring.Token); err != nil || !ok {
+		t.Fatalf("before expiry = ok %v, err %v, want available", ok, err)
+	}
+	past := time.Now().Add(-time.Hour)
+	expired := models.CatalogLink{
+		WorkspaceID: s.workspace.ID, CreatedByMemberID: s.member.ID, PriceListID: s.list.ID,
+		Token: "expired-resolve-token", Title: "Vencido", Scope: models.ScopeFull,
+		Active: true, ExpiresAt: &past,
+	}
+	if err := model.Create(ctx, &expired); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := sharelinks.ResolveAvailable(ctx, expired.Token); err != nil || ok {
+		t.Fatalf("after expiry = ok %v, err %v, want unavailable", ok, err)
+	}
+
+	// Inactive and unknown tokens are unavailable without an error.
+	inactive := s.fullInput()
+	inactive.Active = false
+	off, err := s.svc.Create(ctx, inactive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, token := range []string{off.Token, "no-such-token"} {
+		resolved, ok, err := sharelinks.ResolveAvailable(ctx, token)
+		if err != nil || ok {
+			t.Fatalf("token %q resolve = ok %v, err %v, want unavailable", token, ok, err)
+		}
+		if resolved.Link.ID != 0 || resolved.Workspace.ID != 0 || resolved.PriceList.ID != 0 {
+			t.Fatalf("unavailable resolve = %+v, want the zero Resolved", resolved)
+		}
+	}
+}
+
+func TestEnsureDefaultCreatesOnce(t *testing.T) {
+	s := newLinkSetup(t)
+	first, err := s.svc.EnsureDefault(s.ctx(), s.member.ID, s.list.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Title != "Catálogo general" || first.Scope != models.ScopeFull || !first.Active ||
+		first.PriceListID != s.list.ID || first.CreatedByMemberID != s.member.ID || len(first.Token) != 64 {
+		t.Fatalf("default link = %+v", first)
+	}
+	second, err := s.svc.EnsureDefault(s.ctx(), s.member.ID, s.list.ID)
+	if err != nil || second.ID != first.ID {
+		t.Fatalf("second EnsureDefault = %+v, err %v, want the same link %d", second, err, first.ID)
+	}
+	count, err := model.Query[models.CatalogLink]().WhereEq("workspace_id", s.workspace.ID).Count(s.ctx())
+	if err != nil || count != 1 {
+		t.Fatalf("links = %d, err %v, want exactly one", count, err)
+	}
+
+	// A foreign price list rejects the create when no link exists yet.
+	foreignList := s.client.Create(factories.PriceList)
+	fresh := sharelinks.New(s.client.Create(factories.Workspace).ID)
+	if _, err := fresh.EnsureDefault(s.ctx(), s.member.ID, foreignList.ID); !errors.Is(err, sharelinks.ErrPriceListNotFound) {
+		t.Fatalf("foreign list err = %v, want ErrPriceListNotFound", err)
+	}
+}

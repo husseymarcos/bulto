@@ -15,9 +15,9 @@ import (
 
 	"app/catalogwrite"
 	"app/handlers/admin"
-	"app/handlers/links"
 	"app/handlers/onboarding"
 	"app/models"
+	"app/sharelinks"
 )
 
 // productForm is the wizard's one product, sold by the unit and optionally
@@ -179,15 +179,8 @@ func defaultList(ctx context.Context, access admin.Access) (models.PriceList, er
 }
 
 func ensureLink(ctx context.Context, access admin.Access, list models.PriceList) error {
-	exists, err := admin.Scoped[models.CatalogLink](access).Exists(ctx)
-	if err != nil || exists {
-		return err
-	}
-	link := models.CatalogLink{
-		WorkspaceID: access.Workspace.ID, CreatedByMemberID: access.Member.ID, PriceListID: list.ID,
-		Title: "Catálogo general", Scope: models.ScopeFull, Active: true,
-	}
-	return links.CreateWithToken(ctx, &link)
+	_, err := sharelinks.New(access.Workspace.ID).EnsureDefault(ctx, access.Member.ID, list.ID)
+	return err
 }
 
 func tierPrices(ctx context.Context, access admin.Access, tiers []models.PackagingTier) (map[int64]int64, error) {

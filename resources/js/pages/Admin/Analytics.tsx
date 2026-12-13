@@ -1,10 +1,12 @@
 import { Form, Link, usePage } from '@inertiajs/react';
 import { AdminShell, adminUrl, type Shared, type Workspace } from '../../components/Admin';
+import { ComparisonBars, Funnel, TrendChart, type DailyPoint } from '../../components/AnalyticsCharts';
 import { Button, buttonClass, Select, TextInput } from '../../components/ui';
 
 type Totals = {
     opens: number;
     product_views: number;
+    add_to_cart: number;
     searches: number;
     quotes: number;
     sessions: number;
@@ -53,6 +55,7 @@ const stockLabels: Record<string, string> = {
 const eventLabels: Record<string, string> = {
     link_open: 'Apertura',
     product_view: 'Vista de producto',
+    add_to_cart: 'Agregado al carrito',
     search: 'Búsqueda',
 };
 
@@ -100,6 +103,7 @@ export default function Analytics({
     link_id,
     links,
     totals,
+    series,
     by_link,
     recent,
     top_products,
@@ -112,6 +116,7 @@ export default function Analytics({
     link_id: number;
     links: LinkOption[];
     totals: Totals;
+    series: DailyPoint[];
     by_link: LinkStat[];
     recent: RecentEvent[];
     top_products?: ProductStat[];
@@ -134,6 +139,7 @@ export default function Analytics({
     const totalCards: { label: string; value: number }[] = [
         { label: 'Aperturas', value: totals.opens },
         { label: 'Vistas de producto', value: totals.product_views },
+        { label: 'Agregados al carrito', value: totals.add_to_cart },
         { label: 'Búsquedas', value: totals.searches },
         { label: 'Pedidos', value: totals.quotes },
         { label: 'Sesiones únicas', value: totals.sessions },
@@ -218,35 +224,43 @@ export default function Analytics({
                 ))}
             </ul>
 
+            <section className="analytics-section">
+                <h2>Actividad por día</h2>
+                <div className="gloss rounded-xl bg-neutral-900 p-4 sm:p-5">
+                    <TrendChart series={series} />
+                </div>
+            </section>
+
+            <section className="analytics-section">
+                <h2>Embudo de compra</h2>
+                <p className="admin-context">De las vistas de productos a los pedidos, en este período.</p>
+                <div className="gloss rounded-xl bg-neutral-900 p-4 sm:p-5">
+                    <Funnel views={totals.product_views} adds={totals.add_to_cart} quotes={totals.quotes} />
+                </div>
+            </section>
+
             {isAdmin && (
                 <>
                     <section className="analytics-section">
                         <h2>Productos más vistos</h2>
                         {top_products && top_products.length > 0 ? (
-                            <div className="admin-table-wrap">
-                                <table className="admin-table">
-                                    <thead>
-                                        <tr>
-                                            <th scope="col">Producto</th>
-                                            <th scope="col">Vistas</th>
-                                            <th scope="col">Pedidos</th>
-                                            <th scope="col">Stock</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {top_products.map((product) => (
-                                            <tr key={product.product_id}>
-                                                <th scope="row">
-                                                    {product.name}
-                                                    <small>{product.sku}</small>
-                                                </th>
-                                                <td>{product.views}</td>
-                                                <td>{product.quotes}</td>
-                                                <td>{stockLabels[product.stock_status] ?? product.stock_status}</td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
+                            <div className="gloss rounded-xl bg-neutral-900 p-4 sm:p-5">
+                                <ComparisonBars
+                                    items={top_products.map((product) => ({
+                                        key: product.product_id,
+                                        label: product.name,
+                                        sublabel: product.sku,
+                                        value: product.views,
+                                        details: [
+                                            { label: 'Vistas', value: String(product.views) },
+                                            { label: 'Pedidos', value: String(product.quotes) },
+                                            {
+                                                label: 'Stock',
+                                                value: stockLabels[product.stock_status] ?? product.stock_status,
+                                            },
+                                        ],
+                                    }))}
+                                />
                             </div>
                         ) : (
                             <p className="admin-empty">Todavía no hay vistas de productos en este período.</p>
@@ -292,30 +306,21 @@ export default function Analytics({
             <section className="analytics-section">
                 <h2>Actividad por link</h2>
                 {by_link.length > 0 ? (
-                    <div className="admin-table-wrap">
-                        <table className="admin-table">
-                            <thead>
-                                <tr>
-                                    <th scope="col">Link</th>
-                                    {isAdmin && <th scope="col">Vendedor</th>}
-                                    <th scope="col">Aperturas</th>
-                                    <th scope="col">Pedidos</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {by_link.map((link) => (
-                                    <tr key={link.link_id}>
-                                        <th scope="row">
-                                            {link.title}
-                                            {link.client_label && <small>Cliente: {link.client_label}</small>}
-                                        </th>
-                                        {isAdmin && <td>{link.rep_name || '—'}</td>}
-                                        <td>{link.opens}</td>
-                                        <td>{link.quotes}</td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
+                    <div className="gloss rounded-xl bg-neutral-900 p-4 sm:p-5">
+                        <ComparisonBars
+                            fill="var(--color-neutral-300)"
+                            items={by_link.map((link) => ({
+                                key: link.link_id,
+                                label: link.title,
+                                sublabel: link.client_label ?? undefined,
+                                value: link.opens,
+                                details: [
+                                    { label: 'Aperturas', value: String(link.opens) },
+                                    { label: 'Pedidos', value: String(link.quotes) },
+                                    ...(isAdmin ? [{ label: 'Vendedor', value: link.rep_name || '—' }] : []),
+                                ],
+                            }))}
+                        />
                     </div>
                 ) : (
                     <p className="admin-empty">Todavía no hay actividad en tus links en este período.</p>

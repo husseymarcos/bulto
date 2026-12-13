@@ -140,3 +140,87 @@ func TestQuotesTalliesRespectScopeDedupAndNullItems(t *testing.T) {
 		t.Fatalf("rep quotes by product = %v, want %v", repStats.ByProduct, wantRepProducts)
 	}
 }
+
+// The trend series buckets events and quotes by Argentina calendar day
+// (a 23:30 ART view is already tomorrow in UTC), zero-fills quiet days,
+// and stays inside the caller's link set.
+func TestDailySeriesBucketsArgentinaDaysAndScopesLinks(t *testing.T) {
+	s := newLinksSetup(t)
+	ctx := s.client.Context()
+	repLink := s.createLink(t, func(link *models.CatalogLink) { link.Token = "series-rep-link" })
+	otherLink := s.createLink(t, func(link *models.CatalogLink) {
+		link.Token = "series-other-link"
+		link.CreatedByMemberID = s.otherRep.ID
+	})
+
+	loc := intent.Location()
+	today := intent.DayStart(time.Now())
+	from := today.AddDate(0, 0, -2)
+	rng, err := intent.ParseRange(from.Format(time.DateOnly), today.Format(time.DateOnly), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	day2 := today.AddDate(0, 0, -1)
+	lateDay2 := time.Date(day2.Year(), day2.Month(), day2.Day(), 23, 30, 0, 0, loc)
+	earlyToday := time.Date(today.Year(), today.Month(), today.Day(), 0, 30, 0, 0, loc)
+
+	seedIntentEvent(t, s, repLink, nil, models.EventLinkOpen, "d1", from.Add(2*time.Hour))
+	seedIntentEvent(t, s, repLink, &s.products[0], models.EventProductView, "d2", lateDay2)
+	seedIntentEvent(t, s, repLink, &s.products[0], models.EventAddToCart, "d3", earlyToday)
+	seedIntentEvent(t, s, otherLink, nil, models.EventLinkOpen, "o1", earlyToday)
+	seedIntentEvent(t, s, otherLink, nil, models.EventSearch, "o1", earlyToday)
+
+	quoteOn := func(link models.CatalogLink, at time.Time) {
+		s.client.Create(factories.QuoteRequest.For("catalog_link", link), func(q *models.QuoteRequest) {
+			q.CreatedAt = at
+		})
+	}
+	quoteOn(repLink, lateDay2)
+	quoteOn(otherLink, earlyToday)
+
+	admin := intent.NewMetrics(s.workspace.ID, []int64{repLink.ID, otherLink.ID}, visibleQuotes(s.admin))
+	series, err := admin.DailySeries(ctx, rng)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(series) != 3 {
+		t.Fatalf("series points = %d, want one per day in range", len(series))
+	}
+	want := []intent.DailyPoint{
+		{Date: from.Format(time.DateOnly), Opens: 1},
+		{Date: day2.Format(time.DateOnly), ProductViews: 1, Quotes: 1},
+		{Date: today.Format(time.DateOnly), Opens: 1, AddToCart: 1, Searches: 1, Quotes: 1},
+	}
+	for i := range want {
+		if series[i] != want[i] {
+			t.Fatalf("series[%d] = %+v, want %+v", i, series[i], want[i])
+		}
+	}
+
+	counts, err := admin.Counts(ctx, rng)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counts.Opens != 2 || counts.ProductViews != 1 || counts.AddToCart != 1 || counts.Searches != 1 {
+		t.Fatalf("counts = %+v, want 2 opens, 1 view, 1 cart add, 1 search", counts)
+	}
+
+	rep := intent.NewMetrics(s.workspace.ID, []int64{repLink.ID}, visibleQuotes(s.rep))
+	repSeries, err := rep.DailySeries(ctx, rng)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repSeries[2].Opens != 0 || repSeries[2].Searches != 0 || repSeries[2].Quotes != 0 ||
+		repSeries[2].AddToCart != 1 || repSeries[1].ProductViews != 1 {
+		t.Fatalf("rep series = %+v, want only the rep link's own activity", repSeries)
+	}
+
+	empty := intent.NewMetrics(s.workspace.ID, []int64{}, visibleQuotes(s.admin))
+	zeroSeries, err := empty.DailySeries(ctx, rng)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(zeroSeries) != 3 || zeroSeries[1] != (intent.DailyPoint{Date: day2.Format(time.DateOnly)}) {
+		t.Fatalf("empty link set series = %+v, want three zero-filled days", zeroSeries)
+	}
+}

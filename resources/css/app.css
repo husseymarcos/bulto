@@ -334,6 +334,15 @@ html[data-theme='dark'] {
     .analytics-section .admin-context {
         @apply m-0 mb-3;
     }
+    .analytics-chart-point {
+        fill: transparent;
+        stroke: transparent;
+        stroke-width: 2;
+        outline: none;
+    }
+    .analytics-chart-point:focus-visible {
+        stroke: var(--color-white);
+    }
 }
 
 /* Landing hero entrance: a short ease-out rise, and the app window settling from a slight tilt. */

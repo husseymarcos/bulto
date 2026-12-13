@@ -282,3 +282,52 @@ func TestQuoteSubmissionRecordsQuoteSubmitEventsPerProduct(t *testing.T) {
 		t.Fatalf("quote_submit rows = %d, want 3 after the second quote", len(rows))
 	}
 }
+
+func TestBeaconAddToCartRequiresAnOfferedProductAndDeduplicatesPerSession(t *testing.T) {
+	s := newLinksSetup(t)
+	s.createLink(t, func(link *models.CatalogLink) { link.Token = "cart-link" })
+	curated := s.createLink(t, func(link *models.CatalogLink) {
+		link.Token = "cart-curated-link"
+		link.Scope = models.ScopeCurated
+	})
+	if err := model.Create(s.client.Context(), &models.CatalogLinkProduct{
+		WorkspaceID: s.workspace.ID, CatalogLinkID: curated.ID, ProductID: s.products[1].ID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	guest := s.client.NewBrowser()
+	guest.Get("/c/cart-link").AssertOK()
+	guest.PostJSON("/c/cart-link/events", beacon("add_to_cart", map[string]any{"product_id": s.products[0].ID})).
+		AssertNoContent()
+	// Re-adding the same product in the same session (stepper bumps,
+	// reopening the sheet) is one cart-add signal, not many.
+	guest.PostJSON("/c/cart-link/events", beacon("add_to_cart", map[string]any{"product_id": s.products[0].ID})).
+		AssertNoContent()
+	guest.PostJSON("/c/cart-link/events", beacon("add_to_cart", map[string]any{"product_id": s.products[1].ID})).
+		AssertNoContent()
+	if rows := countEvents(t, s, models.EventAddToCart); len(rows) != 2 {
+		t.Fatalf("add_to_cart rows = %d, want one per product in the session", len(rows))
+	}
+
+	other := s.client.NewBrowser()
+	other.Get("/c/cart-link").AssertOK()
+	other.PostJSON("/c/cart-link/events", beacon("add_to_cart", map[string]any{"product_id": s.products[0].ID})).
+		AssertNoContent()
+	if rows := countEvents(t, s, models.EventAddToCart); len(rows) != 3 {
+		t.Fatalf("add_to_cart rows = %d, want a second row for the other session", len(rows))
+	}
+
+	guest.PostJSON("/c/cart-link/events", beacon("add_to_cart", nil)).
+		AssertUnprocessable().AssertInvalid("product_id")
+	foreign := s.client.Create(factories.Product)
+	guest.PostJSON("/c/cart-link/events", beacon("add_to_cart", map[string]any{"product_id": foreign.ID})).
+		AssertUnprocessable().AssertInvalid("product_id")
+
+	guest.Get("/c/cart-curated-link").AssertOK()
+	guest.PostJSON("/c/cart-curated-link/events", beacon("add_to_cart", map[string]any{"product_id": s.products[0].ID})).
+		AssertUnprocessable().AssertInvalid("product_id")
+	if rows := countEvents(t, s, models.EventAddToCart); len(rows) != 3 {
+		t.Fatalf("add_to_cart rows = %d, want no rows from rejected beacons", len(rows))
+	}
+}

@@ -111,6 +111,7 @@ func (m Metrics) events(rng Range) *model.Builder[models.CatalogEvent] {
 type Counts struct {
 	Opens        int64
 	ProductViews int64
+	AddToCart    int64
 	Searches     int64
 	Sessions     int64
 }
@@ -121,9 +122,9 @@ type eventTypeLinkCount struct {
 	Total         int64
 }
 
-// eventTypeLinkCounts counts open, view, and search events per type and
-// link in one grouped scan, so a page that needs both the totals and the
-// per-link opens does not scan the event range twice.
+// eventTypeLinkCounts counts open, view, cart-add, and search events per
+// type and link in one grouped scan, so a page that needs both the totals
+// and the per-link opens does not scan the event range twice.
 func (m Metrics) eventTypeLinkCounts(ctx context.Context, rng Range) ([]eventTypeLinkCount, error) {
 	return db.Table("catalog_events").
 		Select("event_type").
@@ -132,7 +133,8 @@ func (m Metrics) eventTypeLinkCounts(ctx context.Context, rng Range) ([]eventTyp
 		WhereEq("workspace_id", m.workspaceID).
 		WhereIn("catalog_link_id", m.linkIDs).
 		WhereIn("event_type", []string{
-			string(models.EventLinkOpen), string(models.EventProductView), string(models.EventSearch),
+			string(models.EventLinkOpen), string(models.EventProductView),
+			string(models.EventAddToCart), string(models.EventSearch),
 		}).
 		WhereGe("occurred_at", rng.Start).
 		WhereLt("occurred_at", rng.End).
@@ -152,6 +154,8 @@ func (m Metrics) Counts(ctx context.Context, rng Range) (Counts, error) {
 			counts.Opens += row.Total
 		case models.EventProductView:
 			counts.ProductViews += row.Total
+		case models.EventAddToCart:
+			counts.AddToCart += row.Total
 		case models.EventSearch:
 			counts.Searches += row.Total
 		}
@@ -180,6 +184,8 @@ func (m Metrics) CountsAndOpensByLink(ctx context.Context, rng Range) (Counts, m
 			opensByLink[row.CatalogLinkID] += row.Total
 		case models.EventProductView:
 			counts.ProductViews += row.Total
+		case models.EventAddToCart:
+			counts.AddToCart += row.Total
 		case models.EventSearch:
 			counts.Searches += row.Total
 		}
@@ -461,6 +467,96 @@ func (m Metrics) WeeklyEvents(ctx context.Context, from time.Time, weeks int) ([
 			out[index].Opens += row.Total
 		case models.EventProductView:
 			out[index].Views += row.Total
+		}
+	}
+	return out, nil
+}
+
+// DailyPoint is one calendar day of buyer activity in a range: beacon
+// events by type plus the quotes placed that day.
+type DailyPoint struct {
+	Date         string
+	Opens        int64
+	ProductViews int64
+	AddToCart    int64
+	Searches     int64
+	Quotes       int64
+}
+
+// DailySeries counts opens, product views, cart adds, and searches per
+// calendar day of rng in Location, plus quotes per created_at day, with
+// zero-filled days so trend charts never interpolate missing dates. The
+// event scan mirrors WeeklyEvents: occurred_at is stored in UTC and the
+// zone is UTC-3 year-round, so the SQL day shift below is exact.
+func (m Metrics) DailySeries(ctx context.Context, rng Range) ([]DailyPoint, error) {
+	fromDay := DayStart(rng.Start)
+	if parsed, err := time.ParseInLocation(time.DateOnly, rng.From, Location()); err == nil {
+		fromDay = parsed
+	}
+	toDay := DayStart(rng.End).AddDate(0, 0, -1)
+
+	out := []DailyPoint{}
+	index := map[string]int{}
+	for day := fromDay; !day.After(toDay); day = day.AddDate(0, 0, 1) {
+		key := day.Format(time.DateOnly)
+		index[key] = len(out)
+		out = append(out, DailyPoint{Date: key})
+	}
+
+	type dayCount struct {
+		EventType string
+		Day       string
+		Total     int64
+	}
+	eventRows, err := db.Table("catalog_events").
+		Select("event_type").
+		SelectRaw("date(occurred_at, '-3 hours') as day").
+		SelectRaw("count(*) as total").
+		WhereEq("workspace_id", m.workspaceID).
+		WhereIn("catalog_link_id", m.linkIDs).
+		WhereIn("event_type", []string{
+			string(models.EventLinkOpen), string(models.EventProductView),
+			string(models.EventAddToCart), string(models.EventSearch),
+		}).
+		WhereGe("occurred_at", rng.Start).
+		WhereLt("occurred_at", rng.End).
+		GroupBy("event_type", "day").
+		Get[dayCount](ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range eventRows {
+		i, ok := index[row.Day]
+		if !ok {
+			continue
+		}
+		switch models.EventType(row.EventType) {
+		case models.EventLinkOpen:
+			out[i].Opens += row.Total
+		case models.EventProductView:
+			out[i].ProductViews += row.Total
+		case models.EventAddToCart:
+			out[i].AddToCart += row.Total
+		case models.EventSearch:
+			out[i].Searches += row.Total
+		}
+	}
+
+	// Quotes count by order day on the caller's visible-to builder, the
+	// same snapshot-based tally Quotes uses, so the series total always
+	// matches the page totals.
+	quoteRows, err := m.quotes().
+		WhereIn("catalog_link_id", m.linkIDs).
+		WhereGe("created_at", rng.Start).
+		WhereLt("created_at", rng.End).
+		Select("created_at").
+		Get[models.QuoteRequest](ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range quoteRows {
+		if i, ok := index[DayStart(row.CreatedAt).Format(time.DateOnly)]; ok {
+			out[i].Quotes++
 		}
 	}
 	return out, nil

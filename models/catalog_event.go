@@ -11,6 +11,7 @@ type EventType string
 const (
 	EventLinkOpen    EventType = "link_open"
 	EventProductView EventType = "product_view"
+	EventAddToCart   EventType = "add_to_cart"
 	EventQuoteSubmit EventType = "quote_submit"
 	EventSearch      EventType = "search"
 )

@@ -9,6 +9,7 @@ import {
     Link2,
     LogOut,
     Menu,
+    MessageSquare,
     PanelLeft,
     Plus,
     Search,
@@ -19,7 +20,8 @@ import {
     X,
     type LucideIcon,
 } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { FeedbackDialog } from './FeedbackDialog';
 import { Logo } from './Logo';
 import { Tooltip } from './Tooltip';
 import { Button } from './ui';
@@ -81,7 +83,11 @@ export function AdminShell({
 }) {
     const { status } = usePage<Shared>().props;
     const [open, setOpen] = useState(false);
+    const [feedbackOpen, setFeedbackOpen] = useState(false);
     const [collapsed, setCollapsed] = useState(() => readCollapsed());
+    const menuButtonRef = useRef<HTMLButtonElement>(null);
+    const feedbackButtonRef = useRef<HTMLButtonElement>(null);
+    const returnFocusRef = useRef<HTMLElement | null>(null);
 
     const toggleCollapsed = () => {
         setCollapsed((value) => {
@@ -101,6 +107,7 @@ export function AdminShell({
             <div className="flex items-center justify-between border-b border-white/5 px-4 py-3 lg:hidden">
                 <Brand />
                 <button
+                    ref={menuButtonRef}
                     type="button"
                     className="rounded-lg p-2 text-neutral-300 hover:bg-white/5"
                     onClick={() => setOpen(true)}
@@ -121,6 +128,12 @@ export function AdminShell({
                 collapsed={collapsed}
                 onClose={() => setOpen(false)}
                 onToggle={toggleCollapsed}
+                feedbackButtonRef={feedbackButtonRef}
+                onOpenFeedback={() => {
+                    returnFocusRef.current = open ? menuButtonRef.current : feedbackButtonRef.current;
+                    setOpen(false);
+                    setFeedbackOpen(true);
+                }}
             />
 
             <div className="min-w-0 flex-1 lg:py-2 lg:pr-2">
@@ -141,6 +154,13 @@ export function AdminShell({
                     {children}
                 </main>
             </div>
+
+            <FeedbackDialog
+                open={feedbackOpen}
+                onClose={() => setFeedbackOpen(false)}
+                workspace={workspace}
+                returnFocusRef={returnFocusRef}
+            />
         </div>
     );
 }
@@ -169,6 +189,8 @@ function Sidebar({
     collapsed,
     onClose,
     onToggle,
+    feedbackButtonRef,
+    onOpenFeedback,
 }: {
     workspace?: Workspace;
     section?: string;
@@ -176,6 +198,8 @@ function Sidebar({
     collapsed: boolean;
     onClose: () => void;
     onToggle: () => void;
+    feedbackButtonRef: RefObject<HTMLButtonElement | null>;
+    onOpenFeedback: () => void;
 }) {
     const { auth, member_role, many_workspaces } = usePage<Shared>().props;
     const [query, setQuery] = useState('');
@@ -322,30 +346,46 @@ function Sidebar({
             )}
 
             {auth?.user && (
-                <div
-                    className={`gloss flex items-center gap-3 rounded-xl bg-neutral-900 p-2.5 ${narrow ? 'lg:flex-col' : ''}`}
-                >
-                    <span className="gloss-raised grid size-9 shrink-0 place-items-center rounded-lg text-sm font-semibold text-neutral-100">
-                        {initials(auth.user.name)}
-                    </span>
-                    {!narrow && (
-                        <span className="min-w-0 flex-1">
-                            <span className="block truncate text-sm font-medium text-white">{auth.user.name}</span>
-                            <span className="block truncate text-xs text-neutral-500">{auth.user.email}</span>
-                        </span>
-                    )}
-                    <ThemePicker />
-                    <Tooltip content="Cerrar sesión">
-                        <Link
-                            href="/logout"
-                            method="post"
-                            as="button"
-                            className="rounded-lg p-1.5 text-neutral-400 hover:bg-white/5 hover:text-white"
-                            aria-label="Cerrar sesión"
+                <div className={`grid gap-2 ${narrow ? 'justify-items-center' : ''}`}>
+                    <Tooltip content={narrow ? 'Feedback y ayuda' : undefined} side="right">
+                        <button
+                            ref={feedbackButtonRef}
+                            type="button"
+                            onClick={onOpenFeedback}
+                            aria-label="Feedback y ayuda"
+                            className={`flex cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-neutral-300 transition-colors hover:bg-white/5 hover:text-white ${
+                                narrow ? 'justify-center px-2.5' : 'w-full text-left'
+                            }`}
                         >
-                            <LogOut className="size-4" />
-                        </Link>
+                            <MessageSquare className="size-4 shrink-0 text-emerald-400" strokeWidth={1.75} />
+                            {!narrow && <span>Feedback y ayuda</span>}
+                        </button>
                     </Tooltip>
+                    <div
+                        className={`gloss flex items-center gap-3 rounded-xl bg-neutral-900 p-2.5 ${narrow ? 'lg:flex-col' : ''}`}
+                    >
+                        <span className="gloss-raised grid size-9 shrink-0 place-items-center rounded-lg text-sm font-semibold text-neutral-100">
+                            {initials(auth.user.name)}
+                        </span>
+                        {!narrow && (
+                            <span className="min-w-0 flex-1">
+                                <span className="block truncate text-sm font-medium text-white">{auth.user.name}</span>
+                                <span className="block truncate text-xs text-neutral-500">{auth.user.email}</span>
+                            </span>
+                        )}
+                        <ThemePicker />
+                        <Tooltip content="Cerrar sesión">
+                            <Link
+                                href="/logout"
+                                method="post"
+                                as="button"
+                                className="rounded-lg p-1.5 text-neutral-400 hover:bg-white/5 hover:text-white"
+                                aria-label="Cerrar sesión"
+                            >
+                                <LogOut className="size-4" />
+                            </Link>
+                        </Tooltip>
+                    </div>
                 </div>
             )}
         </aside>

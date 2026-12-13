@@ -1,0 +1,16 @@
+{{template "mail::layout" .}}
+
+{{define "content"}}
+<h1>Nuevo mensaje ({{.CategoryLabel}})</h1>
+<p>{{.Message}}</p>
+<p><strong>Usuario:</strong> {{.UserName}} ({{.UserEmail}})</p>
+{{if .WorkspaceName}}<p><strong>Empresa:</strong> {{.WorkspaceName}}{{if .MemberRole}} ({{.MemberRole}}){{end}}</p>{{end}}
+{{if .PagePath}}<p><strong>Pantalla:</strong> {{.PagePath}}</p>{{end}}
+<p>Podés responder directamente a este mail para escribirle a {{.UserName}}.</p>
+{{end}}
+
+{{define "preheader"}}{{.CategoryLabel}} de {{.UserName}}: {{.Message}}{{end}}
+
+{{define "footer"}}
+{{template "mail::footer" "© Bulto."}}
+{{end}}

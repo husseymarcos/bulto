@@ -34,8 +34,8 @@ func TestNewAdminsSetUpTheirCatalogInTheWizard(t *testing.T) {
 
 	client.Get("/bienvenida/producto").AssertOK().AssertInertia("Onboarding/Product").AssertProp("product", nil)
 	client.PostJSON("/bienvenida/producto", map[string]any{
-		"name": "Termo acero 1 L", "sku": "TR-1000", "unit_price_cents": 1890000,
-		"box_units": 6, "box_price_cents": 1720000, "pack_units": 24, "pack_price_cents": 1580000,
+		"name": "Termo acero 1 L", "sku": "TR-1000", "unit_price": "18.900",
+		"box_units": 6, "box_price": "17.200", "pack_units": 24, "pack_price": "15.800",
 	}).AssertRedirect("/bienvenida/enlace")
 
 	product, err := model.Query[models.Product]().WhereEq("workspace_id", workspace.ID).First(ctx)
@@ -83,19 +83,19 @@ func TestGoingBackInTheWizardEditsWhatItMade(t *testing.T) {
 	ctx := client.Context()
 
 	client.PostJSON("/bienvenida/producto", map[string]any{
-		"name": "Mate", "sku": "MT-1", "unit_price_cents": 640000, "box_units": 12,
-	}).AssertUnprocessable().AssertInvalid("box_price_cents")
+		"name": "Mate", "sku": "MT-1", "unit_price": "6.400", "box_units": 12,
+	}).AssertUnprocessable().AssertInvalid("box_price")
 	client.PostJSON("/bienvenida/producto", map[string]any{
-		"name": "Mate", "sku": "MT-1", "unit_price_cents": 640000, "pack_price_cents": 520000,
+		"name": "Mate", "sku": "MT-1", "unit_price": "6.400", "pack_price": "5.200",
 	}).AssertUnprocessable().AssertInvalid("pack_units")
 	client.PostJSON("/bienvenida/producto", map[string]any{
-		"name": "Mate", "sku": "MT-1", "unit_price_cents": 640000, "box_units": 12, "box_price_cents": 590000,
+		"name": "Mate", "sku": "MT-1", "unit_price": "6.400", "box_units": 12, "box_price": "5.900",
 	}).AssertRedirect("/bienvenida/enlace")
 
 	client.Get("/bienvenida/producto").AssertInertia("Onboarding/Product").
 		AssertProp("product.sku", "MT-1").AssertProp("product.packaging_tiers.1.label", "Caja x12")
 	client.PostJSON("/bienvenida/producto", map[string]any{
-		"name": "Mate forrado", "sku": "MT-1", "unit_price_cents": 700000,
+		"name": "Mate forrado", "sku": "MT-1", "unit_price": "7.000",
 	}).AssertRedirect("/bienvenida/enlace")
 	client.AssertDatabaseCount("products", 1).AssertDatabaseCount("packaging_tiers", 1).
 		AssertDatabaseCount("price_lists", 1).AssertDatabaseCount("catalog_links", 1).
@@ -123,6 +123,57 @@ func TestGoingBackInTheWizardEditsWhatItMade(t *testing.T) {
 	}
 }
 
+// The wizard sends typed major-unit text and Go's ParsePriceText is the only
+// parser: grouping and decimal rules that differ between locales must land
+// on the Go side, never on a JavaScript re-parse.
+func TestWizardParsesTypedPricesWithParsePriceText(t *testing.T) {
+	client, workspace := onboardingSetup(t)
+	ctx := client.Context()
+
+	invalid := []struct {
+		name   string
+		fields map[string]any
+		field  string
+	}{
+		{"bad grouping", map[string]any{"unit_price": "1.23,45"}, "unit_price"},
+		{"too many decimals", map[string]any{"unit_price": "1234,567"}, "unit_price"},
+		{"negative", map[string]any{"unit_price": "-3,50"}, "unit_price"},
+		{"empty unit price", map[string]any{"unit_price": ""}, "unit_price"},
+		{"over maximum", map[string]any{"unit_price": "10.000.000.000,01"}, "unit_price"},
+		{"bad box price", map[string]any{"unit_price": "6.400", "box_units": 12, "box_price": "abc"}, "box_price"},
+		{"pack without price", map[string]any{"unit_price": "6.400", "pack_units": 24}, "pack_price"},
+	}
+	for _, test := range invalid {
+		t.Run(test.name, func(t *testing.T) {
+			payload := map[string]any{"name": "Mate", "sku": "MT-1"}
+			for key, value := range test.fields {
+				payload[key] = value
+			}
+			client.PostJSON("/bienvenida/producto", payload).
+				AssertUnprocessable().AssertInvalid(test.field)
+		})
+	}
+	client.AssertDatabaseCount("products", 0)
+
+	// "12,345" is a thousands group to ParsePriceText (12345.00 major), so the
+	// stored cents must be the Go reading, not a decimal-comma reading.
+	client.PostJSON("/bienvenida/producto", map[string]any{
+		"name": "Mate", "sku": "MT-1", "unit_price": "12,345",
+	}).AssertRedirect("/bienvenida/enlace")
+	product, err := model.Query[models.Product]().WhereEq("workspace_id", workspace.ID).First(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := model.Query[models.PriceList]().WhereEq("workspace_id", workspace.ID).First(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prices := wizardPrices(t, client, product.ID, list.ID)
+	if prices["Unidad"] != 1234500 {
+		t.Fatalf("stored unit cents = %d, want 1234500 (Go ParsePriceText reading of %q)", prices["Unidad"], "12,345")
+	}
+}
+
 func TestAdminsCanLeaveTheWizardEarly(t *testing.T) {
 	client, workspace := onboardingSetup(t)
 
@@ -141,7 +192,7 @@ func TestRepsNeverSeeTheWizard(t *testing.T) {
 	repClient.Get("/admin").AssertRedirect(fmt.Sprintf("/admin/%d", workspace.ID))
 	repClient.Get("/bienvenida/empresa").AssertRedirect("/admin")
 	repClient.PostJSON("/bienvenida/producto", map[string]any{
-		"name": "Mate", "sku": "MT-1", "unit_price_cents": 1,
+		"name": "Mate", "sku": "MT-1", "unit_price": "1",
 	}).AssertRedirect("/admin")
 	client.AssertDatabaseCount("products", 0)
 }

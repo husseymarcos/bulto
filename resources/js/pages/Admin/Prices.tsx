@@ -3,16 +3,10 @@ import { AdminShell, Field, Pagination, adminUrl, type Page, type Workspace } fr
 import { ProductImage } from '../../components/Catalog';
 import type { PriceList } from './PriceLists';
 import { Button, TextInput } from '../../components/ui';
-import { formatMoney } from '../../lib/money';
+import { formatMoney, formatMoneyInput } from '../../lib/money';
 
 type Product = { id: number; name: string; sku: string };
 type TierPrice = { id: number; label: string; units_per_pack: number; unit_price_cents: string | null };
-
-/** The editable major-unit form of a stored price ("1.234,56"), with no currency sign. */
-function majorInput(cents: string | null, currency: string): string {
-    if (cents === null) return '';
-    return formatMoney(cents, currency).replace(/^(US\$|\$) /, '');
-}
 
 export default function Prices({
     workspace,
@@ -84,7 +78,7 @@ export default function Prices({
                                                     name="unit_price"
                                                     inputMode="decimal"
                                                     placeholder="Sin precio"
-                                                    defaultValue={majorInput(tier.unit_price_cents, list.currency)}
+                                                    defaultValue={formatMoneyInput(tier.unit_price_cents)}
                                                 />
                                             )}
                                         </Field>

@@ -7,20 +7,23 @@ import {
     onboardingInput,
 } from '../../components/OnboardingLayout';
 import { Button } from '../../components/ui';
-import { moneyInput, parseMoney } from '../../lib/money';
+import { formatMoneyInput, parseMoneyPreview } from '../../lib/money';
 
 type Tier = { id: number; label: string; units_per_pack: number };
 type Product = { name: string; sku: string; packaging_tiers: Tier[] };
 
 function packOf(product: Product | null, prices: Record<number, number>, name: string) {
     const tier = product?.packaging_tiers.find((t) => t.label.startsWith(name));
-    return tier ? { units: String(tier.units_per_pack), price: moneyInput(prices[tier.id]) } : { units: '', price: '' };
+    return tier
+        ? { units: String(tier.units_per_pack), price: formatMoneyInput(prices[tier.id]) }
+        : { units: '', price: '' };
 }
 
+/** Live savings hint while typing. Display-only: persisted prices go to Go as raw text. */
 function savings(unit: string, pack: string) {
-    const u = parseMoney(unit);
-    const p = parseMoney(pack);
-    return u && p !== null && p < u ? `−${Math.round((1 - p / u) * 100)}%` : '';
+    const u = parseMoneyPreview(unit);
+    const p = parseMoneyPreview(pack);
+    return u && p !== null && p < u ? `−${Number(((u - p) * 100n + u / 2n) / u)}%` : '';
 }
 
 const units = (value: string) => (value.trim() ? Number(value) : null);
@@ -39,24 +42,23 @@ export default function ProductStep({ product, prices }: { product: Product | nu
         pack_price: pack.price,
     });
     const { data } = form;
-    // The server validates the transformed payload, so errors come back under its *_cents keys.
-    const errors = form.errors as Partial<Record<string, string>>;
+    const errors = form.errors;
 
     const rows = [
-        { label: 'Unidad', units: null, unitsKey: null, priceKey: 'unit_price', error: errors.unit_price_cents },
+        { label: 'Unidad', units: null, unitsKey: null, priceKey: 'unit_price', error: errors.unit_price },
         {
             label: 'Caja',
             units: data.box_units,
             unitsKey: 'box_units',
             priceKey: 'box_price',
-            error: errors.box_units ?? errors.box_price_cents,
+            error: errors.box_units ?? errors.box_price,
         },
         {
             label: 'Bulto',
             units: data.pack_units,
             unitsKey: 'pack_units',
             priceKey: 'pack_price',
-            error: errors.pack_units ?? errors.pack_price_cents,
+            error: errors.pack_units ?? errors.pack_price,
         },
     ] as const;
 
@@ -69,14 +71,15 @@ export default function ProductStep({ product, prices }: { product: Product | nu
             <form
                 onSubmit={(event) => {
                     event.preventDefault();
+                    // Prices stay raw major-unit text; Go parses them to cents.
                     form.transform((d) => ({
                         name: d.name,
                         sku: d.sku,
-                        unit_price_cents: parseMoney(d.unit_price),
+                        unit_price: d.unit_price,
                         box_units: units(d.box_units),
-                        box_price_cents: parseMoney(d.box_price),
+                        box_price: d.box_price,
                         pack_units: units(d.pack_units),
-                        pack_price_cents: parseMoney(d.pack_price),
+                        pack_price: d.pack_price,
                     }));
                     form.post('/bienvenida/producto');
                 }}

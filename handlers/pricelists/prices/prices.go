@@ -6,7 +6,6 @@ import (
 
 	"go.laravel.com/auth"
 	"go.laravel.com/inertia"
-	"go.laravel.com/storage"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -15,6 +14,7 @@ import (
 	"app/handlers/admin"
 	pricing "app/internal/catalog"
 	"app/models"
+	"app/productimages"
 )
 
 // priceForm accepts the price in major units as typed ("266,80") and, for
@@ -82,25 +82,13 @@ func Index(r *web.Request) *web.Response {
 		cents := strconv.FormatInt(item.UnitPriceCents, 10)
 		amounts[item.PackagingTierID] = &cents
 	}
-	photos := make(map[int64]string, len(productIDs))
-	if len(productIDs) > 0 {
-		images, err := admin.Scoped[models.ProductImage](access).WhereIn("product_id", productIDs).
-			OrderBy("sort_order").OrderBy("id").Limit(1).LimitPer("product_id").Get(r)
-		if err != nil {
-			return web.Fail(err)
-		}
-		disk := storage.Use("public")
-		for _, image := range images {
-			path := image.StoragePath
-			if image.ThumbPath != nil && *image.ThumbPath != "" {
-				path = *image.ThumbPath
-			}
-			url, err := disk.URL(r, path)
-			if err != nil {
-				return web.Fail(err)
-			}
-			photos[image.ProductID] = url
-		}
+	thumbs, err := productimages.New(access.Workspace.ID).FirstThumbs(r, productIDs)
+	if err != nil {
+		return web.Fail(err)
+	}
+	photos := make(map[int64]string, len(thumbs))
+	for productID, url := range thumbs {
+		photos[productID] = *url
 	}
 	prices := make(map[int64][]tierPrice)
 	for _, tier := range tiers {

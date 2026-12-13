@@ -10,9 +10,11 @@ import (
 
 	"go.laravel.com/db"
 	"go.laravel.com/model"
+	"go.laravel.com/storage"
 
 	"app/database/factories"
 	"app/models"
+	"app/productimages"
 	"app/tests"
 )
 
@@ -301,5 +303,45 @@ func TestProductImageDestroyRequiresMatchingProduct(t *testing.T) {
 		AssertRedirect(fmt.Sprintf("%s/products/%d/edit", base, product.ID))
 	if _, err := model.Find[models.ProductImage](client.Context(), image.ID); !db.IsNotFound(err) {
 		t.Fatalf("image still exists after destroy: %v", err)
+	}
+}
+
+// Deleting a product removes its photo rows (cascade) and every
+// stored file, including the generated WebP variants.
+func TestProductDestroyRemovesStoredImageFiles(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	workspace := client.Create(factories.Workspace)
+	admin := client.Create(factories.WorkspaceMember.For("workspace", workspace).State(factories.Admin))
+	product := client.Create(factories.Product.For("workspace", workspace))
+	image := client.Create(factories.ProductImage.For("product", product), func(i *models.ProductImage) {
+		i.StoragePath = fmt.Sprintf("products/%d/photo.jpg", product.ID)
+	})
+	paths := []string{
+		image.StoragePath,
+		productimages.ThumbPath(image),
+		productimages.SmallPath(image),
+	}
+	for _, p := range paths {
+		if err := storage.Use("public").Put(ctx, p, []byte("bytes")); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	base := fmt.Sprintf("/admin/%d", workspace.ID)
+	client.ActingAs(admin.User).DeleteJSON(fmt.Sprintf("%s/products/%d", base, product.ID)).
+		AssertRedirect(fmt.Sprintf("%s/products", base))
+
+	if _, err := model.Find[models.Product](ctx, product.ID); !db.IsNotFound(err) {
+		t.Fatalf("product still exists after destroy: %v", err)
+	}
+	if _, err := model.Find[models.ProductImage](ctx, image.ID); !db.IsNotFound(err) {
+		t.Fatalf("image row still exists after product destroy: %v", err)
+	}
+	for _, p := range paths {
+		exists, err := storage.Use("public").Exists(ctx, p)
+		if err != nil || exists {
+			t.Fatalf("file %s exists = %v, err %v, want deleted with the product", p, exists, err)
+		}
 	}
 }

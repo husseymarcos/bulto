@@ -20,10 +20,10 @@ import (
 
 	"go.laravel.com/db"
 	"go.laravel.com/model"
-	"go.laravel.com/storage"
 
 	pricing "app/internal/catalog"
 	"app/models"
+	"app/productimages"
 )
 
 // Offer is what one share link offers: its workspace catalog scope priced
@@ -280,31 +280,7 @@ func (o Offer) prices(ctx context.Context, tierIDs []int64) (pricing.PriceList, 
 }
 
 func (o Offer) firstThumbs(ctx context.Context, productIDs []int64) (map[int64]*string, error) {
-	thumbs := make(map[int64]*string, len(productIDs))
-	if len(productIDs) == 0 {
-		return thumbs, nil
-	}
-	images, err := db.Table("product_images").
-		Select("product_id", "storage_path", "thumb_path").
-		WhereEq("workspace_id", o.link.WorkspaceID).WhereIn("product_id", productIDs).
-		OrderBy("sort_order").OrderBy("id").Limit(1).LimitPer("product_id").
-		Get[models.ProductImage](ctx)
-	if err != nil {
-		return nil, err
-	}
-	disk := storage.Use("public")
-	for _, image := range images {
-		path := image.StoragePath
-		if image.ThumbPath != nil && *image.ThumbPath != "" {
-			path = *image.ThumbPath
-		}
-		url, err := disk.URL(ctx, path)
-		if err != nil {
-			return nil, err
-		}
-		thumbs[image.ProductID] = &url
-	}
-	return thumbs, nil
+	return productimages.New(o.link.WorkspaceID).FirstThumbs(ctx, productIDs)
 }
 
 func pricingTier(tier models.PackagingTier) pricing.Tier {

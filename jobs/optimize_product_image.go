@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"image"
 	stdraw "image/draw"
-	"path"
-	"strconv"
 
 	"github.com/gen2brain/webp"
 	"go.laravel.com/db"
@@ -19,6 +17,7 @@ import (
 	_ "image/png"
 
 	"app/models"
+	"app/productimages"
 )
 
 // OptimizeProductImage generates WebP variants for one uploaded product photo
@@ -52,9 +51,8 @@ func (j OptimizeProductImage) Handle(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("decode original: %w", err)
 	}
-	dir := path.Dir(row.StoragePath)
-	thumbPath := dir + "/" + strconv.FormatInt(row.ID, 10) + "-thumb.webp"
-	smallPath := dir + "/" + strconv.FormatInt(row.ID, 10) + "-small.webp"
+	thumbPath := productimages.ThumbPath(row)
+	smallPath := productimages.SmallPath(row)
 	// Derive the small variant from the already-reduced thumb image instead
 	// of scaling the full original twice. When the original fits within
 	// thumbWidth, resizeToWidth returns it unchanged and the small variant
@@ -66,12 +64,24 @@ func (j OptimizeProductImage) Handle(ctx context.Context) error {
 	if err := storeVariant(ctx, smallPath, resizeToWidth(thumb, smallWidth)); err != nil {
 		return err
 	}
+	var updated int64
 	err = db.Transaction(ctx, func(tx context.Context) error {
-		_, err := model.Query[models.ProductImage]().WhereEq("id", row.ID).
+		var err error
+		updated, err = model.Query[models.ProductImage]().WhereEq("id", row.ID).
 			Update(tx, db.Values{"thumb_path": thumbPath})
 		return err
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	if updated == 0 {
+		// The photo was deleted while variants were generated;
+		// do not resurrect its files.
+		disk := storage.Use("public")
+		_ = disk.Delete(ctx, thumbPath)
+		_ = disk.Delete(ctx, smallPath)
+	}
+	return nil
 }
 
 func decodeImage(data []byte) (image.Image, error) {

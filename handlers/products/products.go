@@ -8,14 +8,16 @@ import (
 
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
+	"go.laravel.com/queue"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
 	"app/catalogwrite"
 	"app/handlers/admin"
-	"app/handlers/products/images"
+	"app/jobs"
 	"app/models"
+	"app/productimages"
 )
 
 type productForm struct {
@@ -27,7 +29,7 @@ type productForm struct {
 	Active      *bool              `json:"active"`
 	Tiers       []tierForm         `json:"tiers"`
 	// Image is the optional photo attached while creating a product. The
-	// edit form never sends one; photos there go through images.Store.
+	// edit form never sends one; photos there go through the images handler.
 	Image *web.Upload `json:"image"`
 }
 
@@ -84,7 +86,7 @@ func Index(r *web.Request) *web.Response {
 	for _, product := range products.Items() {
 		ids = append(ids, product.ID)
 	}
-	thumbs, err := images.FirstThumbs(r, access, ids)
+	thumbs, err := productimages.New(workspace.ID).FirstThumbs(r, ids)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -141,8 +143,14 @@ func Destroy(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	workspace := access.Workspace
+	svc := productimages.New(workspace.ID)
+	var photos []models.ProductImage
 	err = access.Write(r, func(r *web.Request) error {
 		product, err := admin.ScopedRoute[models.Product](access, r, "product")
+		if err != nil {
+			return err
+		}
+		photos, err = svc.Images(r, product.ID)
 		if err != nil {
 			return err
 		}
@@ -151,6 +159,7 @@ func Destroy(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	svc.DeleteFiles(r, photos)
 	return web.RedirectRoute("admin.products.index", "workspace", workspace.ID).With("status", "Producto eliminado.")
 }
 
@@ -160,9 +169,9 @@ func editor(r *web.Request, access admin.Access, product *models.Product) *web.R
 	if err != nil {
 		return web.Fail(err)
 	}
-	var productImages []images.View
+	var productImages []productimages.View
 	if product != nil {
-		productImages, err = images.Views(r, access, *product)
+		productImages, err = productimages.New(workspace.ID).Views(r, *product)
 		if err != nil {
 			return web.Fail(err)
 		}
@@ -181,8 +190,8 @@ func save(r *web.Request, creating bool) *web.Response {
 		return web.Fail(err)
 	}
 	workspace := access.Workspace
-	var saved models.Product
-	var upload *web.Upload
+	svc := productimages.New(workspace.ID)
+	var attached models.ProductImage
 	err = access.Write(r, func(r *web.Request) error {
 		product := models.Product{WorkspaceID: workspace.ID}
 		if !creating {
@@ -196,16 +205,28 @@ func save(r *web.Request, creating bool) *web.Response {
 		if err != nil {
 			return err
 		}
-		upload = form.Image
-		savedProduct, err := saveProduct(r, access, product, form)
-		saved = savedProduct
-		return err
+		saved, err := saveProduct(r, access, product, form)
+		if err != nil {
+			return err
+		}
+		if creating && form.Image != nil {
+			attached, err = svc.Attach(r, saved, form.Image)
+			if err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
+		// A rolled-back transaction leaves no product or photo row;
+		// remove the stored upload too when Attach recorded one.
+		svc.DeleteFiles(r, []models.ProductImage{attached})
 		return web.Fail(err)
 	}
-	if creating && upload != nil {
-		if err := images.Attach(r, access, saved, upload); err != nil {
+	if attached.ID != 0 {
+		if _, err := queue.Dispatch(r, jobs.OptimizeProductImage{
+			WorkspaceID: workspace.ID, ProductImageID: attached.ID,
+		}); err != nil {
 			return web.Fail(err)
 		}
 	}

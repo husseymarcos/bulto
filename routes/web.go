@@ -16,6 +16,7 @@ import (
 	buyerquotes "app/handlers/catalog/quotes"
 	"app/handlers/dashboard"
 	"app/handlers/designsystem"
+	"app/handlers/feedback"
 	"app/handlers/imports"
 	"app/handlers/links"
 	"app/handlers/members"
@@ -60,6 +61,8 @@ func Web(route *routing.Router, cfg *config.Config) {
 	route.Middleware(auth.Authenticate{}, auth.RequireVerifiedEmail{}).Group(func(route *routing.Router) {
 		route.Get("/admin", admin.Index).Name("dashboard")
 		route.Get("/admin/ui", designsystem.Show).Name("design-system")
+		route.Post("/admin/feedback", feedback.Store).Name("feedback.store").
+			Middleware(middleware.ThrottlePerMinute(10).WithBucket("feedback-store"))
 
 		route.Get("/bienvenida", onboarding.Show).Name("onboarding")
 		route.Get("/bienvenida/empresa", company.Edit).Name("onboarding.company")

@@ -12,6 +12,7 @@ import {
     type ButtonHTMLAttributes,
     type InputHTMLAttributes,
     type ReactNode,
+    type Ref,
     type SelectHTMLAttributes,
     type TextareaHTMLAttributes,
 } from 'react';
@@ -478,7 +479,10 @@ export function TextInput({ className = '', ...props }: InputHTMLAttributes<HTML
     );
 }
 
-export function Textarea({ className = '', ...props }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
+export function Textarea({
+    className = '',
+    ...props
+}: TextareaHTMLAttributes<HTMLTextAreaElement> & { ref?: Ref<HTMLTextAreaElement> }) {
     return (
         <textarea
             className={`min-h-24 w-full px-3 py-2 placeholder:text-neutral-600 focus:outline-none aria-invalid:shadow-[inset_0_0_0_1px_var(--color-red-400)] ${field} ${className}`}

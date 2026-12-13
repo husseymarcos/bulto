@@ -25,4 +25,5 @@ var All = []db.Migration{
 	{Name: "2026_12_12_100105_add_catalog_events_dashboard_index", Run: addCatalogEventsDashboardIndex},
 	{Name: "2026_12_12_100106_add_catalog_events_analytics_indexes", Run: addCatalogEventsAnalyticsIndexes},
 	{Name: "2026_12_12_100200_add_add_to_cart_to_catalog_events_table", Run: addAddToCartToCatalogEventsTable},
+	{Name: "2026_12_13_100000_create_feedback_messages_table", Run: createFeedbackMessagesTable},
 }

@@ -69,6 +69,7 @@ env:
     secret:
         - APP_KEY
         - RESEND_API_KEY
+        - FEEDBACK_TO_EMAIL
 
 aliases:
     shell: app exec --interactive --reuse "bash"

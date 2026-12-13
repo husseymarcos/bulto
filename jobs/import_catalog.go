@@ -162,19 +162,7 @@ func spreadsheetRows(data []byte, storagePath string) ([][]string, error) {
 func applyImportChunk(ctx context.Context, workspaceID, priceListID, importedByMemberID int64, rows []catalog.ImportRow) (int64, []catalog.RowError, error) {
 	var imported int64
 	var errs []catalog.RowError
-	err := db.Transaction(ctx, func(tx context.Context) error {
-		if _, err := model.Query[models.Workspace]().LockForUpdate().Find(tx, workspaceID); err != nil {
-			return err
-		}
-		member, err := model.Query[models.WorkspaceMember]().
-			WhereEq("id", importedByMemberID).WhereEq("workspace_id", workspaceID).
-			WhereEq("active", true).First(tx)
-		if db.IsNotFound(err) || (err == nil && !member.IsAdmin()) {
-			return errImporterNotAdmin
-		}
-		if err != nil {
-			return err
-		}
+	err := models.WithWorkspaceAdminByMemberID(ctx, importedByMemberID, workspaceID, func(tx context.Context, _ models.WorkspaceMember) error {
 		exists, err := model.Query[models.PriceList]().
 			WhereEq("id", priceListID).WhereEq("workspace_id", workspaceID).Exists(tx)
 		if err != nil {
@@ -214,6 +202,9 @@ func applyImportChunk(ctx context.Context, workspaceID, priceListID, importedByM
 		}
 		return nil
 	})
+	if errors.Is(err, models.ErrMemberNotActive) || errors.Is(err, models.ErrMemberNotAdmin) {
+		return 0, nil, errImporterNotAdmin
+	}
 	if errors.Is(err, catalogwrite.ErrPriceListNotFound) {
 		errs = make([]catalog.RowError, 0, len(rows))
 		for _, row := range rows {
@@ -247,24 +238,12 @@ func applyImportRowsOneByOne(ctx context.Context, workspaceID, priceListID, impo
 }
 
 // applyImportRow writes one spreadsheet row in its own transaction. The
-// transaction takes the same workspace row lock admin.Write takes, then
+// transaction takes the same workspace row lock admin writes take, then
 // re-checks the importer is still an active admin inside it, so a
 // demotion that landed after the import was queued refuses the row —
 // and, via errImporterNotAdmin, the whole import.
 func applyImportRow(ctx context.Context, workspaceID, priceListID, importedByMemberID int64, row catalog.ImportRow) error {
-	return db.Transaction(ctx, func(tx context.Context) error {
-		if _, err := model.Query[models.Workspace]().LockForUpdate().Find(tx, workspaceID); err != nil {
-			return err
-		}
-		member, err := model.Query[models.WorkspaceMember]().
-			WhereEq("id", importedByMemberID).WhereEq("workspace_id", workspaceID).
-			WhereEq("active", true).First(tx)
-		if db.IsNotFound(err) || (err == nil && !member.IsAdmin()) {
-			return errImporterNotAdmin
-		}
-		if err != nil {
-			return err
-		}
+	err := models.WithWorkspaceAdminByMemberID(ctx, importedByMemberID, workspaceID, func(tx context.Context, _ models.WorkspaceMember) error {
 		writes := catalogwrite.New(workspaceID)
 		var categoryID *int64
 		if row.Category != nil {
@@ -292,6 +271,10 @@ func applyImportRow(ctx context.Context, workspaceID, priceListID, importedByMem
 		}
 		return writes.SetPrice(tx, priceListID, tier.ID, row.PriceCents)
 	})
+	if errors.Is(err, models.ErrMemberNotActive) || errors.Is(err, models.ErrMemberNotAdmin) {
+		return errImporterNotAdmin
+	}
+	return err
 }
 
 func stockStatusPtr(status *string) *models.StockStatus {

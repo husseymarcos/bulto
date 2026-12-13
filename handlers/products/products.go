@@ -15,6 +15,7 @@ import (
 
 	"app/catalogwrite"
 	"app/handlers/admin"
+	"app/httperr"
 	"app/jobs"
 	"app/models"
 	"app/productimages"
@@ -69,11 +70,8 @@ type productRow struct {
 }
 
 func Index(r *web.Request) *web.Response {
-	access, err := admin.Resolve(r)
+	access, err := admin.ResolveAdmin(r)
 	if err != nil {
-		return web.Fail(err)
-	}
-	if err := access.RequireAdmin(); err != nil {
 		return web.Fail(err)
 	}
 	workspace := access.Workspace
@@ -97,22 +95,16 @@ func Index(r *web.Request) *web.Response {
 }
 
 func Create(r *web.Request) *web.Response {
-	access, err := admin.Resolve(r)
+	access, err := admin.ResolveAdmin(r)
 	if err != nil {
-		return web.Fail(err)
-	}
-	if err := access.RequireAdmin(); err != nil {
 		return web.Fail(err)
 	}
 	return editor(r, access, nil)
 }
 
 func Edit(r *web.Request) *web.Response {
-	access, err := admin.Resolve(r)
+	access, err := admin.ResolveAdmin(r)
 	if err != nil {
-		return web.Fail(err)
-	}
-	if err := access.RequireAdmin(); err != nil {
 		return web.Fail(err)
 	}
 	product, err := admin.ScopedRoute[models.Product](access, r, "product")
@@ -135,11 +127,8 @@ func Update(r *web.Request) *web.Response {
 }
 
 func Destroy(r *web.Request) *web.Response {
-	access, err := admin.Resolve(r)
+	access, err := admin.ResolveAdmin(r)
 	if err != nil {
-		return web.Fail(err)
-	}
-	if err := access.RequireAdmin(); err != nil {
 		return web.Fail(err)
 	}
 	workspace := access.Workspace
@@ -182,11 +171,8 @@ func editor(r *web.Request, access admin.Access, product *models.Product) *web.R
 }
 
 func save(r *web.Request, creating bool) *web.Response {
-	access, err := admin.Resolve(r)
+	access, err := admin.ResolveAdmin(r)
 	if err != nil {
-		return web.Fail(err)
-	}
-	if err := access.RequireAdmin(); err != nil {
 		return web.Fail(err)
 	}
 	workspace := access.Workspace
@@ -244,10 +230,10 @@ func saveProduct(ctx context.Context, access admin.Access, product models.Produc
 		Active:      *form.Active,
 	})
 	if errors.Is(err, catalogwrite.ErrCategoryNotFound) {
-		return models.Product{}, admin.Invalid("category_id", "Elegí una categoría de esta empresa.")
+		return models.Product{}, httperr.Invalid("category_id", "Elegí una categoría de esta empresa.")
 	}
 	if errors.Is(err, catalogwrite.ErrSKUInUse) {
-		return models.Product{}, admin.Invalid("sku", "Ya existe un producto con ese SKU.")
+		return models.Product{}, httperr.Invalid("sku", "Ya existe un producto con ese SKU.")
 	}
 	if err != nil {
 		return models.Product{}, err
@@ -261,7 +247,7 @@ func saveProduct(ctx context.Context, access admin.Access, product models.Produc
 	if _, err := writes.SetTiers(ctx, saved, tiers); err != nil {
 		var tierErr *catalogwrite.Error
 		if errors.As(err, &tierErr) && errors.Is(err, catalogwrite.ErrTierNotOnProduct) {
-			return models.Product{}, admin.Invalid(fmt.Sprintf("tiers.%d.id", tierErr.Index), "La presentación no pertenece a este producto o está repetida.")
+			return models.Product{}, httperr.Invalid(fmt.Sprintf("tiers.%d.id", tierErr.Index), "La presentación no pertenece a este producto o está repetida.")
 		}
 		return models.Product{}, err
 	}

@@ -17,6 +17,7 @@ import (
 	"app/catalogwrite"
 	"app/handlers/admin"
 	"app/handlers/onboarding"
+	"app/httperr"
 	pricing "app/internal/catalog"
 	"app/models"
 	"app/sharelinks"
@@ -72,10 +73,10 @@ type tier struct {
 func (f productForm) tiers() ([]tier, error) {
 	unitCents, present, err := wizardPrice(f.UnitPrice)
 	if err != nil {
-		return nil, admin.Invalid("unit_price", "Ingresá un precio válido, por ejemplo 1.234,56.")
+		return nil, httperr.Invalid("unit_price", "Ingresá un precio válido, por ejemplo 1.234,56.")
 	}
 	if !present {
-		return nil, admin.Invalid("unit_price", "Poné el precio por unidad.")
+		return nil, httperr.Invalid("unit_price", "Poné el precio por unidad.")
 	}
 	tiers := []tier{{catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, unitCents}}
 	for _, pack := range []struct {
@@ -91,14 +92,14 @@ func (f productForm) tiers() ([]tier, error) {
 			continue
 		}
 		if pack.units == nil {
-			return nil, admin.Invalid(pack.field+"_units", "Poné cuántas unidades trae este empaque.")
+			return nil, httperr.Invalid(pack.field+"_units", "Poné cuántas unidades trae este empaque.")
 		}
 		if !pricePresent {
-			return nil, admin.Invalid(pack.field+"_price", "Poné el precio por unidad de este empaque.")
+			return nil, httperr.Invalid(pack.field+"_price", "Poné el precio por unidad de este empaque.")
 		}
 		cents, _, err := wizardPrice(pack.price)
 		if err != nil {
-			return nil, admin.Invalid(pack.field+"_price", "Ingresá un precio válido, por ejemplo 1.234,56.")
+			return nil, httperr.Invalid(pack.field+"_price", "Ingresá un precio válido, por ejemplo 1.234,56.")
 		}
 		tiers = append(tiers, tier{catalogwrite.TierInput{
 			Label: fmt.Sprintf("%s x%d", pack.name, *pack.units), UnitsPerPack: *pack.units, MinPacks: 1,
@@ -175,7 +176,7 @@ func saveProduct(ctx context.Context, access admin.Access, form productForm, tie
 		SKU: form.SKU, Name: form.Name, StockStatus: models.InStock, Active: true,
 	})
 	if errors.Is(err, catalogwrite.ErrSKUInUse) {
-		return admin.Invalid("sku", "Ya existe un producto con ese SKU.")
+		return httperr.Invalid("sku", "Ya existe un producto con ese SKU.")
 	}
 	if err != nil {
 		return err

@@ -12,6 +12,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/handlers/admin"
+	"app/httperr"
 	pricing "app/internal/catalog"
 	"app/models"
 )
@@ -51,17 +52,14 @@ func memberWhatsapp(raw *string) (*string, error) {
 	}
 	normalized, err := pricing.NormalizePhone(*raw)
 	if err != nil {
-		return nil, admin.Invalid("whatsapp_number", "Ingresá el WhatsApp con código de país, por ejemplo +54 9 11 5555 0142.")
+		return nil, httperr.Invalid("whatsapp_number", "Ingresá el WhatsApp con código de país, por ejemplo +54 9 11 5555 0142.")
 	}
 	return &normalized, nil
 }
 
 func Index(r *web.Request) *web.Response {
-	access, err := admin.Resolve(r)
+	access, err := admin.ResolveAdmin(r)
 	if err != nil {
-		return web.Fail(err)
-	}
-	if err := access.RequireAdmin(); err != nil {
 		return web.Fail(err)
 	}
 	workspace := access.Workspace
@@ -74,11 +72,8 @@ func Index(r *web.Request) *web.Response {
 }
 
 func Edit(r *web.Request) *web.Response {
-	access, err := admin.Resolve(r)
+	access, err := admin.ResolveAdmin(r)
 	if err != nil {
-		return web.Fail(err)
-	}
-	if err := access.RequireAdmin(); err != nil {
 		return web.Fail(err)
 	}
 	workspace := access.Workspace
@@ -90,11 +85,8 @@ func Edit(r *web.Request) *web.Response {
 }
 
 func Store(r *web.Request) *web.Response {
-	access, err := admin.Resolve(r)
+	access, err := admin.ResolveAdmin(r)
 	if err != nil {
-		return web.Fail(err)
-	}
-	if err := access.RequireAdmin(); err != nil {
 		return web.Fail(err)
 	}
 	workspace := access.Workspace
@@ -104,11 +96,11 @@ func Store(r *web.Request) *web.Response {
 			return err
 		}
 		if form.Email == "" {
-			return admin.Invalid("email", "Ingresá el correo de una cuenta existente.")
+			return httperr.Invalid("email", "Ingresá el correo de una cuenta existente.")
 		}
 		user, err := model.Query[models.User]().WhereEq("email", form.Email).First(r)
 		if db.IsNotFound(err) {
-			return admin.Invalid("email", "No encontramos una cuenta con ese correo.")
+			return httperr.Invalid("email", "No encontramos una cuenta con ese correo.")
 		}
 		if err != nil {
 			return err
@@ -118,7 +110,7 @@ func Store(r *web.Request) *web.Response {
 			return err
 		}
 		if exists {
-			return admin.Invalid("email", "Esa cuenta ya es miembro de esta empresa.")
+			return httperr.Invalid("email", "Esa cuenta ya es miembro de esta empresa.")
 		}
 		whatsapp, err := memberWhatsapp(form.WhatsappNumber)
 		if err != nil {
@@ -136,11 +128,8 @@ func Store(r *web.Request) *web.Response {
 }
 
 func Update(r *web.Request) *web.Response {
-	access, err := admin.Resolve(r)
+	access, err := admin.ResolveAdmin(r)
 	if err != nil {
-		return web.Fail(err)
-	}
-	if err := access.RequireAdmin(); err != nil {
 		return web.Fail(err)
 	}
 	err = access.Write(r, func(r *web.Request) error {
@@ -172,11 +161,8 @@ func Update(r *web.Request) *web.Response {
 }
 
 func Destroy(r *web.Request) *web.Response {
-	access, err := admin.Resolve(r)
+	access, err := admin.ResolveAdmin(r)
 	if err != nil {
-		return web.Fail(err)
-	}
-	if err := access.RequireAdmin(); err != nil {
 		return web.Fail(err)
 	}
 	err = access.Write(r, func(r *web.Request) error {
@@ -196,7 +182,7 @@ func Destroy(r *web.Request) *web.Response {
 			return err
 		}
 		if links || quotes {
-			return admin.Invalid("delete", "Este miembro tiene enlaces o pedidos asociados. Podés desactivar su acceso.")
+			return httperr.Invalid("delete", "Este miembro tiene enlaces o pedidos asociados. Podés desactivar su acceso.")
 		}
 		return model.Delete(r, &member)
 	})
@@ -220,7 +206,7 @@ func keepAdmin(r *web.Request, access admin.Access, member models.WorkspaceMembe
 		return err
 	}
 	if !another {
-		return admin.Invalid(field, "La empresa necesita al menos un administrador activo.")
+		return httperr.Invalid(field, "La empresa necesita al menos un administrador activo.")
 	}
 	return nil
 }

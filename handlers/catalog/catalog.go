@@ -12,6 +12,7 @@ import (
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/httperr"
 	"app/intent"
 	"app/models"
 	"app/offers"
@@ -88,7 +89,7 @@ func Unlock(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	if !hash.Check(form.Pin, *link.PinHash) {
-		return web.Fail(invalid("pin", "PIN incorrecto."))
+		return web.Fail(httperr.Invalid("pin", "PIN incorrecto."))
 	}
 	return intent.GrantUnlock(r, link, web.RedirectRoute("catalog.show", "token", link.Token))
 }
@@ -103,10 +104,6 @@ type buyerLink struct {
 
 func buyerLinkView(link models.CatalogLink) buyerLink {
 	return buyerLink{Token: link.Token, Title: link.Title, Scope: link.Scope}
-}
-
-func invalid(field, message string) error {
-	return &web.InputError{Fields: validation.Errors{{Field: field, Messages: []string{message}}}}
 }
 
 // resolve loads the route token's link through the sharelinks module and

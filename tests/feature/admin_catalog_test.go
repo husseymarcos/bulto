@@ -98,6 +98,7 @@ func TestAdminManagesPriceListsAndExactTierPrices(t *testing.T) {
 	ctx := client.Context()
 	tier := client.Create(factories.PackagingTier.Recycle(workspace))
 	previous := client.Create(factories.PriceList.Recycle(workspace), func(list *models.PriceList) {
+		list.Name = "AAA Anterior"
 		list.IsDefault = true
 	})
 	lists := base + "/price-lists"
@@ -119,6 +120,12 @@ func TestAdminManagesPriceListsAndExactTierPrices(t *testing.T) {
 	client.From(pricesURL).PutJSON(priceURL, map[string]any{"unit_price_cents": strconv.FormatInt(math.MaxInt64, 10)}).
 		AssertRedirectBack()
 	client.Get(pricesURL).AssertInertia("Admin/Prices").AssertProp(prop, strconv.FormatInt(math.MaxInt64, 10))
+	link := client.Create(factories.CatalogLink.Recycle(workspace), func(link *models.CatalogLink) {
+		link.PriceListID = list.ID
+	})
+	client.Get(lists).AssertInertia("Admin/PriceLists").
+		AssertProp("lists.0.priced_products_count", 0).AssertProp("lists.0.links_count", 0).
+		AssertProp("lists.1.priced_products_count", 1).AssertProp("lists.1.links_count", 1)
 	client.PutJSON(priceURL, map[string]any{"unit_price_cents": "9223372036854775808"}).AssertUnprocessable().AssertInvalid("unit_price_cents")
 	client.PutJSON(priceURL, map[string]any{"unit_price_cents": "-1"}).AssertUnprocessable().AssertInvalid("unit_price_cents")
 	client.PutJSON(priceURL, map[string]any{}).AssertUnprocessable().AssertInvalid("unit_price")
@@ -135,6 +142,9 @@ func TestAdminManagesPriceListsAndExactTierPrices(t *testing.T) {
 	client.Get(pricesURL).AssertInertia("Admin/Prices").AssertProp(prop, nil)
 	client.PutJSON(listURL, form).AssertRedirect(pricesURL)
 	client.Get(pricesURL).AssertInertia("Admin/Prices").AssertProp("list.currency", "ARS")
+	if err := model.Delete(ctx, &link); err != nil {
+		t.Fatal(err)
+	}
 	client.DeleteJSON(listURL).AssertRedirect(lists)
 	client.Get(pricesURL).AssertNotFound()
 }

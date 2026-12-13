@@ -5,6 +5,10 @@ import { Button, TextInput } from '../../components/ui';
 
 type Category = { id: number; name: string; slug: string };
 
+type CategorySummary = Category & {
+    products_count: number;
+};
+
 export default function Categories({
     workspace,
     category,
@@ -12,7 +16,7 @@ export default function Categories({
 }: {
     workspace: Workspace;
     category?: Category;
-    categories?: Category[];
+    categories?: CategorySummary[];
 }) {
     const url = adminUrl(workspace, 'categories');
     return (
@@ -28,9 +32,14 @@ export default function Categories({
                         <ul className="admin-register">
                             {categories.map((row) => (
                                 <li key={row.id}>
-                                    <div>
+                                    <div className="grid gap-2">
                                         <strong>{row.name}</strong>
                                         <small>{row.slug}</small>
+                                        <small>
+                                            {row.products_count === 1
+                                                ? '1 producto'
+                                                : `${row.products_count} productos`}
+                                        </small>
                                     </div>
                                     <Link href={`${url}/${row.id}/edit`} aria-label={`Editar ${row.name}`}>
                                         Editar

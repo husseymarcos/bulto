@@ -93,6 +93,56 @@ func TestAdminManagesCategoriesAndProductPackaging(t *testing.T) {
 	client.Get(productURL + "/edit").AssertNotFound()
 }
 
+func TestAdminCategoryIndexCountsProductsPerCategory(t *testing.T) {
+	client, workspace, base := adminCatalog(t)
+	ctx := client.Context()
+	makeCategory := func(name, slug string) models.Category {
+		t.Helper()
+		category := models.Category{WorkspaceID: workspace.ID, Name: name, Slug: slug}
+		if err := model.Create(ctx, &category); err != nil {
+			t.Fatal(err)
+		}
+		return category
+	}
+	makeProduct := func(sku string, categoryID *int64) {
+		t.Helper()
+		product := models.Product{
+			WorkspaceID: workspace.ID, CategoryID: categoryID, SKU: sku, Name: sku,
+			StockStatus: models.InStock, Active: true,
+		}
+		if err := model.Create(ctx, &product); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	almacen := makeCategory("Almacén", "almacen")
+	bebidas := makeCategory("Bebidas", "bebidas")
+	makeCategory("Vacía", "vacia")
+	makeProduct("ALM-1", &almacen.ID)
+	makeProduct("ALM-2", &almacen.ID)
+	makeProduct("BEB-1", &bebidas.ID)
+	makeProduct("SIN-CAT", nil)
+
+	otherWorkspace := client.Create(factories.Workspace)
+	otherCategory := models.Category{WorkspaceID: otherWorkspace.ID, Name: "Ajena", Slug: "ajena"}
+	if err := model.Create(ctx, &otherCategory); err != nil {
+		t.Fatal(err)
+	}
+	otherProduct := models.Product{
+		WorkspaceID: otherWorkspace.ID, CategoryID: &otherCategory.ID, SKU: "AJE-1", Name: "Ajena",
+		StockStatus: models.InStock, Active: true,
+	}
+	if err := model.Create(ctx, &otherProduct); err != nil {
+		t.Fatal(err)
+	}
+
+	client.Get(base+"/categories").AssertInertia("Admin/Categories").
+		AssertProp("categories.0.name", "Almacén").AssertProp("categories.0.products_count", 2).
+		AssertProp("categories.1.name", "Bebidas").AssertProp("categories.1.products_count", 1).
+		AssertProp("categories.2.name", "Vacía").AssertProp("categories.2.products_count", 0).
+		AssertPropMissing("categories.3")
+}
+
 func TestAdminManagesPriceListsAndExactTierPrices(t *testing.T) {
 	client, workspace, base := adminCatalog(t)
 	ctx := client.Context()

@@ -3,6 +3,7 @@ package categories
 import (
 	"errors"
 
+	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
 	"go.laravel.com/validation"
@@ -26,6 +27,20 @@ func (f *categoryForm) Rules() validation.Rules {
 	)
 }
 
+// categoryRow is one row of the index payload: the category plus how many
+// products belong to it, tallied in one grouped query for the workspace.
+type categoryRow struct {
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Slug     string `json:"slug"`
+	Products int    `json:"products_count"`
+}
+
+type categoryProductCount struct {
+	CategoryID int64 `db:"category_id"`
+	Total      int   `db:"total"`
+}
+
 func Index(r *web.Request) *web.Response {
 	access, err := admin.Resolve(r)
 	if err != nil {
@@ -39,7 +54,31 @@ func Index(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	return inertia.Render("Admin/Categories", inertia.Props{"workspace": workspace, "categories": categories})
+	rows := make([]categoryRow, len(categories))
+	index := make(map[int64]int, len(categories))
+	for i, category := range categories {
+		rows[i] = categoryRow{ID: category.ID, Name: category.Name, Slug: category.Slug}
+		index[category.ID] = i
+	}
+	if len(categories) == 0 {
+		return inertia.Render("Admin/Categories", inertia.Props{"workspace": workspace, "categories": rows})
+	}
+	counts, err := db.Table("products").
+		Select("category_id").
+		SelectRaw("count(*) as total").
+		WhereEq("workspace_id", workspace.ID).
+		WhereNotNull("category_id").
+		GroupBy("category_id").
+		Get[categoryProductCount](r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	for _, count := range counts {
+		if i, ok := index[count.CategoryID]; ok {
+			rows[i].Products = count.Total
+		}
+	}
+	return inertia.Render("Admin/Categories", inertia.Props{"workspace": workspace, "categories": rows})
 }
 
 func Edit(r *web.Request) *web.Response {

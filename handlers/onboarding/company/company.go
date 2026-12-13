@@ -12,6 +12,7 @@ import (
 
 	"app/handlers/admin"
 	"app/handlers/onboarding"
+	pricing "app/internal/catalog"
 	"app/models"
 )
 
@@ -47,9 +48,13 @@ func Update(r *web.Request) *web.Response {
 		if err != nil {
 			return err
 		}
-		whatsapp, ok := whatsappNumber(form.Whatsapp)
-		if !ok {
-			return admin.Invalid("whatsapp", "Ingresá el número con código de área, por ejemplo 11 5555 0142.")
+		var whatsapp *string
+		if form.Whatsapp != nil && strings.TrimSpace(*form.Whatsapp) != "" {
+			normalized, err := pricing.NormalizeARPhone(*form.Whatsapp)
+			if err != nil {
+				return admin.Invalid("whatsapp", "Ingresá el número con código de área, por ejemplo 11 5555 0142.")
+			}
+			whatsapp = &normalized
 		}
 		workspace := access.Workspace
 		return model.Update(r, &workspace, db.Values{
@@ -60,29 +65,4 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	return web.RedirectRoute("onboarding.product")
-}
-
-// whatsappNumber turns an Argentine mobile number as a wholesaler types it
-// ("11 5555-0142", "011 5555 0142", "+54 11 ...", "+54 9 11 ...") into the
-// international digits WhatsApp links need: 549 and ten national digits
-// (5491155550142). Blank means no number.
-func whatsappNumber(raw *string) (*string, bool) {
-	if raw == nil {
-		return nil, true
-	}
-	digits := strings.Map(func(r rune) rune {
-		if r >= '0' && r <= '9' {
-			return r
-		}
-		return -1
-	}, *raw)
-	if digits == "" {
-		return nil, true
-	}
-	digits = strings.TrimPrefix(strings.TrimPrefix(digits, "54"), "9")
-	digits = "549" + strings.TrimPrefix(digits, "0")
-	if len(digits) != 13 {
-		return nil, false
-	}
-	return &digits, true
 }

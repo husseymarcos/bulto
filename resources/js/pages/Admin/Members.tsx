@@ -105,7 +105,7 @@ export default function Members({
                                         {...input}
                                         type="tel"
                                         name="whatsapp_number"
-                                        maxLength={16}
+                                        maxLength={32}
                                         placeholder="+5491123456789"
                                         defaultValue={member?.whatsapp_number ?? ''}
                                     />

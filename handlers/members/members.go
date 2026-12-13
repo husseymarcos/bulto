@@ -1,6 +1,9 @@
 package members
 
 import (
+	"context"
+	"strings"
+
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
@@ -9,6 +12,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/handlers/admin"
+	pricing "app/internal/catalog"
 	"app/models"
 )
 
@@ -19,13 +23,37 @@ type memberForm struct {
 	Active         *bool       `json:"active"`
 }
 
+// whatsappRule gates the optional WhatsApp number with the canonical
+// catalog rule, so every saved number can build a wa.me link at quote
+// time. Blank stays valid: the field is optional.
+var whatsappRule = rule.Func(func(_ context.Context, field validation.Field) error {
+	if _, err := pricing.NormalizePhone(field.String()); err != nil {
+		return field.Fail("Ingresá el WhatsApp con código de país, por ejemplo +54 9 11 5555 0142.")
+	}
+	return nil
+})
+
 func (f *memberForm) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Email, rule.Email, rule.Max(255)),
 		rule.Field(&f.Role, rule.Required, rule.In(models.RoleAdmin, models.RoleRep)),
-		rule.Field(&f.WhatsappNumber, rule.Regex(`^\+?[1-9][0-9]{6,14}$`)),
+		rule.Field(&f.WhatsappNumber, rule.Max(32), whatsappRule),
 		rule.Field(&f.Active, rule.Required),
 	)
+}
+
+// memberWhatsapp stores the canonical digits-only form of the typed
+// number; blank means no number. Validation has already gated the input,
+// so an error here is only a defensive duplicate of whatsappRule.
+func memberWhatsapp(raw *string) (*string, error) {
+	if raw == nil || strings.TrimSpace(*raw) == "" {
+		return nil, nil
+	}
+	normalized, err := pricing.NormalizePhone(*raw)
+	if err != nil {
+		return nil, admin.Invalid("whatsapp_number", "Ingresá el WhatsApp con código de país, por ejemplo +54 9 11 5555 0142.")
+	}
+	return &normalized, nil
 }
 
 func Index(r *web.Request) *web.Response {
@@ -92,9 +120,13 @@ func Store(r *web.Request) *web.Response {
 		if exists {
 			return admin.Invalid("email", "Esa cuenta ya es miembro de esta empresa.")
 		}
+		whatsapp, err := memberWhatsapp(form.WhatsappNumber)
+		if err != nil {
+			return err
+		}
 		return model.Create(r, &models.WorkspaceMember{
 			WorkspaceID: workspace.ID, UserID: user.ID, Role: form.Role,
-			WhatsappNumber: form.WhatsappNumber, Active: *form.Active,
+			WhatsappNumber: whatsapp, Active: *form.Active,
 		})
 	})
 	if err != nil {
@@ -125,8 +157,12 @@ func Update(r *web.Request) *web.Response {
 				return err
 			}
 		}
+		whatsapp, err := memberWhatsapp(form.WhatsappNumber)
+		if err != nil {
+			return err
+		}
 		return model.Update(r, &member, db.Values{
-			"role": form.Role, "whatsapp_number": form.WhatsappNumber, "active": *form.Active,
+			"role": form.Role, "whatsapp_number": whatsapp, "active": *form.Active,
 		})
 	})
 	if err != nil {

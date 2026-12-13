@@ -1,8 +1,14 @@
+import mark from '../../images/bulto-mark.webp';
 import dragon from '../../images/dragon-flight.webp';
 import './Logo.css';
 
-// Trace the 627px artwork in place. Both wings overlap the shoulder throughout the beat.
 export function Logo({ className }: { className: string }) {
+    return <img src={mark} alt="" aria-hidden="true" className={`shrink-0 object-contain ${className}`} />;
+}
+
+// Animated dragon mascot preserved for brand surfaces (empty states, errors, editorial accents).
+// Trace the 627px artwork in place. Both wings overlap the shoulder throughout the beat.
+export function Dragon({ className }: { className: string }) {
     return (
         <svg aria-hidden="true" viewBox="0 0 627 510" className={`dragon shrink-0 ${className}`}>
             <g className="dragon-flight">

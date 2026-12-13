@@ -1,6 +1,7 @@
 import { Form, Link, usePage } from '@inertiajs/react';
 import { AdminShell, adminUrl, type Shared, type Workspace } from '../../components/Admin';
 import { ComparisonBars, Funnel, TrendChart, type DailyPoint } from '../../components/AnalyticsCharts';
+import { stockLabel } from '../../components/Catalog';
 import { Button, buttonClass, Select, TextInput } from '../../components/ui';
 
 type Totals = {
@@ -44,12 +45,6 @@ type RecentEvent = {
     product_id: number | null;
     product_sku: string | null;
     product_name: string | null;
-};
-
-const stockLabels: Record<string, string> = {
-    in_stock: 'En stock',
-    low_stock: 'Poco stock',
-    out_of_stock: 'Sin stock',
 };
 
 const eventLabels: Record<string, string> = {
@@ -256,7 +251,7 @@ export default function Analytics({
                                             { label: 'Pedidos', value: String(product.quotes) },
                                             {
                                                 label: 'Stock',
-                                                value: stockLabels[product.stock_status] ?? product.stock_status,
+                                                value: stockLabel(product.stock_status),
                                             },
                                         ],
                                     }))}
@@ -290,7 +285,7 @@ export default function Analytics({
                                                     <small>{product.sku}</small>
                                                 </th>
                                                 <td>{product.views}</td>
-                                                <td>{stockLabels[product.stock_status] ?? product.stock_status}</td>
+                                                <td>{stockLabel(product.stock_status)}</td>
                                             </tr>
                                         ))}
                                     </tbody>

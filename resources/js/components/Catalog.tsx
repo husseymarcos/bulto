@@ -1,5 +1,6 @@
 import { Minus, Package, Plus, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { formatMoney } from '../lib/money';
 
 // Buyer catalog pieces (/c/{token}): the photo-first grid, the product and order sheets.
 
@@ -11,32 +12,159 @@ const stockDots: Record<string, string> = {
     out_of_stock: 'bg-neutral-600',
 };
 
-export const stockLabels: Record<string, string> = {
+export const stockLabels = {
     in_stock: 'En stock',
     low_stock: 'Poco stock',
     out_of_stock: 'Sin stock',
-};
+} as const;
+
+export type StockStatus = keyof typeof stockLabels;
+
+/** Canonical stock label; unknown statuses pass through unchanged. */
+export function stockLabel(status: string): string {
+    return stockLabels[status as StockStatus] ?? status;
+}
 
 export function StockTag({ status }: { status: string }) {
     return (
         <span className="inline-flex items-center gap-1.5 text-xs text-neutral-400">
             <span className={`size-1.5 rounded-full ${stockDots[status] ?? stockDots.out_of_stock}`} aria-hidden />
-            {stockLabels[status] ?? status}
+            {stockLabel(status)}
         </span>
     );
 }
 
-/** The product photo, or a quiet placeholder until the wholesaler uploads one. */
-export function ProductImage({ src, className = '' }: { src: string | null; className?: string }) {
+/** The pill overlaid on a product photo; hidden while in stock. */
+export function StockBadge({ status }: { status: string }) {
+    if (status === 'in_stock') return null;
     return (
-        <div className={`gloss relative grid place-items-center overflow-hidden ${className}`}>
+        <span className="absolute top-2 left-2 rounded-md bg-neutral-950/85 px-2 py-1 text-[11px] font-medium text-neutral-200 backdrop-blur">
+            {stockLabel(status)}
+        </span>
+    );
+}
+
+/**
+ * The product photo, or a quiet placeholder until the wholesaler uploads one.
+ * `placeholderLabel` swaps the buyer icon for the admin icon-plus-caption;
+ * `surface="inset"` keeps the admin grid's inset thumbnail surface.
+ */
+export function ProductImage({
+    src,
+    className = '',
+    surface = 'gloss',
+    placeholderLabel,
+}: {
+    src: string | null;
+    className?: string;
+    surface?: 'gloss' | 'inset';
+    placeholderLabel?: string;
+}) {
+    return (
+        <div
+            className={`${surface === 'inset' ? 'gloss-inset' : 'gloss'} relative grid place-items-center overflow-hidden ${className}`}
+        >
             {src ? (
                 <img src={src} alt="" loading="lazy" className="absolute inset-0 size-full object-cover" />
+            ) : placeholderLabel ? (
+                <span className="grid justify-items-center gap-1.5">
+                    <Package className="size-10 text-neutral-600" strokeWidth={1.4} aria-hidden />
+                    <span className="text-xs text-neutral-500">{placeholderLabel}</span>
+                </span>
             ) : (
                 <Package className="size-[30%] text-neutral-500" strokeWidth={1.4} aria-hidden />
             )}
         </div>
     );
+}
+
+/**
+ * The buyer catalog card, shared by the storefront grid and the admin live
+ * preview so the preview cannot drift from what buyers see. Interactive
+ * when `onSelect` is given (a button); otherwise a static preview.
+ * `priceCents` omitted hides the price block (the editor preview, whose
+ * prices live in price lists); `null` renders "A cotizar".
+ */
+export function BuyerProductCard({
+    name,
+    stockStatus,
+    thumbUrl,
+    tierLabels,
+    priceCents,
+    currency = 'ARS',
+    inCart = 0,
+    onSelect,
+    nameFallback,
+    tiersFallback,
+}: {
+    name: string;
+    stockStatus: string;
+    thumbUrl: string | null;
+    tierLabels: string[];
+    priceCents?: string | number | null;
+    currency?: string;
+    inCart?: number;
+    onSelect?: () => void;
+    nameFallback?: string;
+    tiersFallback?: string;
+}) {
+    const trimmed = name.trim();
+    const nameMissing = nameFallback !== undefined && trimmed === '';
+    const displayName = nameFallback !== undefined ? trimmed || nameFallback : name;
+    const tiersText = tierLabels.join(' · ') || tiersFallback || '';
+    const body = (
+        <>
+            <span className="relative block">
+                <ProductImage
+                    src={thumbUrl}
+                    className={`aspect-square w-full rounded-lg ${stockStatus === 'out_of_stock' ? 'opacity-50' : ''}`}
+                />
+                <StockBadge status={stockStatus} />
+                {inCart > 0 && (
+                    <span
+                        className="absolute top-2 right-2 grid h-6 min-w-6 place-items-center rounded-md bg-emerald-400 px-1.5 font-mono text-xs font-semibold text-neutral-950 tabular-nums"
+                        aria-label={`${inCart} en tu pedido`}
+                    >
+                        {inCart}
+                    </span>
+                )}
+            </span>
+            <span className="grid gap-1 px-1 pb-1">
+                <span
+                    className={`line-clamp-2 min-h-10 text-sm leading-5 font-medium ${nameMissing ? 'text-neutral-500' : 'text-white'}`}
+                >
+                    {displayName}
+                </span>
+                {priceCents !== undefined &&
+                    (priceCents !== null ? (
+                        <>
+                            <span className="text-xs text-neutral-500">desde</span>
+                            <span className="-mt-1 flex items-baseline gap-1.5">
+                                <span className="text-base font-semibold text-white tabular-nums">
+                                    {formatMoney(priceCents, currency)}
+                                </span>
+                                <span className="text-xs text-neutral-500">c/u</span>
+                            </span>
+                        </>
+                    ) : (
+                        <span className="text-sm font-medium text-neutral-300">A cotizar</span>
+                    ))}
+                <span className="text-xs text-neutral-500">{tiersText}</span>
+            </span>
+        </>
+    );
+    if (onSelect) {
+        return (
+            <button
+                type="button"
+                onClick={onSelect}
+                className={`gloss group grid h-full w-full cursor-pointer content-start gap-2.5 rounded-xl p-2 text-left transition-transform duration-150 ease-out active:scale-[0.98] ${focus}`}
+            >
+                {body}
+            </button>
+        );
+    }
+    return <div className="gloss grid content-start gap-2.5 rounded-xl p-2">{body}</div>;
 }
 
 export function PackStepper({

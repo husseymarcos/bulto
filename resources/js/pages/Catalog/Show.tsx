@@ -2,6 +2,7 @@ import { Form } from '@inertiajs/react';
 import { Check, Search } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+    BuyerProductCard,
     CloseButton,
     PackStepper,
     ProductImage,
@@ -9,7 +10,6 @@ import {
     StockTag,
     WhatsAppIcon,
     focus,
-    stockLabels,
 } from '../../components/Catalog';
 import { Button, TextInput, Textarea } from '../../components/ui';
 import { formatMoney } from '../../lib/money';
@@ -359,59 +359,19 @@ export default function Show({
                         ) : (
                             <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
                                 {visible.map((product) => {
-                                    const inCart = packsIn(product);
                                     const best = cheapest(product);
-                                    const soldOut = product.stock_status === 'out_of_stock';
                                     return (
                                         <li key={product.id} data-product-id={product.id}>
-                                            <button
-                                                type="button"
-                                                onClick={() => openProduct(product)}
-                                                className={`gloss group grid h-full w-full cursor-pointer content-start gap-2.5 rounded-xl p-2 text-left transition-transform duration-150 ease-out active:scale-[0.98] ${focus}`}
-                                            >
-                                                <span className="relative block">
-                                                    <ProductImage
-                                                        src={product.thumb_url}
-                                                        className={`aspect-square w-full rounded-lg ${soldOut ? 'opacity-50' : ''}`}
-                                                    />
-                                                    {product.stock_status !== 'in_stock' && (
-                                                        <span className="absolute top-2 left-2 rounded-md bg-neutral-950/85 px-2 py-1 text-[11px] font-medium text-neutral-200 backdrop-blur">
-                                                            {stockLabels[product.stock_status] ?? product.stock_status}
-                                                        </span>
-                                                    )}
-                                                    {inCart > 0 && (
-                                                        <span
-                                                            className="absolute top-2 right-2 grid h-6 min-w-6 place-items-center rounded-md bg-emerald-400 px-1.5 font-mono text-xs font-semibold text-neutral-950 tabular-nums"
-                                                            aria-label={`${inCart} en tu pedido`}
-                                                        >
-                                                            {inCart}
-                                                        </span>
-                                                    )}
-                                                </span>
-                                                <span className="grid gap-1 px-1 pb-1">
-                                                    <span className="line-clamp-2 min-h-10 text-sm leading-5 font-medium text-white">
-                                                        {product.name}
-                                                    </span>
-                                                    {best ? (
-                                                        <>
-                                                            <span className="text-xs text-neutral-500">desde</span>
-                                                            <span className="-mt-1 flex items-baseline gap-1.5">
-                                                                <span className="text-base font-semibold text-white tabular-nums">
-                                                                    {formatMoney(best.unit_price_cents, currency)}
-                                                                </span>
-                                                                <span className="text-xs text-neutral-500">c/u</span>
-                                                            </span>
-                                                        </>
-                                                    ) : (
-                                                        <span className="text-sm font-medium text-neutral-300">
-                                                            A cotizar
-                                                        </span>
-                                                    )}
-                                                    <span className="text-xs text-neutral-500">
-                                                        {product.tiers.map((tier) => tier.label).join(' · ')}
-                                                    </span>
-                                                </span>
-                                            </button>
+                                            <BuyerProductCard
+                                                name={product.name}
+                                                stockStatus={product.stock_status}
+                                                thumbUrl={product.thumb_url}
+                                                tierLabels={product.tiers.map((tier) => tier.label)}
+                                                priceCents={best?.unit_price_cents ?? null}
+                                                currency={currency}
+                                                inCart={packsIn(product)}
+                                                onSelect={() => openProduct(product)}
+                                            />
                                         </li>
                                     );
                                 })}

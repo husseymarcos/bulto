@@ -1,5 +1,5 @@
 import { Minus, Package, Plus, X } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { formatMoney } from '../lib/money';
 
 // Buyer catalog pieces (/c/{token}): the photo-first grid, the product and order sheets.
@@ -238,6 +238,20 @@ export function CloseButton({ onClick }: { onClick: () => void }) {
     );
 }
 
+const SHEET_DRAG_DISMISS_DISTANCE = 120; // px dragged down before a release dismisses
+const SHEET_DRAG_VELOCITY = 0.55; // px/ms downward flick that dismisses below the distance
+const SHEET_COYOTE_MS = 150; // grace window after crossing the dismiss line / after opening
+const SHEET_ENTRY_MS = 320; // matches the mobile sheet-in animation in app.css
+
+type SheetDrag = {
+    pointerId: number;
+    startY: number;
+    fromHandle: boolean;
+    dragging: boolean;
+    crossedAt: number | null;
+    samples: { y: number; t: number }[];
+};
+
 /** Bottom sheet on phones, centered card on wider screens; stays mounted while it plays its exit. */
 export function Sheet({
     open,
@@ -252,6 +266,11 @@ export function Sheet({
 }) {
     const [mounted, setMounted] = useState(open);
     const panel = useRef<HTMLDivElement>(null);
+    const backdrop = useRef<HTMLButtonElement>(null);
+    const drag = useRef<SheetDrag | null>(null);
+    const entered = useRef(false);
+    const openedAt = useRef(performance.now());
+    const dragCleanup = useRef<number | null>(null);
 
     useEffect(() => {
         if (open) {
@@ -261,6 +280,199 @@ export function Sheet({
         const timer = setTimeout(() => setMounted(false), 200);
         return () => clearTimeout(timer);
     }, [open]);
+
+    // Drag styles are written straight to the DOM so the sheet tracks the
+    // finger 1:1 without re-rendering the panel contents on every move.
+    const clearDragStyles = () => {
+        const p = panel.current;
+        if (p) {
+            p.style.transform = '';
+            p.style.transition = '';
+            p.style.animation = '';
+            p.style.touchAction = '';
+            p.style.userSelect = '';
+        }
+        const b = backdrop.current;
+        if (b) {
+            b.style.opacity = '';
+            b.style.transition = '';
+        }
+    };
+
+    useEffect(() => {
+        if (!open) return;
+        openedAt.current = performance.now();
+        entered.current = false;
+        drag.current = null;
+        if (dragCleanup.current !== null) clearTimeout(dragCleanup.current);
+        dragCleanup.current = null;
+        clearDragStyles();
+        const enteredTimer = setTimeout(() => {
+            entered.current = true;
+        }, SHEET_ENTRY_MS + 20);
+        return () => {
+            clearTimeout(enteredTimer);
+            if (dragCleanup.current !== null) clearTimeout(dragCleanup.current);
+            dragCleanup.current = null;
+        };
+    }, [open]);
+
+    const applyDragStyles = (dy: number) => {
+        const p = panel.current;
+        if (!p) return;
+        const clamped = Math.min(dy, p.offsetHeight || dy);
+        // The entry animation fills forwards, so it would override the
+        // inline transform; switching it off hands transform to the finger.
+        p.style.animation = 'none';
+        p.style.transition = 'none';
+        p.style.userSelect = 'none';
+        p.style.transform = `translateY(${clamped}px)`;
+        const b = backdrop.current;
+        if (b) {
+            b.style.transition = 'none';
+            b.style.opacity = String(Math.max(0.35, 1 - clamped / 400));
+        }
+    };
+
+    const snapBackDrag = () => {
+        const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const p = panel.current;
+        if (p) {
+            p.style.touchAction = '';
+            p.style.transition = reduced ? 'none' : 'transform 220ms cubic-bezier(0.32, 0.72, 0, 1)';
+            p.style.transform = 'translateY(0px)';
+        }
+        const b = backdrop.current;
+        if (b) {
+            b.style.transition = reduced ? 'none' : 'opacity 200ms ease-out';
+            b.style.opacity = '1';
+        }
+        if (dragCleanup.current !== null) clearTimeout(dragCleanup.current);
+        dragCleanup.current = window.setTimeout(clearDragStyles, reduced ? 0 : 240);
+    };
+
+    const dismissDrag = () => {
+        const p = panel.current;
+        if (p) {
+            // Keep the inline translate: the exit animation starts from it.
+            // Clear the rest so the sheet-out class can animate.
+            p.style.animation = '';
+            p.style.transition = '';
+            p.style.touchAction = '';
+            p.style.userSelect = '';
+        }
+        const b = backdrop.current;
+        if (b) {
+            // Keep the faded inline opacity: fade-out starts from it.
+            b.style.transition = '';
+        }
+        onClose();
+    };
+
+    const onBackdropClick = () => {
+        if (!open) return;
+        // Coyote grace for the entry transition: a tap landing in the first
+        // 150ms is the tail of the tap that opened the sheet, not intent to
+        // dismiss, so it does not close the sheet.
+        if (performance.now() - openedAt.current < SHEET_COYOTE_MS) return;
+        onClose();
+    };
+
+    const onPanelPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+        if (!open || !entered.current || drag.current) return;
+        if (event.pointerType === 'mouse' && event.button !== 0) return;
+        if (window.matchMedia('(min-width: 640px)').matches) return;
+        const p = panel.current;
+        if (!p) return;
+        const target = event.target as HTMLElement;
+        const fromHandle = target.closest('[data-sheet-handle]') !== null;
+        if (!fromHandle && target.closest('button, a[href], input, textarea, select, [contenteditable="true"]')) {
+            return;
+        }
+        if (!fromHandle && p.scrollTop > 0) return;
+        if (dragCleanup.current !== null) {
+            clearTimeout(dragCleanup.current);
+            dragCleanup.current = null;
+        }
+        drag.current = {
+            pointerId: event.pointerId,
+            startY: event.clientY,
+            fromHandle,
+            dragging: false,
+            crossedAt: null,
+            samples: [{ y: event.clientY, t: performance.now() }],
+        };
+        try {
+            p.setPointerCapture(event.pointerId);
+        } catch {
+            // Capture is a nicety; moves outside the panel just end the drag.
+        }
+        // The handle never scrolls (touch-none). From the body at
+        // scrollTop 0, take over the gesture so the browser does not
+        // claim the downward pan; upward moves scroll manually below.
+        if (!fromHandle) p.style.touchAction = 'none';
+    };
+
+    const onPanelPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+        const d = drag.current;
+        const p = panel.current;
+        if (!d || !p || d.pointerId !== event.pointerId) return;
+        const dy = event.clientY - d.startY;
+        const now = performance.now();
+        d.samples.push({ y: event.clientY, t: now });
+        d.samples = d.samples.filter((s) => now - s.t <= 150);
+        if (!d.fromHandle && !d.dragging) {
+            if (dy > 8) {
+                d.dragging = true;
+            } else if (dy < 0) {
+                // Scrolling up from the top is content scroll, not a drag.
+                p.scrollTop = Math.max(0, -dy);
+                return;
+            } else {
+                return;
+            }
+        }
+        d.dragging = true;
+        const clamped = Math.max(0, dy);
+        applyDragStyles(clamped);
+        if (clamped >= SHEET_DRAG_DISMISS_DISTANCE) d.crossedAt = now;
+    };
+
+    const endPanelDrag = (event: ReactPointerEvent<HTMLDivElement>, cancelled: boolean) => {
+        const d = drag.current;
+        const p = panel.current;
+        if (!d || !p || d.pointerId !== event.pointerId) return;
+        drag.current = null;
+        if (p.hasPointerCapture(event.pointerId)) p.releasePointerCapture(event.pointerId);
+        p.style.touchAction = '';
+        if (cancelled || !d.dragging) {
+            if (d.dragging) snapBackDrag();
+            return;
+        }
+        const now = performance.now();
+        const dy = Math.max(0, event.clientY - d.startY);
+        const points = [...d.samples, { y: event.clientY, t: now }];
+        let from = points[0];
+        for (const point of points) {
+            if (point.t >= now - 100) {
+                from = point;
+                break;
+            }
+        }
+        const dt = now - from.t;
+        const velocity = dt > 0 ? (event.clientY - from.y) / dt : 0;
+        // Coyote time: crossing the dismiss line records intent for 150ms,
+        // so a finger that dips back into the near-threshold band before a
+        // slightly late release still dismisses. A swipe aborted earlier
+        // than the window, or released below the band, springs back.
+        const crossedRecently = d.crossedAt !== null && now - d.crossedAt <= SHEET_COYOTE_MS;
+        const dismiss =
+            dy >= SHEET_DRAG_DISMISS_DISTANCE ||
+            (velocity >= SHEET_DRAG_VELOCITY && dy >= 24) ||
+            (crossedRecently && dy >= SHEET_DRAG_DISMISS_DISTANCE - 40);
+        if (dismiss) dismissDrag();
+        else snapBackDrag();
+    };
 
     useEffect(() => {
         if (!open || !mounted) return;
@@ -304,20 +516,30 @@ export function Sheet({
             aria-label={label}
         >
             <button
+                ref={backdrop}
                 type="button"
                 aria-label="Cerrar"
                 tabIndex={-1}
-                onClick={onClose}
+                onClick={onBackdropClick}
                 className={`absolute inset-0 cursor-default bg-black/60 ${open ? 'sheet-fade-in' : 'sheet-fade-out'}`}
             />
             <div
                 ref={panel}
                 tabIndex={-1}
-                className={`relative max-h-[88dvh] w-full overflow-y-auto overscroll-contain rounded-t-2xl bg-neutral-900 pb-[env(safe-area-inset-bottom)] shadow-[inset_0_1px_0_rgb(255_255_255/0.08),0_-12px_40px_rgb(0_0_0/0.4)] outline-none sm:max-w-lg sm:rounded-2xl ${
+                onPointerDown={onPanelPointerDown}
+                onPointerMove={onPanelPointerMove}
+                onPointerUp={(event) => endPanelDrag(event, false)}
+                onPointerCancel={(event) => endPanelDrag(event, true)}
+                onAnimationEnd={(event) => {
+                    if (event.target === panel.current) entered.current = true;
+                }}
+                className={`relative max-h-[88dvh] w-full touch-pan-y overflow-y-auto overscroll-contain rounded-t-2xl bg-neutral-900 pb-[env(safe-area-inset-bottom)] shadow-[inset_0_1px_0_rgb(255_255_255/0.08),0_-12px_40px_rgb(0_0_0/0.4)] outline-none sm:max-w-lg sm:rounded-2xl ${
                     open ? 'sheet-in' : 'sheet-out'
                 }`}
             >
-                <span className="mx-auto mt-2 block h-1 w-10 rounded-full bg-neutral-600/50 sm:hidden" aria-hidden />
+                <div data-sheet-handle className="touch-none pt-2 pb-1.5 sm:hidden" aria-hidden>
+                    <span className="mx-auto block h-1 w-10 rounded-full bg-neutral-600/50" />
+                </div>
                 {children}
             </div>
         </div>

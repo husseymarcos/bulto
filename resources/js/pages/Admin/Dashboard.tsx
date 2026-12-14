@@ -3,7 +3,7 @@ import { useId, useState, type PointerEvent, type ReactNode } from 'react';
 import { usePage } from '@inertiajs/react';
 import { AdminShell, type Shared, type Workspace } from '../../components/Admin';
 import { Tooltip } from '../../components/Tooltip';
-import { formatMoney } from '../../lib/money';
+import { formatCompactMoney, formatMoney, formatMoneyWhole } from '../../lib/money';
 
 type Kpi = { current: number; previous: number };
 type Share = { label: string; quotes: number };
@@ -27,14 +27,6 @@ const longDayFormat = new Intl.DateTimeFormat('es-AR', {
 
 function day(date: string, format = dayFormat) {
     return format.format(new Date(`${date}T00:00:00Z`));
-}
-
-function compactMoney(cents: number, currency: string) {
-    const value = cents / 100;
-    const prefix = currency === 'USD' ? 'US$' : '$';
-    if (value >= 1_000_000) return `${prefix}${(value / 1_000_000).toFixed(1).replace('.0', '')}M`;
-    if (value >= 1_000) return `${prefix}${Math.round(value / 1_000)}k`;
-    return `${prefix}${Math.round(value)}`;
 }
 
 function change(current: number, previous: number): number | null {
@@ -75,7 +67,7 @@ export default function Dashboard({
                         label="Ticket promedio"
                         hint={`Pedidos en ${revenue.currency}`}
                         kpi={kpis.average}
-                        format={(n) => compactMoney(n, revenue.currency)}
+                        format={(n) => formatCompactMoney(n, revenue.currency)}
                     />
                 </div>
 
@@ -207,7 +199,7 @@ function RevenueCard({ revenue }: { revenue: Revenue }) {
                         </Tooltip>
                     </h2>
                     <p className="mt-1 text-3xl font-semibold tracking-tight text-white tabular-nums">
-                        {formatMoney(revenue.total_cents, revenue.currency).replace(/,\d\d$/, '')}
+                        {formatMoneyWhole(revenue.total_cents, revenue.currency)}
                     </p>
                 </div>
                 <p className="flex items-center gap-1.5 text-xs text-neutral-500">
@@ -219,7 +211,7 @@ function RevenueCard({ revenue }: { revenue: Revenue }) {
                 <div className="flex h-[220px] flex-col-reverse justify-between pb-0 text-right text-xs text-neutral-500 tabular-nums">
                     {ticks.map((tick) => (
                         <span key={tick} className="-my-2 leading-4">
-                            {compactMoney(tick, revenue.currency)}
+                            {formatCompactMoney(tick, revenue.currency)}
                         </span>
                     ))}
                 </div>

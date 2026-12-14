@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
@@ -16,20 +17,24 @@ import (
 	"app/catalogwrite"
 	"app/handlers/admin"
 	"app/handlers/onboarding"
+	pricing "app/internal/catalog"
 	"app/models"
 	"app/sharelinks"
 )
 
 // productForm is the wizard's one product, sold by the unit and optionally
-// by the box and the bulk pack. Prices are per unit, in minor units.
+// by the box and the bulk pack. Prices arrive as major-unit text as typed
+// ("1.234,56") and are parsed to integer cents solely by
+// pricing.ParsePriceText, matching handlers/pricelists/prices. Empty or
+// absent optional prices mean the tier was not asked for.
 type productForm struct {
-	Name           string `json:"name"`
-	SKU            string `json:"sku"`
-	UnitPriceCents *int64 `json:"unit_price_cents"`
-	BoxUnits       *int64 `json:"box_units"`
-	BoxPriceCents  *int64 `json:"box_price_cents"`
-	PackUnits      *int64 `json:"pack_units"`
-	PackPriceCents *int64 `json:"pack_price_cents"`
+	Name      string `json:"name"`
+	SKU       string `json:"sku"`
+	UnitPrice string `json:"unit_price"`
+	BoxUnits  *int64 `json:"box_units"`
+	BoxPrice  string `json:"box_price"`
+	PackUnits *int64 `json:"pack_units"`
+	PackPrice string `json:"pack_price"`
 }
 
 const maxCents = 1_000_000_000_000
@@ -38,12 +43,24 @@ func (f *productForm) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Name, rule.Required, rule.Max(255)),
 		rule.Field(&f.SKU, rule.Required, rule.Max(255)),
-		rule.Field(&f.UnitPriceCents, rule.Required, rule.Min(0), rule.Max(maxCents)),
+		rule.Field(&f.UnitPrice, rule.Required),
 		rule.Field(&f.BoxUnits, rule.Min(2), rule.Max(math.MaxInt32)),
-		rule.Field(&f.BoxPriceCents, rule.Min(0), rule.Max(maxCents)),
 		rule.Field(&f.PackUnits, rule.Min(2), rule.Max(math.MaxInt32)),
-		rule.Field(&f.PackPriceCents, rule.Min(0), rule.Max(maxCents)),
 	)
+}
+
+// wizardPrice parses one typed major-unit price to cents. It reports
+// present=false for blank text so optional tiers can tell "not asked for"
+// apart from an asked-for price.
+func wizardPrice(text string) (cents int64, present bool, err error) {
+	cents, present, err = pricing.ParsePriceText(text)
+	if err != nil || !present {
+		return 0, present, err
+	}
+	if cents > maxCents {
+		return 0, true, fmt.Errorf("price over maximum")
+	}
+	return cents, true, nil
 }
 
 // tier is one packaging tier the form asks for, with its price.
@@ -53,26 +70,39 @@ type tier struct {
 }
 
 func (f productForm) tiers() ([]tier, error) {
-	tiers := []tier{{catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, *f.UnitPriceCents}}
+	unitCents, present, err := wizardPrice(f.UnitPrice)
+	if err != nil {
+		return nil, admin.Invalid("unit_price", "Ingresá un precio válido, por ejemplo 1.234,56.")
+	}
+	if !present {
+		return nil, admin.Invalid("unit_price", "Poné el precio por unidad.")
+	}
+	tiers := []tier{{catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, unitCents}}
 	for _, pack := range []struct {
-		name, field  string
-		units, cents *int64
+		name, field string
+		units       *int64
+		price       string
 	}{
-		{"Caja", "box", f.BoxUnits, f.BoxPriceCents},
-		{"Bulto", "pack", f.PackUnits, f.PackPriceCents},
+		{"Caja", "box", f.BoxUnits, f.BoxPrice},
+		{"Bulto", "pack", f.PackUnits, f.PackPrice},
 	} {
-		if pack.units == nil && pack.cents == nil {
+		pricePresent := strings.TrimSpace(pack.price) != ""
+		if pack.units == nil && !pricePresent {
 			continue
 		}
 		if pack.units == nil {
 			return nil, admin.Invalid(pack.field+"_units", "Poné cuántas unidades trae este empaque.")
 		}
-		if pack.cents == nil {
-			return nil, admin.Invalid(pack.field+"_price_cents", "Poné el precio por unidad de este empaque.")
+		if !pricePresent {
+			return nil, admin.Invalid(pack.field+"_price", "Poné el precio por unidad de este empaque.")
+		}
+		cents, _, err := wizardPrice(pack.price)
+		if err != nil {
+			return nil, admin.Invalid(pack.field+"_price", "Ingresá un precio válido, por ejemplo 1.234,56.")
 		}
 		tiers = append(tiers, tier{catalogwrite.TierInput{
 			Label: fmt.Sprintf("%s x%d", pack.name, *pack.units), UnitsPerPack: *pack.units, MinPacks: 1,
-		}, *pack.cents})
+		}, cents})
 	}
 	return tiers, nil
 }

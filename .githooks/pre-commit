@@ -12,6 +12,7 @@ if [ -n "$staged_go" ]; then
         exit 1
     fi
     go vet ./...
+    go test ./tests
 fi
 
 if [ -n "$staged_fe" ]; then

@@ -13,7 +13,7 @@ import (
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
-	"app/handlers/admin"
+	"app/httperr"
 	"app/mails"
 	"app/models"
 )
@@ -50,7 +50,7 @@ func Store(r *web.Request) *web.Response {
 	}
 	message := strings.TrimSpace(form.Message)
 	if utf8.RuneCountInString(message) < 3 {
-		return web.Fail(admin.Invalid("message", "Escribí al menos 3 caracteres."))
+		return web.Fail(httperr.Invalid("message", "Escribí al menos 3 caracteres."))
 	}
 
 	var (

@@ -33,10 +33,8 @@ Los mayoristas todavía venden con **listas de precios en PDF y Excel de 40MB po
 
 ## Documentación
 
-- [`AGENTS.md`](AGENTS.md) — Convenciones del framework, comandos, invariantes de dominio y skills de Laravel Go incluidas (`.agents/skills/`).
-- [`docs/PRODUCT_SPEC.md`](docs/PRODUCT_SPEC.md) — Alcance del producto, clientes objetivo, funcionalidades del MVP, lo que queda fuera y hoja de ruta por fases.
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — Modelo de datos central, estructura de paquetes, invariantes de precios y checklist de verificación de PRs.
-- [`docs/BRANDING.md`](docs/BRANDING.md) — Paleta, tono de voz y dirección de la mascota dragón.
+- [`AGENTS.md`](AGENTS.md) — Comandos de verificación y acceso a la documentación instalada de `go.laravel.com`.
+- [`tests/arch_test.go`](tests/arch_test.go) — Invariantes de arquitectura verificados automáticamente en `go test ./...`.
 - **GitHub Issues** — Etapas de implementación ordenadas según la hoja de ruta.
 
 ## Configuración local

@@ -190,13 +190,10 @@ func TestHandlersNeverValidateIntoModels(t *testing.T) {
 func TestWorkspaceHandlersResolveAccess(t *testing.T) {
 	root := repoRoot(t)
 
-	// Packages where every exported HTTP handler must call admin.ResolveAdmin.
+	// Packages where every exported HTTP handler (including sub-resource packages) must call admin.ResolveAdmin.
 	adminOnlyPkgs := []string{
 		"handlers/products",
-		"handlers/products/categories",
-		"handlers/products/images",
 		"handlers/pricelists",
-		"handlers/pricelists/prices",
 		"handlers/members",
 		"handlers/imports",
 	}
@@ -210,80 +207,90 @@ func TestWorkspaceHandlersResolveAccess(t *testing.T) {
 	}
 
 	checkPkg := func(rel string, requireAdminOnly bool) {
-		dir := filepath.Join(root, rel)
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			t.Fatalf("readdir %s: %v", dir, err)
-		}
-		fset := token.NewFileSet()
-		funcs := map[string]*ast.FuncDecl{}
-		for _, entry := range entries {
-			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
-				continue
+		rootDir := filepath.Join(root, rel)
+		err := filepath.WalkDir(rootDir, func(dir string, d fs.DirEntry, err error) error {
+			if err != nil || !d.IsDir() {
+				return err
 			}
-			path := filepath.Join(dir, entry.Name())
-			file, err := parser.ParseFile(fset, path, nil, 0)
+			entries, err := os.ReadDir(dir)
 			if err != nil {
-				t.Fatalf("parse %s: %v", path, err)
+				return err
 			}
-			for _, decl := range file.Decls {
-				fn, ok := decl.(*ast.FuncDecl)
-				if ok && fn.Recv == nil {
-					funcs[fn.Name.Name] = fn
+			fset := token.NewFileSet()
+			funcs := map[string]*ast.FuncDecl{}
+			for _, entry := range entries {
+				if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
+					continue
+				}
+				path := filepath.Join(dir, entry.Name())
+				file, err := parser.ParseFile(fset, path, nil, 0)
+				if err != nil {
+					t.Fatalf("parse %s: %v", path, err)
+				}
+				for _, decl := range file.Decls {
+					fn, ok := decl.(*ast.FuncDecl)
+					if ok && fn.Recv == nil {
+						funcs[fn.Name.Name] = fn
+					}
 				}
 			}
-		}
 
-		var inspectFunc func(name string, visited map[string]bool) (resolve, resolveAdmin bool)
-		inspectFunc = func(name string, visited map[string]bool) (resolve, resolveAdmin bool) {
-			if visited[name] {
-				return false, false
-			}
-			visited[name] = true
-			fn, ok := funcs[name]
-			if !ok || fn.Body == nil {
-				return false, false
-			}
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
+			var inspectFunc func(name string, visited map[string]bool) (resolve, resolveAdmin bool)
+			inspectFunc = func(name string, visited map[string]bool) (resolve, resolveAdmin bool) {
+				if visited[name] {
+					return false, false
 				}
-				switch fun := call.Fun.(type) {
-				case *ast.SelectorExpr:
-					pkgIdent, ok := fun.X.(*ast.Ident)
-					if !ok || pkgIdent.Name != "admin" {
+				visited[name] = true
+				fn, ok := funcs[name]
+				if !ok || fn.Body == nil {
+					return false, false
+				}
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					call, ok := n.(*ast.CallExpr)
+					if !ok {
 						return true
 					}
-					if fun.Sel.Name == "Resolve" {
-						resolve = true
+					switch fun := call.Fun.(type) {
+					case *ast.SelectorExpr:
+						pkgIdent, ok := fun.X.(*ast.Ident)
+						if !ok || pkgIdent.Name != "admin" {
+							return true
+						}
+						if fun.Sel.Name == "Resolve" {
+							resolve = true
+						}
+						if fun.Sel.Name == "ResolveAdmin" {
+							resolveAdmin = true
+						}
+					case *ast.Ident:
+						if _, exists := funcs[fun.Name]; exists {
+							r, ra := inspectFunc(fun.Name, visited)
+							resolve = resolve || r
+							resolveAdmin = resolveAdmin || ra
+						}
 					}
-					if fun.Sel.Name == "ResolveAdmin" {
-						resolveAdmin = true
-					}
-				case *ast.Ident:
-					if _, exists := funcs[fun.Name]; exists {
-						r, ra := inspectFunc(fun.Name, visited)
-						resolve = resolve || r
-						resolveAdmin = resolveAdmin || ra
-					}
-				}
-				return true
-			})
-			return resolve, resolveAdmin
-		}
+					return true
+				})
+				return resolve, resolveAdmin
+			}
 
-		for name, fn := range funcs {
-			if !fn.Name.IsExported() || !isWebHandler(fn) {
-				continue
+			relPkg, _ := filepath.Rel(root, dir)
+			for name, fn := range funcs {
+				if !fn.Name.IsExported() || !isWebHandler(fn) {
+					continue
+				}
+				callsResolve, callsResolveAdmin := inspectFunc(name, map[string]bool{})
+				if requireAdminOnly && !callsResolveAdmin {
+					t.Errorf("%s: handler %s must call admin.ResolveAdmin(r)", relPkg, name)
+				}
+				if !requireAdminOnly && !callsResolve && !callsResolveAdmin {
+					t.Errorf("%s: handler %s must call admin.Resolve(r) or admin.ResolveAdmin(r)", relPkg, name)
+				}
 			}
-			callsResolve, callsResolveAdmin := inspectFunc(name, map[string]bool{})
-			if requireAdminOnly && !callsResolveAdmin {
-				t.Errorf("%s: handler %s must call admin.ResolveAdmin(r)", rel, name)
-			}
-			if !requireAdminOnly && !callsResolve && !callsResolveAdmin {
-				t.Errorf("%s: handler %s must call admin.Resolve(r) or admin.ResolveAdmin(r)", rel, name)
-			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("walk %s: %v", rootDir, err)
 		}
 	}
 
@@ -514,4 +521,44 @@ func TestNoDeprecatedTailwindV3Utilities(t *testing.T) {
 			t.Fatalf("walk %s: %v", sub, err)
 		}
 	}
+}
+
+func TestHandlersUseStandardCRUDVerbs(t *testing.T) {
+	root := repoRoot(t)
+	handlersDir := filepath.Join(root, "handlers")
+
+	standardVerbs := map[string]bool{
+		"Index":   true,
+		"Create":  true,
+		"Store":   true,
+		"Show":    true,
+		"Edit":    true,
+		"Update":  true,
+		"Destroy": true,
+	}
+
+	// Legacy non-CRUD handlers already shipped before this guard was added.
+	// Do not add new entries; extract a sub-resource package with a CRUD verb instead.
+	legacyAllowed := map[string]bool{
+		"handlers/catalog/catalog.go:Unlock":           true,
+		"handlers/catalog/events.go:RecordEvent":       true,
+		"handlers/verification/verification.go:Notice": true,
+		"handlers/verification/verification.go:Resend": true,
+		"handlers/verification/verification.go:Verify": true,
+	}
+
+	walkGoFiles(t, handlersDir, false, func(path string, _ *token.FileSet, file *ast.File) {
+		rel, _ := filepath.Rel(root, path)
+		rel = filepath.ToSlash(rel)
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Recv != nil || !fn.Name.IsExported() || !isWebHandler(fn) {
+				continue
+			}
+			if standardVerbs[fn.Name.Name] || legacyAllowed[rel+":"+fn.Name.Name] {
+				continue
+			}
+			t.Errorf("%s: exported handler %s is not a standard CRUD verb (Index/Create/Store/Show/Edit/Update/Destroy); extract a focused sub-resource package instead", rel, fn.Name.Name)
+		}
+	})
 }

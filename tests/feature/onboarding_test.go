@@ -177,8 +177,12 @@ func TestWizardParsesTypedPricesWithParsePriceText(t *testing.T) {
 		t.Fatal(err)
 	}
 	prices := wizardPrices(t, client, product.ID, list.ID)
-	if prices["Unidad"] != 1234500 {
-		t.Fatalf("stored unit cents = %d, want 1234500 (Go ParsePriceText reading of %q)", prices["Unidad"], "12,345")
+	unitCents, ok := prices["Unidad"]
+	if !ok {
+		t.Fatal("stored unit price missing for Unidad tier, want 1234500")
+	}
+	if unitCents != 1234500 {
+		t.Fatalf("stored unit cents = %d, want 1234500 (Go ParsePriceText reading of %q)", unitCents, "12,345")
 	}
 }
 
@@ -218,6 +222,9 @@ func wizardPrices(t *testing.T, client *laraveltest.Client, productID, listID in
 	tiers, err := model.Query[models.PackagingTier]().WhereEq("product_id", productID).Get(client.Context())
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(tiers) == 0 {
+		t.Fatal("wizardPrices: no packaging tiers for product, want at least one row")
 	}
 	prices := map[string]int64{}
 	for _, tier := range tiers {

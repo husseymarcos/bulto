@@ -331,3 +331,32 @@ func TestBeaconAddToCartRequiresAnOfferedProductAndDeduplicatesPerSession(t *tes
 		t.Fatalf("add_to_cart rows = %d, want no rows from rejected beacons", len(rows))
 	}
 }
+
+// A buyer on a flaky connection may never get a beacon through. Quote
+// submission is recorded server-side and must not depend on any beacon
+// having been received for the session first.
+func TestQuoteSubmissionSucceedsWithoutAnyPriorBeacons(t *testing.T) {
+	s := newQuoteSetup(t)
+	guest := s.client.NewBrowser()
+
+	s.client.AssertDatabaseCount("catalog_events", 0)
+	guest.WithoutRedirects().PostJSON("/c/quote-link/quotes", s.order(line(s.caja, 2), line(s.bulto, 1))).
+		AssertRedirect("/c/quote-link")
+	quote := soleQuote(t, s)
+
+	guest.Get("/c/quote-link").AssertOK().
+		AssertInertia("Catalog/Show").
+		AssertFlash("quote.id", quote.ID)
+
+	rows := countEventsIn(t, s.client.Context(), s.workspace.ID, models.EventQuoteSubmit)
+	if len(rows) != 2 {
+		t.Fatalf("quote_submit rows = %d, want one per quoted product", len(rows))
+	}
+	for _, eventType := range []models.EventType{
+		models.EventLinkOpen, models.EventProductView, models.EventSearch, models.EventAddToCart,
+	} {
+		if rows := countEventsIn(t, s.client.Context(), s.workspace.ID, eventType); len(rows) != 0 {
+			t.Fatalf("%s rows = %d, want none: no beacon was ever sent", eventType, len(rows))
+		}
+	}
+}

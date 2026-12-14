@@ -66,6 +66,53 @@ function cents(value: string | number | null | undefined): bigint {
 const priced = (tier: Tier) => !tier.hidden && tier.unit_price_cents !== null;
 const packCents = (tier: Tier) => cents(tier.unit_price_cents) * BigInt(tier.units_per_pack);
 
+function cartStorageKey(token: string) {
+    return `bulto.cart.${token}`;
+}
+
+// sessionStorage survives the reloads flaky in-app WebViews inflict on
+// buyers, but restricted WebViews may throw on access, so every touch
+// is wrapped. Entries for tiers the link no longer offers are pruned.
+function readStoredCart(token: string, products: Product[]): Record<number, number> {
+    try {
+        const raw = window.sessionStorage.getItem(cartStorageKey(token));
+        if (!raw) return {};
+        const parsed: unknown = JSON.parse(raw);
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+        const valid = new Set(products.flatMap((product) => product.tiers.map((tier) => tier.id)));
+        const cart: Record<number, number> = {};
+        for (const [key, value] of Object.entries(parsed)) {
+            const tierID = Number(key);
+            if (valid.has(tierID) && typeof value === 'number' && value > 0) {
+                cart[tierID] = value;
+            }
+        }
+        return cart;
+    } catch {
+        return {};
+    }
+}
+
+function writeStoredCart(token: string, cart: Record<number, number>) {
+    try {
+        if (Object.keys(cart).length === 0) {
+            window.sessionStorage.removeItem(cartStorageKey(token));
+        } else {
+            window.sessionStorage.setItem(cartStorageKey(token), JSON.stringify(cart));
+        }
+    } catch {
+        // Restricted WebView: the in-memory cart still works.
+    }
+}
+
+function clearStoredCart(token: string) {
+    try {
+        window.sessionStorage.removeItem(cartStorageKey(token));
+    } catch {
+        // Restricted WebView: nothing was stored.
+    }
+}
+
 function cheapest(product: Product): Tier | null {
     return product.tiers
         .filter(priced)
@@ -109,7 +156,7 @@ export default function Show({
     const cats = categories ?? [];
     const [query, setQuery] = useState('');
     const [categoryID, setCategoryID] = useState(0);
-    const [cart, setCart] = useState<Record<number, number>>({});
+    const [cart, setCart] = useState<Record<number, number>>(() => readStoredCart(link.token, all));
     const [selected, setSelected] = useState<Product | null>(null);
     const [productOpen, setProductOpen] = useState(false);
     const [cartOpen, setCartOpen] = useState(false);
@@ -123,6 +170,16 @@ export default function Show({
             return normalize(`${product.sku} ${product.name}`).includes(needle);
         });
     }, [all, categoryID, query]);
+
+    const categoryCounts = useMemo(() => {
+        const counts = new Map<number, number>();
+        for (const product of all) {
+            if (product.category_id !== null) {
+                counts.set(product.category_id, (counts.get(product.category_id) ?? 0) + 1);
+            }
+        }
+        return counts;
+    }, [all]);
 
     type CartLine = { product: Product; tier: Tier; packs: number };
     const lines: CartLine[] = useMemo(() => {
@@ -172,6 +229,11 @@ export default function Show({
     useEffect(() => {
         track(link.token, 'link_open');
     }, [link.token]);
+
+    useEffect(() => {
+        if (locked) return;
+        writeStoredCart(link.token, cart);
+    }, [link.token, locked, cart]);
 
     useEffect(() => {
         if (locked) return;
@@ -271,7 +333,11 @@ export default function Show({
                                                         : 'text-neutral-400 hover:bg-white/5 hover:text-neutral-100'
                                                 }`}
                                             >
-                                                {category.name}
+                                                {category.name} (
+                                                {category.id === 0
+                                                    ? all.length
+                                                    : (categoryCounts.get(category.id) ?? 0)}
+                                                )
                                             </button>
                                         );
                                     })}
@@ -505,6 +571,7 @@ export default function Show({
                             })}
                             onSuccess={(page) => {
                                 const flashed = (page.flash ?? {}) as { quote?: Receipt };
+                                clearStoredCart(link.token);
                                 setCart({});
                                 setCartOpen(false);
                                 if (flashed.quote?.whatsapp_url) {

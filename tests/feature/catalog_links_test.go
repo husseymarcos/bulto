@@ -500,3 +500,46 @@ func TestLinkScopeSwitchReplacesPicks(t *testing.T) {
 	rep.PutJSON(path, s.form()).AssertRedirect(links)
 	s.assertPicks(t, link.ID, s.productIDs())
 }
+
+// Without a workspace logo, og:image falls back to the first offered
+// product that has a photo, and to /og-default.png when none do.
+func TestPublicCatalogOGImageFallsBackToFirstProductWithPhoto(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	workspace := client.Create(factories.Workspace)
+	rep := client.Create(factories.WorkspaceMember.Recycle(workspace))
+	list := client.Create(factories.PriceList.Recycle(workspace))
+	first := client.Create(factories.Product.Recycle(workspace), func(p *models.Product) {
+		p.SKU = "SKU-FIRST"
+		p.SortOrder = 0
+	})
+	second := client.Create(factories.Product.Recycle(workspace), func(p *models.Product) {
+		p.SKU = "SKU-SECOND"
+		p.SortOrder = 1
+	})
+	link := models.CatalogLink{
+		WorkspaceID: workspace.ID, CreatedByMemberID: rep.ID, PriceListID: list.ID,
+		Token: "og-fallback-link", Title: "Catálogo Sur", Scope: models.ScopeFull, Active: true,
+	}
+	if err := model.Create(ctx, &link); err != nil {
+		t.Fatal(err)
+	}
+
+	guest := client.NewBrowser()
+	guest.Get("/c/og-fallback-link").AssertOK().
+		AssertInertia("Catalog/Show").
+		AssertProp("products.0.thumb_url", nil).
+		AssertMeta("og:image", "http://example.com/og-default.png")
+
+	if err := model.Create(ctx, &models.ProductImage{
+		WorkspaceID: workspace.ID, ProductID: second.ID, StoragePath: "products/second.jpg",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	guest.Get("/c/og-fallback-link").AssertOK().
+		AssertInertia("Catalog/Show").
+		AssertProp("products.0.id", first.ID).
+		AssertProp("products.0.thumb_url", nil).
+		AssertProp("products.1.id", second.ID).
+		AssertMeta("og:image", "http://example.com/storage/products/second.jpg")
+}

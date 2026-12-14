@@ -85,8 +85,12 @@ func TestImportJobAppliesValidRowsAndReportsRowErrors(t *testing.T) {
 		t.Fatalf("tiers = %d, want 2", len(product.PackagingTiers))
 	}
 	cents := priceCents(t, client, workspace, list.ID)
-	if cents[product.PackagingTiers[0].ID] != 123456 {
-		t.Fatalf("unidad price = %d, want 123456", cents[product.PackagingTiers[0].ID])
+	unidadCents, ok := cents[product.PackagingTiers[0].ID]
+	if !ok {
+		t.Fatalf("unidad price missing for tier %d, want 123456", product.PackagingTiers[0].ID)
+	}
+	if unidadCents != 123456 {
+		t.Fatalf("unidad price = %d, want 123456", unidadCents)
 	}
 	plato, err := model.Query[models.Product]().WhereEq("sku", "PLATO-1").Sole(ctx)
 	if err != nil {
@@ -96,8 +100,12 @@ func TestImportJobAppliesValidRowsAndReportsRowErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cents[platoTier.ID] != 123456 {
-		t.Fatalf("plato price = %d, want 123456 (US format)", cents[platoTier.ID])
+	platoCents, ok := cents[platoTier.ID]
+	if !ok {
+		t.Fatalf("plato price missing for tier %d, want 123456 (US format)", platoTier.ID)
+	}
+	if platoCents != 123456 {
+		t.Fatalf("plato price = %d, want 123456 (US format)", platoCents)
 	}
 }
 
@@ -138,8 +146,12 @@ func TestReimportUpdatesSKUsWithoutBreakingLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := priceCents(t, client, workspace, list.ID)[unidad.ID]; got != 200000 {
-		t.Fatalf("updated price = %d, want 200000", got)
+	updatedCents, ok := priceCents(t, client, workspace, list.ID)[unidad.ID]
+	if !ok {
+		t.Fatal("updated price missing for unidad tier, want 200000")
+	}
+	if updatedCents != 200000 {
+		t.Fatalf("updated price = %d, want 200000", updatedCents)
 	}
 	linked, err := model.Query[models.CatalogLinkProduct]().
 		WhereEq("catalog_link_id", link.ID).WhereEq("product_id", product.ID).Exists(ctx)
@@ -354,6 +366,9 @@ func priceCents(t *testing.T, client *laraveltest.Client, workspace models.Works
 		WhereEq("workspace_id", workspace.ID).WhereEq("price_list_id", listID).Get(client.Context())
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(items) == 0 {
+		t.Fatal("priceCents: no price list items for list, want at least one row")
 	}
 	out := map[int64]int64{}
 	for _, item := range items {

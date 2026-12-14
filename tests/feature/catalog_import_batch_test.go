@@ -80,7 +80,11 @@ func TestImportJobChunksPreserveRowErrorsAcrossBoundaries(t *testing.T) {
 		if err != nil {
 			t.Fatalf("tier %s/%s: %v", sku, label, err)
 		}
-		if got := cents[tier.ID]; got != want {
+		got, ok := cents[tier.ID]
+		if !ok {
+			t.Fatalf("price %s/%s missing, want %d", sku, label, want)
+		}
+		if got != want {
 			t.Fatalf("price %s/%s = %d, want %d", sku, label, got, want)
 		}
 	}

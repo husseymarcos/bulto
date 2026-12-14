@@ -2,6 +2,8 @@ package feature_test
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"testing"
@@ -11,6 +13,7 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
+	"go.laravel.com/queue"
 	"go.laravel.com/queuetest"
 	"go.laravel.com/storage"
 	"go.laravel.com/webtest"
@@ -249,6 +252,78 @@ func TestImportUploadRejectsRep(t *testing.T) {
 		url.Values{"price_list_id": {fmt.Sprint(list.ID)}},
 		webtest.File{Field: "file", Name: "precios.csv", Content: []byte(importCSV)}).
 		AssertForbidden()
+}
+
+// TestImportJobCanceledContextReturnsCanceled runs the import with an
+// already-canceled context: the job must surface the cancellation
+// itself so the worker can retry or drop the attempt, instead of
+// turning it into per-row errors or a completed import.
+func TestImportJobCanceledContextReturnsCanceled(t *testing.T) {
+	client, workspace, admin, _ := importSetup(t)
+	list := client.Create(factories.PriceList.Recycle(workspace))
+	ctx := client.Context()
+	if err := storage.Put(ctx, "imports/canceled.csv", []byte(importCSV)); err != nil {
+		t.Fatal(err)
+	}
+	imp := models.CatalogImport{
+		WorkspaceID: workspace.ID, PriceListID: list.ID, ImportedByMemberID: admin.ID,
+		Filename: "canceled.csv", StoragePath: "imports/canceled.csv", Status: models.ImportQueued,
+	}
+	if err := model.Create(ctx, &imp); err != nil {
+		t.Fatal(err)
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	err := jobs.ImportCatalog{ImportID: imp.ID}.Handle(canceled)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Handle with canceled context = %v, want context.Canceled", err)
+	}
+	got, err := model.Find[models.CatalogImport](ctx, imp.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != models.ImportQueued {
+		t.Fatalf("import status = %s, want queued (errors %+v)", got.Status, got.Errors.V)
+	}
+	if len(got.Errors.V) != 0 {
+		t.Fatalf("row errors = %+v, want none fabricated from the cancellation", got.Errors.V)
+	}
+	count, err := model.Query[models.Product]().WhereEq("workspace_id", workspace.ID).Count(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("products written = %d, want 0 for a canceled import", count)
+	}
+}
+
+// TestOptimizeProductImageCorruptBytesFailPermanently feeds the image
+// job bytes no decoder can read. Retrying can never fix corrupt
+// uploads, so the attempt must fail permanently (queue.Fail) instead
+// of bouncing back to the queue, and no variants are recorded.
+func TestOptimizeProductImageCorruptBytesFailPermanently(t *testing.T) {
+	client, workspace, _, _ := importSetup(t)
+	ctx := client.Context()
+	product := client.Create(factories.Product.Recycle(workspace))
+	row := client.Create(factories.ProductImage.Recycle(workspace).For("product", product),
+		func(img *models.ProductImage) { img.StoragePath = "products/corrupt.jpg" })
+	if err := storage.Use("public").Put(ctx, "products/corrupt.jpg", []byte("this is not an image at all")); err != nil {
+		t.Fatal(err)
+	}
+	result := client.Attempt(jobs.OptimizeProductImage{WorkspaceID: workspace.ID, ProductImageID: row.ID})
+	if result.Outcome != queue.Failed {
+		t.Fatalf("outcome = %v, want failed (err %v)", result.Outcome, result.Err)
+	}
+	if result.Retryable {
+		t.Fatalf("corrupt image failure is retryable (err %v), want permanent queue.Fail", result.Err)
+	}
+	got, err := model.Find[models.ProductImage](ctx, row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ThumbPath != nil {
+		t.Fatalf("thumb_path = %s, want unset for a corrupt original", *got.ThumbPath)
+	}
 }
 
 func runImport(t *testing.T, client *laraveltest.Client, workspace models.Workspace,

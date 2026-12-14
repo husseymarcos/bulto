@@ -1,9 +1,12 @@
 package quoting_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
+	"time"
 
 	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
@@ -337,4 +340,140 @@ func TestPlacePhoneFallbackOrder(t *testing.T) {
 		}
 		s.client.AssertDatabaseCount("quote_requests", 1)
 	})
+}
+
+// TestPlaceConcurrentWithPriceUpdateReadsConsistentSnapshots places
+// quotes on one link while an admin flips both cart tiers' prices
+// between two pairs inside WithWorkspaceAdminByMemberID transactions.
+// Every quote must observe one whole pair or the other — never one
+// tier at the old price and the other at the new — and no placement
+// may fail or deadlock while the flips run.
+func TestPlaceConcurrentWithPriceUpdateReadsConsistentSnapshots(t *testing.T) {
+	s := newPlaceSetup(t)
+	admin := s.client.Create(factories.WorkspaceMember.Recycle(s.workspace).State(factories.Admin))
+
+	// Old pair: Unidad 1000, Caja x12 150. New pair: 2000 and 300.
+	// The cart (1 × Unidad, 2 × Caja x12) totals 4600 or 9200 cents.
+	const (
+		placers      = 8
+		placesEach   = 25
+		flips        = 30
+		oldTotal     = 4600
+		newTotal     = 9200
+		oldUnitCents = 1000
+		oldCajaCents = 150
+		newUnitCents = 2000
+		newCajaCents = 300
+	)
+	input := cart(
+		offers.Line{TierID: s.unidad.ID, Packs: 1},
+		offers.Line{TierID: s.caja.ID, Packs: 2},
+	)
+
+	type outcome struct {
+		total     int64
+		unitCents int64
+		cajaCents int64
+	}
+	outcomes := make(chan outcome, placers*placesEach)
+	errs := make(chan error, placers*placesEach+flips)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	ctx := s.client.Context()
+
+	// The test client wraps every query in one transaction, so each
+	// goroutine runs on its own db.Concurrent branch and the helpers
+	// interleave statement by statement instead of tripping the
+	// open-savepoint guard.
+	setPrices := func(gctx context.Context, unitCents, cajaCents int64) error {
+		return models.WithWorkspaceAdminByMemberID(gctx, admin.ID, s.workspace.ID,
+			func(tx context.Context, _ models.WorkspaceMember) error {
+				if _, err := model.Query[models.PriceListItem]().
+					WhereEq("workspace_id", s.workspace.ID).
+					WhereEq("price_list_id", s.shown.ID).
+					WhereEq("packaging_tier_id", s.unidad.ID).
+					Update(tx, db.Values{"unit_price_cents": unitCents}); err != nil {
+					return err
+				}
+				_, err := model.Query[models.PriceListItem]().
+					WhereEq("workspace_id", s.workspace.ID).
+					WhereEq("price_list_id", s.shown.ID).
+					WhereEq("packaging_tier_id", s.caja.ID).
+					Update(tx, db.Values{"unit_price_cents": cajaCents})
+				return err
+			})
+	}
+
+	for range placers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			gctx := db.Concurrent(ctx)
+			placement := quoting.New(s.link, s.workspace, s.shown)
+			offer := offers.New(s.link, s.shown)
+			for range placesEach {
+				receipt, err := placement.Place(gctx, offer, placeBuyer, input)
+				if err != nil {
+					errs <- err
+					continue
+				}
+				items := receipt.Quote.Items.V
+				if len(items) != 2 {
+					errs <- fmt.Errorf("quote %d items = %d, want 2", receipt.ID, len(items))
+					continue
+				}
+				outcomes <- outcome{
+					total:     receipt.Quote.TotalCents,
+					unitCents: items[0].UnitPriceCents,
+					cajaCents: items[1].UnitPriceCents,
+				}
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		<-start
+		gctx := db.Concurrent(ctx)
+		// Flip both prices as one admin transaction, back and forth,
+		// while the placers run. The small pause lets placements land
+		// between flips.
+		for i := range flips {
+			var err error
+			if i%2 == 0 {
+				err = setPrices(gctx, newUnitCents, newCajaCents)
+			} else {
+				err = setPrices(gctx, oldUnitCents, oldCajaCents)
+			}
+			if err != nil {
+				errs <- err
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	close(start)
+	wg.Wait()
+	close(outcomes)
+	close(errs)
+
+	for err := range errs {
+		t.Fatalf("concurrent place/update failed: %v", err)
+	}
+	count := 0
+	for got := range outcomes {
+		count++
+		switch {
+		case got.total == oldTotal && got.unitCents == oldUnitCents && got.cajaCents == oldCajaCents:
+		case got.total == newTotal && got.unitCents == newUnitCents && got.cajaCents == newCajaCents:
+		default:
+			t.Fatalf("torn quote snapshot: total %d, unidad %d, caja %d, want one whole price pair (%d/%d/%d or %d/%d/%d)",
+				got.total, got.unitCents, got.cajaCents,
+				oldTotal, oldUnitCents, oldCajaCents, newTotal, newUnitCents, newCajaCents)
+		}
+	}
+	if count != placers*placesEach {
+		t.Fatalf("placed %d quotes, want %d", count, placers*placesEach)
+	}
+	s.client.AssertDatabaseCount("quote_requests", placers*placesEach)
 }

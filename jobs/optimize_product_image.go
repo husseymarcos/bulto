@@ -10,6 +10,7 @@ import (
 	"github.com/gen2brain/webp"
 	"go.laravel.com/db"
 	"go.laravel.com/model"
+	"go.laravel.com/queue"
 	"go.laravel.com/storage"
 	"golang.org/x/image/draw"
 	_ "image/gif"
@@ -49,7 +50,9 @@ func (j OptimizeProductImage) Handle(ctx context.Context) error {
 	}
 	img, err := decodeImage(data)
 	if err != nil {
-		return fmt.Errorf("decode original: %w", err)
+		// Bytes no decoder can read will never decode on a retry, so
+		// fail the job permanently instead of bouncing back to the queue.
+		return queue.Fail(fmt.Errorf("decode original: %w", err))
 	}
 	thumbPath := productimages.ThumbPath(row)
 	smallPath := productimages.SmallPath(row)

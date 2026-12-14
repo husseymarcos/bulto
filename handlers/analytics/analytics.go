@@ -11,6 +11,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/handlers/admin"
+	"app/httperr"
 	"app/intent"
 	"app/models"
 )
@@ -85,7 +86,7 @@ func Index(r *web.Request) *web.Response {
 	if err != nil {
 		var rangeErr *intent.RangeError
 		if errors.As(err, &rangeErr) {
-			return web.Fail(&web.InputError{Fields: validation.Errors{{Field: rangeErr.Field, Messages: []string{rangeErr.Message}}}})
+			return web.Fail(httperr.Invalid(rangeErr.Field, rangeErr.Message))
 		}
 		return web.Fail(err)
 	}

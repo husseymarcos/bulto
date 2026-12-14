@@ -2,12 +2,12 @@ package admin
 
 import (
 	"context"
+	"errors"
 
 	"go.laravel.com/auth"
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
-	"go.laravel.com/validation"
 	"go.laravel.com/web"
 
 	"app/models"
@@ -95,6 +95,20 @@ func (a Access) RequireAdmin() error {
 	return nil
 }
 
+// ResolveAdmin is Resolve for admin-only handlers: it additionally
+// refuses reps, so authorization stays explicit at the handler entry
+// point in a single call.
+func ResolveAdmin(r *web.Request) (Access, error) {
+	access, err := Resolve(r)
+	if err != nil {
+		return Access{}, err
+	}
+	if err := access.RequireAdmin(); err != nil {
+		return Access{}, err
+	}
+	return access, nil
+}
+
 // Scoped limits a query to this workspace's rows.
 func Scoped[T any](a Access) *model.Builder[T] {
 	return model.Query[T]().WhereEq("workspace_id", a.Workspace.ID)
@@ -133,24 +147,16 @@ func (a Access) QuoteFromRoute(r model.Request, param string) (models.QuoteReque
 // locks the workspace row first and re-checks admin membership inside the
 // transaction, so a role change that landed after Resolve still refuses.
 func (a Access) Write(r *web.Request, apply func(*web.Request) error) error {
-	return db.Transaction(r, func(ctx context.Context) error {
-		if _, err := model.Query[models.Workspace]().LockForUpdate().Find(ctx, a.Workspace.ID); err != nil {
-			return err
-		}
-		member, err := models.ActiveMember(ctx, a.userID, a.Workspace.ID)
-		if db.IsNotFound(err) {
-			return auth.DenyAsNotFound()
-		}
-		if err != nil {
-			return err
-		}
-		fresh := a
-		fresh.Member = member
-		if err := fresh.RequireAdmin(); err != nil {
-			return err
-		}
+	err := models.WithWorkspaceAdminByUser(r, a.userID, a.Workspace.ID, func(ctx context.Context, _ models.WorkspaceMember) error {
 		return apply(r.WithContext(ctx))
 	})
+	if errors.Is(err, models.ErrMemberNotActive) {
+		return auth.DenyAsNotFound()
+	}
+	if errors.Is(err, models.ErrMemberNotAdmin) {
+		return auth.Deny("Only workspace admins can do this.")
+	}
+	return err
 }
 
 // Transaction runs work for any member in a database transaction, without
@@ -159,8 +165,4 @@ func (a Access) Transaction(r *web.Request, apply func(*web.Request) error) erro
 	return db.Transaction(r, func(ctx context.Context) error {
 		return apply(r.WithContext(ctx))
 	})
-}
-
-func Invalid(field, message string) error {
-	return &web.InputError{Fields: validation.Errors{{Field: field, Messages: []string{message}}}}
 }

@@ -21,11 +21,8 @@ func (f *imageForm) Rules() validation.Rules {
 }
 
 func Store(r *web.Request) *web.Response {
-	access, err := admin.Resolve(r)
+	access, err := admin.ResolveAdmin(r)
 	if err != nil {
-		return web.Fail(err)
-	}
-	if err := access.RequireAdmin(); err != nil {
 		return web.Fail(err)
 	}
 	workspace := access.Workspace
@@ -60,11 +57,8 @@ func Store(r *web.Request) *web.Response {
 }
 
 func Destroy(r *web.Request) *web.Response {
-	access, err := admin.Resolve(r)
+	access, err := admin.ResolveAdmin(r)
 	if err != nil {
-		return web.Fail(err)
-	}
-	if err := access.RequireAdmin(); err != nil {
 		return web.Fail(err)
 	}
 	workspace := access.Workspace

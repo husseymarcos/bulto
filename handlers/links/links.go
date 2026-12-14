@@ -10,6 +10,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/handlers/admin"
+	"app/httperr"
 	"app/models"
 	"app/sharelinks"
 )
@@ -152,13 +153,13 @@ func save(r *web.Request, creating bool) *web.Response {
 func invalidFor(err error) error {
 	switch {
 	case errors.Is(err, sharelinks.ErrPriceListNotFound):
-		return admin.Invalid("price_list_id", "Elegí una lista de precios de esta empresa.")
+		return httperr.Invalid("price_list_id", "Elegí una lista de precios de esta empresa.")
 	case errors.Is(err, sharelinks.ErrInvalidExpiry):
-		return admin.Invalid("expires_at", "Ingresá una fecha de vencimiento válida y futura.")
+		return httperr.Invalid("expires_at", "Ingresá una fecha de vencimiento válida y futura.")
 	case errors.Is(err, sharelinks.ErrPicksOutOfRange):
-		return admin.Invalid("product_ids", "Elegí entre 5 y 20 productos para la selección.")
+		return httperr.Invalid("product_ids", "Elegí entre 5 y 20 productos para la selección.")
 	case errors.Is(err, sharelinks.ErrPicksUnavailable):
-		return admin.Invalid("product_ids", "Todos los productos deben estar activos en esta empresa.")
+		return httperr.Invalid("product_ids", "Todos los productos deben estar activos en esta empresa.")
 	}
 	return err
 }

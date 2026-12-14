@@ -10,8 +10,8 @@ import (
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
-	"app/handlers/admin"
 	"app/handlers/onboarding"
+	"app/httperr"
 	pricing "app/internal/catalog"
 	"app/models"
 )
@@ -52,7 +52,7 @@ func Update(r *web.Request) *web.Response {
 		if form.Whatsapp != nil && strings.TrimSpace(*form.Whatsapp) != "" {
 			normalized, err := pricing.NormalizeARPhone(*form.Whatsapp)
 			if err != nil {
-				return admin.Invalid("whatsapp", "Ingresá el número con código de área, por ejemplo 11 5555 0142.")
+				return httperr.Invalid("whatsapp", "Ingresá el número con código de área, por ejemplo 11 5555 0142.")
 			}
 			whatsapp = &normalized
 		}

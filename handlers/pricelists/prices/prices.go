@@ -12,6 +12,7 @@ import (
 
 	"app/catalogwrite"
 	"app/handlers/admin"
+	"app/httperr"
 	pricing "app/internal/catalog"
 	"app/models"
 	"app/productimages"
@@ -37,11 +38,8 @@ type tierPrice struct {
 }
 
 func Index(r *web.Request) *web.Response {
-	access, err := admin.Resolve(r)
+	access, err := admin.ResolveAdmin(r)
 	if err != nil {
-		return web.Fail(err)
-	}
-	if err := access.RequireAdmin(); err != nil {
 		return web.Fail(err)
 	}
 	workspace := access.Workspace
@@ -102,11 +100,8 @@ func Index(r *web.Request) *web.Response {
 }
 
 func Update(r *web.Request) *web.Response {
-	access, err := admin.Resolve(r)
+	access, err := admin.ResolveAdmin(r)
 	if err != nil {
-		return web.Fail(err)
-	}
-	if err := access.RequireAdmin(); err != nil {
 		return web.Fail(err)
 	}
 	workspace := access.Workspace
@@ -129,7 +124,7 @@ func Update(r *web.Request) *web.Response {
 			if typed != nil {
 				parsed, hasPrice, err := pricing.ParsePriceText(*typed)
 				if err != nil {
-					return admin.Invalid("unit_price", "Ingresá un precio válido, por ejemplo 1.234,56.")
+					return httperr.Invalid("unit_price", "Ingresá un precio válido, por ejemplo 1.234,56.")
 				}
 				if hasPrice {
 					cents = &parsed
@@ -138,7 +133,7 @@ func Update(r *web.Request) *web.Response {
 		} else if legacy, present := form.UnitPriceCents.Get(); present {
 			cents = legacy
 		} else {
-			return admin.Invalid("unit_price", "Ingresá un precio o dejá el campo vacío para quitarlo.")
+			return httperr.Invalid("unit_price", "Ingresá un precio o dejá el campo vacío para quitarlo.")
 		}
 		if err := catalogwrite.New(workspace.ID).SetPrice(r, list.ID, tier.ID, cents); err != nil {
 			if errors.Is(err, catalogwrite.ErrPriceListNotFound) || errors.Is(err, catalogwrite.ErrTierNotFound) {

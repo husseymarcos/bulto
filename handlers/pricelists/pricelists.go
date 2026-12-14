@@ -9,6 +9,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/handlers/admin"
+	"app/httperr"
 	"app/models"
 )
 
@@ -49,11 +50,8 @@ type pricedProduct struct {
 }
 
 func Index(r *web.Request) *web.Response {
-	access, err := admin.Resolve(r)
+	access, err := admin.ResolveAdmin(r)
 	if err != nil {
-		return web.Fail(err)
-	}
-	if err := access.RequireAdmin(); err != nil {
 		return web.Fail(err)
 	}
 	workspace := access.Workspace
@@ -102,11 +100,8 @@ func Index(r *web.Request) *web.Response {
 }
 
 func Edit(r *web.Request) *web.Response {
-	access, err := admin.Resolve(r)
+	access, err := admin.ResolveAdmin(r)
 	if err != nil {
-		return web.Fail(err)
-	}
-	if err := access.RequireAdmin(); err != nil {
 		return web.Fail(err)
 	}
 	workspace := access.Workspace
@@ -126,11 +121,8 @@ func Update(r *web.Request) *web.Response {
 }
 
 func Destroy(r *web.Request) *web.Response {
-	access, err := admin.Resolve(r)
+	access, err := admin.ResolveAdmin(r)
 	if err != nil {
-		return web.Fail(err)
-	}
-	if err := access.RequireAdmin(); err != nil {
 		return web.Fail(err)
 	}
 	workspace := access.Workspace
@@ -144,7 +136,7 @@ func Destroy(r *web.Request) *web.Response {
 			return err
 		}
 		if inUse {
-			return admin.Invalid("delete", "Un enlace del catálogo usa esta lista.")
+			return httperr.Invalid("delete", "Un enlace del catálogo usa esta lista.")
 		}
 		return model.Delete(r, &list)
 	})
@@ -155,11 +147,8 @@ func Destroy(r *web.Request) *web.Response {
 }
 
 func save(r *web.Request, creating bool) *web.Response {
-	access, err := admin.Resolve(r)
+	access, err := admin.ResolveAdmin(r)
 	if err != nil {
-		return web.Fail(err)
-	}
-	if err := access.RequireAdmin(); err != nil {
 		return web.Fail(err)
 	}
 	workspace := access.Workspace
@@ -183,7 +172,7 @@ func save(r *web.Request, creating bool) *web.Response {
 				return err
 			}
 			if hasPrices {
-				return admin.Invalid("currency", "Quitá los precios antes de cambiar la moneda de la lista.")
+				return httperr.Invalid("currency", "Quitá los precios antes de cambiar la moneda de la lista.")
 			}
 		}
 		if *form.IsDefault {

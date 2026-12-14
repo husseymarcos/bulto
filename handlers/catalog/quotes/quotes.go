@@ -11,6 +11,7 @@ import (
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/httperr"
 	"app/intent"
 	"app/offers"
 	"app/quoting"
@@ -67,11 +68,11 @@ func Store(r *web.Request) *web.Response {
 	}
 	buyerName := strings.TrimSpace(form.BuyerName)
 	if buyerName == "" {
-		return web.Fail(invalid("buyer_name", "Ingresá tu nombre o comercio."))
+		return web.Fail(httperr.Invalid("buyer_name", "Ingresá tu nombre o comercio."))
 	}
 	buyerPhone := strings.TrimSpace(form.BuyerPhone)
 	if len(buyerPhone) < 6 {
-		return web.Fail(invalid("buyer_phone", "Ingresá un teléfono de contacto válido."))
+		return web.Fail(httperr.Invalid("buyer_phone", "Ingresá un teléfono de contacto válido."))
 	}
 	lines := make([]offers.Line, 0, len(form.Items))
 	for _, item := range form.Items {
@@ -96,26 +97,22 @@ func quoteFieldError(err error) error {
 	}
 	switch {
 	case errors.Is(lineErr, offers.ErrDuplicateTier):
-		return invalid("items", "Cada presentación puede aparecer una sola vez en el pedido.")
+		return httperr.Invalid("items", "Cada presentación puede aparecer una sola vez en el pedido.")
 	case errors.Is(lineErr, offers.ErrEmptyCart):
-		return invalid("items", "El pedido está vacío.")
+		return httperr.Invalid("items", "El pedido está vacío.")
 	case errors.Is(lineErr, offers.ErrNotOffered):
-		return invalid(fmt.Sprintf("items.%d.tier_id", lineErr.Index), "Este producto ya no está disponible en el catálogo.")
+		return httperr.Invalid(fmt.Sprintf("items.%d.tier_id", lineErr.Index), "Este producto ya no está disponible en el catálogo.")
 	case errors.Is(lineErr, offers.ErrOutOfStock):
-		return invalid(fmt.Sprintf("items.%d.tier_id", lineErr.Index), "Este producto está sin stock.")
+		return httperr.Invalid(fmt.Sprintf("items.%d.tier_id", lineErr.Index), "Este producto está sin stock.")
 	case errors.Is(lineErr, offers.ErrBelowMOQ):
-		return invalid(fmt.Sprintf("items.%d.packs", lineErr.Index),
+		return httperr.Invalid(fmt.Sprintf("items.%d.packs", lineErr.Index),
 			fmt.Sprintf("El mínimo para %s es %d × %s.", lineErr.ProductName, lineErr.MinPacks, lineErr.TierLabel))
 	case errors.Is(lineErr, offers.ErrNoPrice):
-		return invalid(fmt.Sprintf("items.%d.tier_id", lineErr.Index), "Esta presentación no tiene precio en tu lista.")
+		return httperr.Invalid(fmt.Sprintf("items.%d.tier_id", lineErr.Index), "Esta presentación no tiene precio en tu lista.")
 	case errors.Is(lineErr, offers.ErrOverflow) && lineErr.Index >= 0:
-		return invalid(fmt.Sprintf("items.%d.packs", lineErr.Index), "La cantidad es demasiado grande.")
+		return httperr.Invalid(fmt.Sprintf("items.%d.packs", lineErr.Index), "La cantidad es demasiado grande.")
 	case errors.Is(lineErr, offers.ErrOverflow):
-		return invalid("items", "El pedido es demasiado grande para cotizarlo de una vez.")
+		return httperr.Invalid("items", "El pedido es demasiado grande para cotizarlo de una vez.")
 	}
 	return err
-}
-
-func invalid(field, message string) error {
-	return &web.InputError{Fields: validation.Errors{{Field: field, Messages: []string{message}}}}
 }

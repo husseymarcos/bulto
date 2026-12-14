@@ -13,6 +13,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/handlers/admin"
+	"app/httperr"
 	"app/jobs"
 	"app/models"
 )
@@ -30,11 +31,8 @@ func (f *importForm) Rules() validation.Rules {
 }
 
 func Index(r *web.Request) *web.Response {
-	access, err := admin.Resolve(r)
+	access, err := admin.ResolveAdmin(r)
 	if err != nil {
-		return web.Fail(err)
-	}
-	if err := access.RequireAdmin(); err != nil {
 		return web.Fail(err)
 	}
 	workspace := access.Workspace
@@ -53,11 +51,8 @@ func Index(r *web.Request) *web.Response {
 }
 
 func Store(r *web.Request) *web.Response {
-	access, err := admin.Resolve(r)
+	access, err := admin.ResolveAdmin(r)
 	if err != nil {
-		return web.Fail(err)
-	}
-	if err := access.RequireAdmin(); err != nil {
 		return web.Fail(err)
 	}
 	workspace := access.Workspace
@@ -71,7 +66,7 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	if !exists {
-		return web.Fail(admin.Invalid("price_list_id", "Elegí una lista de precios de esta empresa."))
+		return web.Fail(httperr.Invalid("price_list_id", "Elegí una lista de precios de esta empresa."))
 	}
 	dir := fmt.Sprintf("imports/%d", workspace.ID)
 	storagePath, err := form.File.Store(r, storage.From(r), dir)

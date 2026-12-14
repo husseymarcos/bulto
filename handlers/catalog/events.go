@@ -36,20 +36,21 @@ func (f *eventForm) Rules() validation.Rules {
 // when a quote is stored (see handlers/catalog/quotes), so a beacon
 // quote_submit is rejected rather than counted from an unverified claim.
 func RecordEvent(r *web.Request) *web.Response {
-	link, _, priceList, ok, err := Available(r)
+	resolved, ok, err := resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
 	if !ok {
 		return web.Abort(http.StatusNotFound)
 	}
+	link, priceList := resolved.Link, resolved.PriceList
 	form, err := r.Validate[eventForm]()
 	if err != nil {
 		return web.Fail(err)
 	}
 	eventType := models.EventType(form.EventType)
 	if eventType == models.EventQuoteSubmit {
-		return web.Fail(Invalid("event_type", "El pedido se registra al enviar el formulario."))
+		return web.Fail(invalid("event_type", "El pedido se registra al enviar el formulario."))
 	}
 	buyer := intent.BuyerFromRequest(r, link)
 	if eventType != models.EventLinkOpen && !buyer.Unlocked {
@@ -60,14 +61,14 @@ func RecordEvent(r *web.Request) *web.Response {
 	switch eventType {
 	case models.EventProductView, models.EventAddToCart:
 		if form.ProductID == nil || *form.ProductID < 1 {
-			return web.Fail(Invalid("product_id", "Elegí un producto del catálogo."))
+			return web.Fail(invalid("product_id", "Elegí un producto del catálogo."))
 		}
 		offered, err := offers.New(link, priceList).Offers(r, *form.ProductID)
 		if err != nil {
 			return web.Fail(err)
 		}
 		if !offered {
-			return web.Fail(Invalid("product_id", "Este producto no está en este catálogo."))
+			return web.Fail(invalid("product_id", "Este producto no está en este catálogo."))
 		}
 		event.ProductID = form.ProductID
 	case models.EventSearch:
@@ -79,9 +80,9 @@ func RecordEvent(r *web.Request) *web.Response {
 	if err := intent.Record(r, link, buyer, event); err != nil {
 		switch {
 		case errors.Is(err, intent.ErrNoSession):
-			return web.Fail(Invalid("session_hash", "Falta la sesión del comprador."))
+			return web.Fail(invalid("session_hash", "Falta la sesión del comprador."))
 		case errors.Is(err, intent.ErrEmptyQuery):
-			return web.Fail(Invalid("query", "Escribí qué buscaste."))
+			return web.Fail(invalid("query", "Escribí qué buscaste."))
 		}
 		return web.Fail(err)
 	}

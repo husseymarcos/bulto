@@ -1,28 +1,24 @@
 package links
 
 import (
-	"context"
-	"crypto/rand"
-	"encoding/hex"
-	"fmt"
-	"time"
+	"errors"
 
-	"go.laravel.com/db"
 	"go.laravel.com/hash"
 	"go.laravel.com/inertia"
-	"go.laravel.com/model"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
 	"app/handlers/admin"
 	"app/models"
+	"app/sharelinks"
 )
 
 // linkForm is the create/edit payload for a share link. Pin is a pointer so
 // updates can tell "keep the current PIN" (null) from "set a new one"
 // (non-empty); ClearPin removes it. ExpiresAt arrives as RFC 3339 from the
-// page's datetime input conversion.
+// page's datetime input conversion. The sharelinks module owns what the
+// values mean; this handler only validates the shape and maps its errors.
 type linkForm struct {
 	Title       string           `json:"title"`
 	ClientLabel *string          `json:"client_label"`
@@ -44,6 +40,18 @@ func (f *linkForm) Rules() validation.Rules {
 		rule.Field(&f.Pin, rule.Min(4), hash.Password),
 		rule.Field(&f.Active, rule.Required),
 	)
+}
+
+func (f linkForm) input(memberID int64) sharelinks.Input {
+	input := sharelinks.Input{
+		Title: f.Title, ClientLabel: f.ClientLabel, PriceListID: f.PriceListID,
+		Scope: f.Scope, ProductIDs: f.ProductIDs, Pin: f.Pin,
+		ExpiresAt: f.ExpiresAt, Active: *f.Active, CreatedByMemberID: memberID,
+	}
+	if f.ClearPin != nil {
+		input.ClearPin = *f.ClearPin
+	}
+	return input
 }
 
 func Index(r *web.Request) *web.Response {
@@ -71,20 +79,22 @@ func Edit(r *web.Request) *web.Response {
 	return page(r, access, &link, nil)
 }
 
-// Destroy revokes the link: it stays in the workspace (history and quote
-// attribution survive) but buyers get a 404. The edit form can reactivate it.
+// Destroy revokes the link through the sharelinks module: it stays in the
+// workspace (history and quote attribution survive) but buyers get a 404.
+// The edit form can reactivate it.
 func Destroy(r *web.Request) *web.Response {
 	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
 	workspace := access.Workspace
+	links := sharelinks.New(workspace.ID)
 	err = access.Transaction(r, func(r *web.Request) error {
 		link, err := access.LinkFromRoute(r, "link")
 		if err != nil {
 			return err
 		}
-		return model.Update(r, &link, db.Values{"active": false})
+		return links.Revoke(r, link)
 	})
 	if err != nil {
 		return web.Fail(err)
@@ -106,8 +116,9 @@ func save(r *web.Request, creating bool) *web.Response {
 		return web.Fail(err)
 	}
 	workspace := access.Workspace
+	links := sharelinks.New(workspace.ID)
 	err = access.Transaction(r, func(r *web.Request) error {
-		link := models.CatalogLink{WorkspaceID: workspace.ID}
+		var link models.CatalogLink
 		if !creating {
 			existing, err := access.LinkFromRoute(r, "link")
 			if err != nil {
@@ -119,7 +130,16 @@ func save(r *web.Request, creating bool) *web.Response {
 		if err != nil {
 			return err
 		}
-		return apply(r, access, &link, form, creating)
+		input := form.input(access.Member.ID)
+		if creating {
+			_, err = links.Create(r, input)
+		} else {
+			_, err = links.Update(r, link, input)
+		}
+		if err != nil {
+			return invalidFor(err)
+		}
+		return nil
 	})
 	if err != nil {
 		return web.Fail(err)
@@ -127,161 +147,20 @@ func save(r *web.Request, creating bool) *web.Response {
 	return web.RedirectRoute("admin.links.index", "workspace", workspace.ID).With("status", "Enlace guardado.")
 }
 
-func apply(ctx context.Context, access admin.Access, link *models.CatalogLink, form linkForm, creating bool) error {
-	found, err := admin.Scoped[models.PriceList](access).WhereEq("id", form.PriceListID).Exists(ctx)
-	if err != nil {
-		return err
-	}
-	if !found {
+// invalidFor maps sharelinks rule failures onto the form field the member
+// must fix. Anything else passes through as-is.
+func invalidFor(err error) error {
+	switch {
+	case errors.Is(err, sharelinks.ErrPriceListNotFound):
 		return admin.Invalid("price_list_id", "Elegí una lista de precios de esta empresa.")
-	}
-	expiresAt, err := parseExpiry(form.ExpiresAt, link.ExpiresAt)
-	if err != nil {
+	case errors.Is(err, sharelinks.ErrInvalidExpiry):
 		return admin.Invalid("expires_at", "Ingresá una fecha de vencimiento válida y futura.")
+	case errors.Is(err, sharelinks.ErrPicksOutOfRange):
+		return admin.Invalid("product_ids", "Elegí entre 5 y 20 productos para la selección.")
+	case errors.Is(err, sharelinks.ErrPicksUnavailable):
+		return admin.Invalid("product_ids", "Todos los productos deben estar activos en esta empresa.")
 	}
-	productIDs, err := pickedProducts(ctx, access, form)
-	if err != nil {
-		return err
-	}
-	pinHash, pinTouched, err := pinHashFor(ctx, form, creating, link.PinHash)
-	if err != nil {
-		return err
-	}
-
-	if creating {
-		link.CreatedByMemberID = access.Member.ID
-		link.PriceListID = form.PriceListID
-		link.Title = form.Title
-		link.ClientLabel = form.ClientLabel
-		link.Scope = form.Scope
-		link.PinHash = pinHash
-		link.ExpiresAt = expiresAt
-		link.Active = *form.Active
-		if err := CreateWithToken(ctx, link); err != nil {
-			return err
-		}
-	} else {
-		values := db.Values{
-			"price_list_id": form.PriceListID, "title": form.Title, "client_label": form.ClientLabel,
-			"scope": form.Scope, "expires_at": expiresAt, "active": *form.Active,
-		}
-		if pinTouched {
-			values["pin_hash"] = pinHash
-		}
-		if err := model.Update(ctx, link, values); err != nil {
-			return err
-		}
-	}
-	return replacePicks(ctx, access, *link, productIDs)
-}
-
-func pickedProducts(ctx context.Context, access admin.Access, form linkForm) ([]int64, error) {
-	if form.Scope != models.ScopeCurated {
-		return nil, nil
-	}
-	seen := make(map[int64]bool, len(form.ProductIDs))
-	ids := make([]int64, 0, len(form.ProductIDs))
-	for _, id := range form.ProductIDs {
-		if id > 0 && !seen[id] {
-			seen[id] = true
-			ids = append(ids, id)
-		}
-	}
-	if len(ids) < 5 || len(ids) > 20 {
-		return nil, admin.Invalid("product_ids", "Elegí entre 5 y 20 productos para la selección.")
-	}
-	count, err := admin.Scoped[models.Product](access).
-		WhereEq("active", true).WhereIn("id", ids).Count(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if count != len(ids) {
-		return nil, admin.Invalid("product_ids", "Todos los productos deben estar activos en esta empresa.")
-	}
-	return ids, nil
-}
-
-func replacePicks(ctx context.Context, access admin.Access, link models.CatalogLink, productIDs []int64) error {
-	if _, err := admin.Scoped[models.CatalogLinkProduct](access).
-		WhereEq("catalog_link_id", link.ID).Delete(ctx); err != nil {
-		return err
-	}
-	if len(productIDs) == 0 {
-		return nil
-	}
-	rows := make([]models.CatalogLinkProduct, 0, len(productIDs))
-	for order, productID := range productIDs {
-		rows = append(rows, models.CatalogLinkProduct{
-			WorkspaceID: access.Workspace.ID, CatalogLinkID: link.ID, ProductID: productID, SortOrder: int64(order),
-		})
-	}
-	return model.InsertMany(ctx, rows)
-}
-
-func parseExpiry(raw *string, current *time.Time) (*time.Time, error) {
-	if raw == nil || *raw == "" {
-		return nil, nil
-	}
-	for _, layout := range []string{time.RFC3339, "2006-01-02T15:04:05", "2006-01-02T15:04"} {
-		if parsed, err := time.Parse(layout, *raw); err == nil {
-			if parsed.After(time.Now()) {
-				return &parsed, nil
-			}
-			// Editing an already-expired link may keep its expiry; only
-			// new or changed expiries must be in the future.
-			if current != nil && parsed.Truncate(time.Minute).Equal(current.Truncate(time.Minute)) {
-				return &parsed, nil
-			}
-			return nil, fmt.Errorf("expiry %s is not in the future", *raw)
-		}
-	}
-	return nil, fmt.Errorf("expiry %q is not a date-time", *raw)
-}
-
-func pinHashFor(ctx context.Context, form linkForm, creating bool, current *string) (*string, bool, error) {
-	if form.ClearPin != nil && *form.ClearPin {
-		return nil, true, nil
-	}
-	if form.Pin == nil || *form.Pin == "" {
-		if creating {
-			return nil, true, nil
-		}
-		return current, false, nil
-	}
-	hashed, err := hash.Make(ctx, *form.Pin)
-	if err != nil {
-		return nil, false, err
-	}
-	return &hashed, true, nil
-}
-
-// CreateWithToken saves a new link under a fresh random token, retrying on
-// the rare collision.
-func CreateWithToken(ctx context.Context, link *models.CatalogLink) error {
-	for attempt := 0; attempt < 5; attempt++ {
-		token, err := newToken()
-		if err != nil {
-			return err
-		}
-		link.Token = token
-		if err := model.Create(ctx, link); err != nil {
-			exists, existsErr := model.Query[models.CatalogLink]().WhereEq("token", token).Exists(ctx)
-			if existsErr == nil && exists {
-				continue
-			}
-			return err
-		}
-		return nil
-	}
-	return fmt.Errorf("catalog links: could not generate a unique token")
-}
-
-func newToken() (string, error) {
-	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(buf), nil
+	return err
 }
 
 // pickerProduct is the product-picker row the page renders: identity,
@@ -312,14 +191,9 @@ func page(r *web.Request, access admin.Access, link *models.CatalogLink, links a
 		props["links"] = links
 	}
 	if link != nil {
-		picks, err := admin.Scoped[models.CatalogLinkProduct](access).
-			WhereEq("catalog_link_id", link.ID).OrderBy("sort_order").OrderBy("id").Get(r)
+		productIDs, err := sharelinks.New(workspace.ID).Picks(r, link.ID)
 		if err != nil {
 			return web.Fail(err)
-		}
-		productIDs := make([]int64, 0, len(picks))
-		for _, pick := range picks {
-			productIDs = append(productIDs, pick.ProductID)
 		}
 		props["link"] = *link
 		props["link_has_pin"] = link.PinHash != nil

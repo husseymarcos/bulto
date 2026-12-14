@@ -3,13 +3,11 @@ package catalog
 import (
 	"fmt"
 	"net/http"
-	"time"
 
 	"go.laravel.com/db"
 	"go.laravel.com/hash"
 	"go.laravel.com/head"
 	"go.laravel.com/inertia"
-	"go.laravel.com/model"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -17,6 +15,7 @@ import (
 	"app/intent"
 	"app/models"
 	"app/offers"
+	"app/sharelinks"
 )
 
 type unlockForm struct {
@@ -32,13 +31,14 @@ func (f *unlockForm) Rules() validation.Rules {
 // prompt until the visitor submits the PIN; products and prices never
 // reach the page before that.
 func Show(r *web.Request) *web.Response {
-	link, workspace, priceList, ok, err := Available(r)
+	resolved, ok, err := resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
 	if !ok {
 		return web.Abort(http.StatusNotFound)
 	}
+	link, workspace, priceList := resolved.Link, resolved.Workspace, resolved.PriceList
 	buyer := intent.BuyerFromRequest(r, link)
 	locked := link.PinHash != nil && !buyer.Unlocked
 	props := inertia.Props{
@@ -72,13 +72,14 @@ func Show(r *web.Request) *web.Response {
 }
 
 func Unlock(r *web.Request) *web.Response {
-	link, _, _, ok, err := Available(r)
+	resolved, ok, err := resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
 	if !ok {
 		return web.Abort(http.StatusNotFound)
 	}
+	link := resolved.Link
 	if link.PinHash == nil {
 		return web.RedirectRoute("catalog.show", "token", link.Token)
 	}
@@ -87,7 +88,7 @@ func Unlock(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	if !hash.Check(form.Pin, *link.PinHash) {
-		return web.Fail(Invalid("pin", "PIN incorrecto."))
+		return web.Fail(invalid("pin", "PIN incorrecto."))
 	}
 	return intent.GrantUnlock(r, link, web.RedirectRoute("catalog.show", "token", link.Token))
 }
@@ -104,28 +105,14 @@ func buyerLinkView(link models.CatalogLink) buyerLink {
 	return buyerLink{Token: link.Token, Title: link.Title, Scope: link.Scope}
 }
 
-func Invalid(field, message string) error {
+func invalid(field, message string) error {
 	return &web.InputError{Fields: validation.Errors{{Field: field, Messages: []string{message}}}}
 }
 
-// Available loads the link for the route token and reports whether buyers
-// may open it right now.
-func Available(r *web.Request) (models.CatalogLink, models.Workspace, models.PriceList, bool, error) {
-	var link models.CatalogLink
-	var workspace models.Workspace
-	var priceList models.PriceList
-	link, err := model.Query[models.CatalogLink]().
-		WhereEq("token", r.PathValue("token")).With("workspace").With("price_list").First(r)
-	if db.IsNotFound(err) {
-		return link, workspace, priceList, false, nil
-	}
-	if err != nil {
-		return link, workspace, priceList, false, err
-	}
-	if !link.AvailableAt(time.Now()) || link.Workspace == nil || link.PriceList == nil {
-		return link, workspace, priceList, false, nil
-	}
-	return link, *link.Workspace, *link.PriceList, true, nil
+// resolve loads the route token's link through the sharelinks module and
+// reports whether buyers may open it right now.
+func resolve(r *web.Request) (sharelinks.Resolved, bool, error) {
+	return sharelinks.ResolveAvailable(r, r.PathValue("token"))
 }
 
 func mergeHead(r *web.Request, link models.CatalogLink, workspace models.Workspace, productImage string, open bool) {

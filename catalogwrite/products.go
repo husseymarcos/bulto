@@ -1,8 +1,10 @@
 package catalogwrite
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -222,6 +224,9 @@ func (w Writer) SetTiers(ctx context.Context, product models.Product, inputs []T
 		}
 	}
 	if len(removed) > 0 {
+		// Canonical ID order keeps concurrent workspace writers from
+		// locking tier rows in opposite orders.
+		slices.Sort(removed)
 		if _, err := scoped[models.PackagingTier](w.workspaceID).
 			WhereEq("product_id", product.ID).WhereIn("id", removed).Delete(ctx); err != nil {
 			return nil, err
@@ -237,8 +242,13 @@ type tierChange struct {
 }
 
 // updateTiers rewrites every changed tier in one statement: each
-// column takes its new value from a CASE keyed by tier ID.
+// column takes its new value from a CASE keyed by tier ID. Changes run
+// in ascending tier-ID order so concurrent workspace writers lock the
+// rows in the same order.
 func (w Writer) updateTiers(ctx context.Context, product models.Product, changes []tierChange, now time.Time) error {
+	slices.SortFunc(changes, func(a, b tierChange) int {
+		return cmp.Compare(a.stored.ID, b.stored.ID)
+	})
 	ids := make([]int64, 0, len(changes))
 	caseFor := func(column string, value func(tierChange) any) db.Expr {
 		var b strings.Builder
@@ -256,6 +266,7 @@ func (w Writer) updateTiers(ctx context.Context, product models.Product, changes
 	for _, change := range changes {
 		ids = append(ids, change.stored.ID)
 	}
+	slices.Sort(ids)
 	_, err := db.Table("packaging_tiers").
 		WhereEq("workspace_id", w.workspaceID).WhereEq("product_id", product.ID).
 		WhereIn("id", ids).

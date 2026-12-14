@@ -3,6 +3,7 @@ package catalogwrite
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"go.laravel.com/db"
@@ -49,6 +50,10 @@ func (w Writer) NewBatch(ctx context.Context, priceListID int64, categoryNames, 
 			slugs = append(slugs, slug)
 		}
 	}
+	// Every preload below runs in canonical key order: batch writes
+	// then follow one deterministic row order, so concurrent workspace
+	// writers cannot lock the same rows in opposite orders.
+	slices.Sort(slugs)
 	if len(slugs) > 0 {
 		cats, err := scoped[models.Category](w.workspaceID).WhereIn("slug", slugs).Get(ctx)
 		if err != nil {
@@ -66,6 +71,7 @@ func (w Writer) NewBatch(ctx context.Context, priceListID int64, categoryNames, 
 			uniqSKUs = append(uniqSKUs, sku)
 		}
 	}
+	slices.Sort(uniqSKUs)
 	productIDs := []int64{}
 	if len(uniqSKUs) > 0 {
 		products, err := scoped[models.Product](w.workspaceID).WhereIn("sku", uniqSKUs).Get(ctx)
@@ -77,6 +83,7 @@ func (w Writer) NewBatch(ctx context.Context, priceListID int64, categoryNames, 
 			productIDs = append(productIDs, p.ID)
 		}
 	}
+	slices.Sort(productIDs)
 	tierIDs := []int64{}
 	if len(productIDs) > 0 {
 		tiers, err := scoped[models.PackagingTier](w.workspaceID).WhereIn("product_id", productIDs).
@@ -93,6 +100,7 @@ func (w Writer) NewBatch(ctx context.Context, priceListID int64, categoryNames, 
 			tierIDs = append(tierIDs, tier.ID)
 		}
 	}
+	slices.Sort(tierIDs)
 	if len(tierIDs) > 0 {
 		items, err := scoped[models.PriceListItem](w.workspaceID).
 			WhereEq("price_list_id", priceListID).WhereIn("packaging_tier_id", tierIDs).Get(ctx)

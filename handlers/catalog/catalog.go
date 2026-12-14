@@ -62,8 +62,11 @@ func Show(r *web.Request) *web.Response {
 			return web.Fail(err)
 		}
 		props["categories"] = categories
-		if len(products) > 0 && products[0].ThumbURL != nil {
-			image = *products[0].ThumbURL
+		for _, product := range products {
+			if product.ThumbURL != nil {
+				image = *product.ThumbURL
+				break
+			}
 		}
 	}
 	mergeHead(r, link, workspace, image, !locked)

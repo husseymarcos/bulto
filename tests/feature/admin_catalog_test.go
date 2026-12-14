@@ -256,7 +256,7 @@ func TestAdminManagesExistingAccountMemberships(t *testing.T) {
 	}
 	memberURL := fmt.Sprintf("%s/%d", members, member.ID)
 	client.Get(members).AssertInertia("Admin/Members")
-	client.Get(memberURL+"/edit").AssertInertia("Admin/Members").AssertProp("member.whatsapp_number", "+5491123456789")
+	client.Get(memberURL+"/edit").AssertInertia("Admin/Members").AssertProp("member.whatsapp_number", "5491123456789")
 	client.PostJSON(members, form).AssertUnprocessable().AssertInvalid("email")
 	client.PutJSON(memberURL, map[string]any{"role": "owner", "active": true, "whatsapp_number": "no"}).
 		AssertUnprocessable().AssertInvalid("role", "whatsapp_number")

@@ -107,6 +107,14 @@ func TestGoingBackInTheWizardEditsWhatItMade(t *testing.T) {
 	client.PutJSON("/bienvenida/empresa", map[string]any{
 		"name": workspace.Name, "whatsapp": "12345678", "default_currency": "USD",
 	}).AssertUnprocessable().AssertInvalid("whatsapp")
+	// Letters are not silently stripped, and the wizard number stays
+	// Argentine-only: a foreign number belongs in the members form.
+	client.PutJSON("/bienvenida/empresa", map[string]any{
+		"name": workspace.Name, "whatsapp": "llamame al 1155550142", "default_currency": "USD",
+	}).AssertUnprocessable().AssertInvalid("whatsapp")
+	client.PutJSON("/bienvenida/empresa", map[string]any{
+		"name": workspace.Name, "whatsapp": "+1 555 123 4567", "default_currency": "USD",
+	}).AssertUnprocessable().AssertInvalid("whatsapp")
 	for _, typed := range []string{"+54 9 11 5555 0142", "+54 11 5555 0142", "011 5555 0142"} {
 		client.PutJSON("/bienvenida/empresa", map[string]any{
 			"name": workspace.Name, "whatsapp": typed, "default_currency": "USD",

@@ -9,13 +9,16 @@ import (
 
 	"go.laravel.com/db"
 	"go.laravel.com/model"
-	"go.laravel.com/validation"
-	"go.laravel.com/web"
 
 	"app/models"
 )
 
 const maxRangeDays = 366
+
+// localDayExpr buckets a stored UTC timestamp by its calendar day in
+// Location. The zone is UTC-3 year-round, so the fixed SQL shift is
+// exact for every date the dashboards can show.
+const localDayExpr = "date(occurred_at, '-3 hours') as day"
 
 // rangeTimeZone is the calendar timezone for dashboard date ranges. The
 // page presets and timestamps use the same zone, so a day on screen is
@@ -48,6 +51,16 @@ type Range struct {
 	End   time.Time `json:"-"` // exclusive
 }
 
+// RangeError is a rejected date range: the form field it belongs to
+// and the message shown for it. Handlers map it to their HTTP
+// validation error shape.
+type RangeError struct {
+	Field   string
+	Message string
+}
+
+func (e *RangeError) Error() string { return e.Message }
+
 // ParseRange resolves from and to query dates against now. Either date
 // may be blank: to defaults to today and from to 29 days before it.
 func ParseRange(from, to string, now time.Time) (Range, error) {
@@ -56,7 +69,7 @@ func ParseRange(from, to string, now time.Time) (Range, error) {
 	if strings.TrimSpace(to) != "" {
 		parsed, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(to), loc)
 		if err != nil {
-			return Range{}, invalid("to", "Usá el formato AAAA-MM-DD.")
+			return Range{}, &RangeError{Field: "to", Message: "Usá el formato AAAA-MM-DD."}
 		}
 		toDay = parsed
 	}
@@ -64,24 +77,20 @@ func ParseRange(from, to string, now time.Time) (Range, error) {
 	if strings.TrimSpace(from) != "" {
 		parsed, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(from), loc)
 		if err != nil {
-			return Range{}, invalid("from", "Usá el formato AAAA-MM-DD.")
+			return Range{}, &RangeError{Field: "from", Message: "Usá el formato AAAA-MM-DD."}
 		}
 		fromDay = parsed
 	}
 	if fromDay.After(toDay) {
-		return Range{}, invalid("from", "La fecha inicial debe ser igual o anterior a la final.")
+		return Range{}, &RangeError{Field: "from", Message: "La fecha inicial debe ser igual o anterior a la final."}
 	}
 	if toDay.Sub(fromDay) > maxRangeDays*24*time.Hour {
-		return Range{}, invalid("from", "El rango máximo es de 366 días.")
+		return Range{}, &RangeError{Field: "from", Message: "El rango máximo es de 366 días."}
 	}
 	return Range{
 		From: fromDay.Format("2006-01-02"), To: toDay.Format("2006-01-02"),
 		Start: fromDay, End: toDay.AddDate(0, 0, 1),
 	}, nil
-}
-
-func invalid(field, message string) error {
-	return &web.InputError{Fields: validation.Errors{{Field: field, Messages: []string{message}}}}
 }
 
 // Metrics reads buyer-intent aggregates over one link set in one
@@ -109,11 +118,30 @@ func (m Metrics) events(rng Range) *model.Builder[models.CatalogEvent] {
 // Counts are the event totals in a range. Sessions counts distinct
 // buyer session hashes across every event type.
 type Counts struct {
-	Opens        int64
-	ProductViews int64
-	AddToCart    int64
-	Searches     int64
-	Sessions     int64
+	Opens        int64 `json:"opens"`
+	ProductViews int64 `json:"product_views"`
+	AddToCart    int64 `json:"add_to_cart"`
+	Searches     int64 `json:"searches"`
+	Sessions     int64 `json:"sessions"`
+}
+
+// Totals are the page headline numbers in a range: the event counts
+// plus the quotes placed in it.
+type Totals struct {
+	Opens        int64 `json:"opens"`
+	ProductViews int64 `json:"product_views"`
+	AddToCart    int64 `json:"add_to_cart"`
+	Searches     int64 `json:"searches"`
+	Quotes       int64 `json:"quotes"`
+	Sessions     int64 `json:"sessions"`
+}
+
+// TotalsFrom combines event counts with the quote total for a range.
+func TotalsFrom(counts Counts, quotes int64) Totals {
+	return Totals{
+		Opens: counts.Opens, ProductViews: counts.ProductViews, AddToCart: counts.AddToCart,
+		Searches: counts.Searches, Quotes: quotes, Sessions: counts.Sessions,
+	}
 }
 
 type eventTypeLinkCount struct {
@@ -249,12 +277,12 @@ func (m Metrics) ProductViews(ctx context.Context, rng Range) (map[int64]int64, 
 // (counted once per quote, see Quotes) and catalog rows, most viewed
 // first.
 type ProductActivity struct {
-	ProductID   int64
-	SKU         string
-	Name        string
-	StockStatus string
-	Views       int64
-	Quotes      int64
+	ProductID   int64  `json:"product_id"`
+	SKU         string `json:"sku"`
+	Name        string `json:"name"`
+	StockStatus string `json:"stock_status"`
+	Views       int64  `json:"views"`
+	Quotes      int64  `json:"quotes"`
 }
 
 func (m Metrics) ProductActivity(ctx context.Context, rng Range, productQuotes map[int64]int64) ([]ProductActivity, error) {
@@ -438,7 +466,7 @@ func (m Metrics) WeeklyEvents(ctx context.Context, from time.Time, weeks int) ([
 	}
 	rows, err := db.Table("catalog_events").
 		Select("event_type").
-		SelectRaw("date(occurred_at, '-3 hours') as day").
+		SelectRaw(localDayExpr).
 		SelectRaw("count(*) as total").
 		WhereEq("workspace_id", m.workspaceID).
 		WhereIn("catalog_link_id", m.linkIDs).
@@ -475,12 +503,12 @@ func (m Metrics) WeeklyEvents(ctx context.Context, from time.Time, weeks int) ([
 // DailyPoint is one calendar day of buyer activity in a range: beacon
 // events by type plus the quotes placed that day.
 type DailyPoint struct {
-	Date         string
-	Opens        int64
-	ProductViews int64
-	AddToCart    int64
-	Searches     int64
-	Quotes       int64
+	Date         string `json:"date"`
+	Opens        int64  `json:"opens"`
+	ProductViews int64  `json:"product_views"`
+	AddToCart    int64  `json:"add_to_cart"`
+	Searches     int64  `json:"searches"`
+	Quotes       int64  `json:"quotes"`
 }
 
 // DailySeries counts opens, product views, cart adds, and searches per
@@ -510,7 +538,7 @@ func (m Metrics) DailySeries(ctx context.Context, rng Range) ([]DailyPoint, erro
 	}
 	eventRows, err := db.Table("catalog_events").
 		Select("event_type").
-		SelectRaw("date(occurred_at, '-3 hours') as day").
+		SelectRaw(localDayExpr).
 		SelectRaw("count(*) as total").
 		WhereEq("workspace_id", m.workspaceID).
 		WhereIn("catalog_link_id", m.linkIDs).
@@ -560,4 +588,256 @@ func (m Metrics) DailySeries(ctx context.Context, rng Range) ([]DailyPoint, erro
 		}
 	}
 	return out, nil
+}
+
+const (
+	dashboardSeriesDays    = 30
+	dashboardActivityWeeks = 7
+	dashboardBreakdownSize = 4
+)
+
+// KPI is one headline number against the matching previous window.
+type KPI struct {
+	Current  int64 `json:"current"`
+	Previous int64 `json:"previous"`
+}
+
+// DashboardKPIs are the week-against-week headline numbers: order
+// counts, quote conversion over sessions, and average order value in
+// the workspace currency.
+type DashboardKPIs struct {
+	Quotes     KPI `json:"quotes"`
+	Conversion KPI `json:"conversion"`
+	Average    KPI `json:"average"`
+}
+
+// RevenuePoint is one day of quoted value in the workspace currency.
+type RevenuePoint struct {
+	Date       string `json:"date"`
+	TotalCents int64  `json:"total_cents"`
+}
+
+// DashboardRevenue is quoted value over the last 30 days against the
+// 30 days before them, in one currency.
+type DashboardRevenue struct {
+	Currency      models.Currency `json:"currency"`
+	TotalCents    int64           `json:"total_cents"`
+	PreviousCents int64           `json:"previous_cents"`
+	Points        []RevenuePoint  `json:"points"`
+}
+
+// Share is one labeled slice of a breakdown: quotes by status, rep,
+// or link.
+type Share struct {
+	Label  string `json:"label"`
+	Quotes int64  `json:"quotes"`
+}
+
+// DashboardWeek is one calendar week of opens, product views, and
+// quotes on the home dashboard activity chart.
+type DashboardWeek struct {
+	Start  string `json:"start"`
+	Opens  int64  `json:"opens"`
+	Views  int64  `json:"views"`
+	Quotes int64  `json:"quotes"`
+}
+
+// Dashboard is the workspace home rollup: last week against the one
+// before, quoted value over the last 30 days, quote status totals,
+// and the top reps and links.
+type Dashboard struct {
+	KPIs     DashboardKPIs
+	Revenue  DashboardRevenue
+	Statuses []Share
+	ByRep    []Share
+	ByLink   []Share
+	Activity []DashboardWeek
+}
+
+type dashboardWindows struct {
+	tomorrow            time.Time
+	weekAgo             time.Time
+	twoWeeksAgo         time.Time
+	seriesStart         time.Time
+	previousSeriesStart time.Time
+	activityStart       time.Time
+}
+
+func dashboardWindowsFor(now time.Time) dashboardWindows {
+	tomorrow := DayStart(now).AddDate(0, 0, 1)
+	seriesStart := tomorrow.AddDate(0, 0, -dashboardSeriesDays)
+	return dashboardWindows{
+		tomorrow:            tomorrow,
+		weekAgo:             tomorrow.AddDate(0, 0, -7),
+		twoWeeksAgo:         tomorrow.AddDate(0, 0, -14),
+		seriesStart:         seriesStart,
+		previousSeriesStart: seriesStart.AddDate(0, 0, -dashboardSeriesDays),
+		activityStart:       tomorrow.AddDate(0, 0, -7*dashboardActivityWeeks),
+	}
+}
+
+// Dashboard computes the home rollup as of now in currency over the
+// loaded links, whose titles and creators name the breakdown rows.
+func (m Metrics) Dashboard(ctx context.Context, now time.Time, currency models.Currency, links []models.CatalogLink) (Dashboard, error) {
+	windows := dashboardWindowsFor(now)
+	quotes, err := m.QuoteDashboardRows(ctx, Range{
+		Start: earliestTime(windows.previousSeriesStart, windows.activityStart), End: windows.tomorrow,
+	})
+	if err != nil {
+		return Dashboard{}, err
+	}
+	sessionsNow, err := m.Sessions(ctx, Range{Start: windows.weekAgo, End: windows.tomorrow})
+	if err != nil {
+		return Dashboard{}, err
+	}
+	sessionsBefore, err := m.Sessions(ctx, Range{Start: windows.twoWeeksAgo, End: windows.weekAgo})
+	if err != nil {
+		return Dashboard{}, err
+	}
+	weekEvents, err := m.WeeklyEvents(ctx, windows.activityStart, dashboardActivityWeeks)
+	if err != nil {
+		return Dashboard{}, err
+	}
+	repNames, linkNames := dashboardNames(links)
+	return rollupDashboard(quotes, weekEvents, sessionsNow, sessionsBefore, currency, repNames, linkNames, windows), nil
+}
+
+func dashboardNames(links []models.CatalogLink) (map[int64]string, map[int64]string) {
+	repNames := map[int64]string{}
+	linkNames := map[int64]string{}
+	for _, link := range links {
+		linkNames[link.ID] = link.Title
+		if link.ClientLabel != nil && *link.ClientLabel != "" {
+			linkNames[link.ID] = *link.ClientLabel
+		}
+		if link.CreatedByMember != nil && link.CreatedByMember.User != nil {
+			repNames[link.CreatedByMemberID] = link.CreatedByMember.User.Name
+		}
+	}
+	return repNames, linkNames
+}
+
+func rollupDashboard(quotes []models.QuoteRequest, weekEvents []WeekActivity, sessionsNow, sessionsBefore int64, currency models.Currency, repNames, linkNames map[int64]string, windows dashboardWindows) Dashboard {
+	loc := Location()
+	weeks := make([]DashboardWeek, len(weekEvents))
+	for i, event := range weekEvents {
+		weeks[i].Start = event.Start.Format(time.DateOnly)
+		weeks[i].Opens = event.Opens
+		weeks[i].Views = event.Views
+	}
+
+	var quotesNow, quotesBefore, valueNow, valueBefore, countedNow, countedBefore int64
+	series := DashboardRevenue{Currency: currency, Points: make([]RevenuePoint, dashboardSeriesDays)}
+	for i := range series.Points {
+		series.Points[i].Date = windows.seriesStart.AddDate(0, 0, i).Format(time.DateOnly)
+	}
+	statuses := map[models.QuoteStatus]int64{}
+	byRep := map[int64]int64{}
+	byLink := map[int64]int64{}
+	for _, quote := range quotes {
+		at := quote.CreatedAt.In(loc)
+		if !at.Before(windows.tomorrow) {
+			continue
+		}
+		sameCurrency := quote.Currency == currency && quote.TotalCents > 0
+
+		switch {
+		case !at.Before(windows.weekAgo):
+			quotesNow++
+			if sameCurrency {
+				valueNow += quote.TotalCents
+				countedNow++
+			}
+		case !at.Before(windows.twoWeeksAgo):
+			quotesBefore++
+			if sameCurrency {
+				valueBefore += quote.TotalCents
+				countedBefore++
+			}
+		}
+
+		if !at.Before(windows.activityStart) {
+			if index := int(at.Sub(windows.activityStart).Hours()/24) / 7; index >= 0 && index < len(weeks) {
+				weeks[index].Quotes++
+			}
+		}
+
+		if at.Before(windows.seriesStart) {
+			if sameCurrency {
+				series.PreviousCents += quote.TotalCents
+			}
+			continue
+		}
+		statuses[quote.Status]++
+		byRep[quote.RepMemberID]++
+		byLink[quote.CatalogLinkID]++
+		if sameCurrency {
+			series.TotalCents += quote.TotalCents
+			day := time.Date(at.Year(), at.Month(), at.Day(), 0, 0, 0, 0, loc)
+			series.Points[int(day.Sub(windows.seriesStart).Hours()/24+0.5)].TotalCents += quote.TotalCents
+		}
+	}
+
+	return Dashboard{
+		KPIs: DashboardKPIs{
+			Quotes:     KPI{Current: quotesNow, Previous: quotesBefore},
+			Conversion: KPI{Current: percent(quotesNow, sessionsNow), Previous: percent(quotesBefore, sessionsBefore)},
+			Average:    KPI{Current: average(valueNow, countedNow), Previous: average(valueBefore, countedBefore)},
+		},
+		Revenue: series,
+		Statuses: []Share{
+			{Label: string(models.QuoteNew), Quotes: statuses[models.QuoteNew]},
+			{Label: string(models.QuoteContacted), Quotes: statuses[models.QuoteContacted]},
+			{Label: string(models.QuoteClosed), Quotes: statuses[models.QuoteClosed]},
+		},
+		ByRep:    topShares(byRep, repNames),
+		ByLink:   topShares(byLink, linkNames),
+		Activity: weeks,
+	}
+}
+
+func earliestTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+
+func percent(part, whole int64) int64 {
+	if whole == 0 {
+		return 0
+	}
+	return part * 100 / whole
+}
+
+func average(total, count int64) int64 {
+	if count == 0 {
+		return 0
+	}
+	return total / count
+}
+
+func topShares(counts map[int64]int64, names map[int64]string) []Share {
+	out := make([]Share, 0, len(counts))
+	for id, n := range counts {
+		label := names[id]
+		if label == "" {
+			label = "Sin nombre"
+		}
+		out = append(out, Share{Label: label, Quotes: n})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Quotes != out[j].Quotes {
+			return out[i].Quotes > out[j].Quotes
+		}
+		return out[i].Label < out[j].Label
+	})
+	if len(out) > dashboardBreakdownSize {
+		rest := Share{Label: "Otros"}
+		for _, row := range out[dashboardBreakdownSize-1:] {
+			rest.Quotes += row.Quotes
+		}
+		out = append(out[:dashboardBreakdownSize-1], rest)
+	}
+	return out
 }

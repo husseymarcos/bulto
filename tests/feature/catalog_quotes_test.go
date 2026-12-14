@@ -247,7 +247,9 @@ func TestQuoteFallsBackToWorkspaceWhatsAppWhenOwnerCannotTakeIt(t *testing.T) {
 	guest := s.client.NewBrowser()
 	submitted := guest.PostJSON("/c/quote-link/quotes", s.order(line(s.bulto, 1))).
 		AssertRedirect("/c/quote-link")
-	if whatsappURL := submitted.Flash[string]("quote.whatsapp_url"); !strings.HasPrefix(whatsappURL, "https://wa.me/541140000000?text=") {
+	// The workspace number is stored as typed; WhatsAppURL canonicalizes
+	// it, so the fallback link carries the 549 mobile form.
+	if whatsappURL := submitted.Flash[string]("quote.whatsapp_url"); !strings.HasPrefix(whatsappURL, "https://wa.me/5491140000000?text=") {
 		t.Fatalf("whatsapp_url = %q, want the workspace number fallback", whatsappURL)
 	}
 

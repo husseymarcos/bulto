@@ -1,6 +1,7 @@
 package analytics
 
 import (
+	"errors"
 	"sort"
 	"time"
 
@@ -30,35 +31,6 @@ func (f *filters) Rules() validation.Rules {
 		rule.Field(&f.To, rule.Max(32)),
 		rule.Field(&f.LinkID, rule.Min(0)),
 	)
-}
-
-type totals struct {
-	Opens        int64 `json:"opens"`
-	ProductViews int64 `json:"product_views"`
-	AddToCart    int64 `json:"add_to_cart"`
-	Searches     int64 `json:"searches"`
-	Quotes       int64 `json:"quotes"`
-	Sessions     int64 `json:"sessions"`
-}
-
-// dailyPoint is one calendar day of the trend series the charts plot:
-// zero-filled days keep the x axis continuous over quiet stretches.
-type dailyPoint struct {
-	Date         string `json:"date"`
-	Opens        int64  `json:"opens"`
-	ProductViews int64  `json:"product_views"`
-	AddToCart    int64  `json:"add_to_cart"`
-	Searches     int64  `json:"searches"`
-	Quotes       int64  `json:"quotes"`
-}
-
-type productStat struct {
-	ProductID   int64  `json:"product_id"`
-	SKU         string `json:"sku"`
-	Name        string `json:"name"`
-	StockStatus string `json:"stock_status"`
-	Views       int64  `json:"views"`
-	Quotes      int64  `json:"quotes"`
 }
 
 type linkStat struct {
@@ -111,6 +83,10 @@ func Index(r *web.Request) *web.Response {
 	}
 	rng, err := intent.ParseRange(f.From, f.To, time.Now())
 	if err != nil {
+		var rangeErr *intent.RangeError
+		if errors.As(err, &rangeErr) {
+			return web.Fail(&web.InputError{Fields: validation.Errors{{Field: rangeErr.Field, Messages: []string{rangeErr.Message}}}})
+		}
 		return web.Fail(err)
 	}
 	links, err := access.Links().OrderBy("title").OrderBy("id").Get(r)
@@ -141,16 +117,9 @@ func Index(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	seriesRows, err := metrics.DailySeries(r, rng)
+	series, err := metrics.DailySeries(r, rng)
 	if err != nil {
 		return web.Fail(err)
-	}
-	series := make([]dailyPoint, 0, len(seriesRows))
-	for _, row := range seriesRows {
-		series = append(series, dailyPoint{
-			Date: row.Date, Opens: row.Opens, ProductViews: row.ProductViews,
-			AddToCart: row.AddToCart, Searches: row.Searches, Quotes: row.Quotes,
-		})
 	}
 
 	byLink := make([]linkStat, 0, len(scopedLinks))
@@ -212,13 +181,10 @@ func Index(r *web.Request) *web.Response {
 		"range":     rng,
 		"link_id":   f.LinkID,
 		"links":     options,
-		"totals": totals{
-			Opens: counts.Opens, ProductViews: counts.ProductViews, AddToCart: counts.AddToCart,
-			Searches: counts.Searches, Quotes: quoteStats.Total, Sessions: counts.Sessions,
-		},
-		"series":  series,
-		"by_link": byLink,
-		"recent":  recent,
+		"totals":    intent.TotalsFrom(counts, quoteStats.Total),
+		"series":    series,
+		"by_link":   byLink,
+		"recent":    recent,
 	}
 
 	if access.IsAdmin() {
@@ -226,18 +192,14 @@ func Index(r *web.Request) *web.Response {
 		if err != nil {
 			return web.Fail(err)
 		}
-		top := []productStat{}
-		zeroQuote := []productStat{}
+		top := []intent.ProductActivity{}
+		zeroQuote := []intent.ProductActivity{}
 		for _, row := range activity {
-			stat := productStat{
-				ProductID: row.ProductID, SKU: row.SKU, Name: row.Name,
-				StockStatus: row.StockStatus, Views: row.Views, Quotes: row.Quotes,
+			if row.Views > 0 && len(top) < 10 {
+				top = append(top, row)
 			}
-			if stat.Views > 0 && len(top) < 10 {
-				top = append(top, stat)
-			}
-			if stat.Views >= zeroQuoteMinViews && stat.Quotes == 0 && len(zeroQuote) < 10 {
-				zeroQuote = append(zeroQuote, stat)
+			if row.Views >= zeroQuoteMinViews && row.Quotes == 0 && len(zeroQuote) < 10 {
+				zeroQuote = append(zeroQuote, row)
 			}
 		}
 		props["top_products"] = top

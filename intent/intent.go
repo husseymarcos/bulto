@@ -8,8 +8,8 @@
 // routes and on the session-free beacon alike.
 //
 // Reading: Metrics answers counts, sessions, per-link and per-product
-// breakdowns, and daily and weekly activity over a link set and a date
-// range in the dashboard timezone.
+// breakdowns, daily and weekly activity, and the home dashboard
+// rollup over a link set and a date range in the dashboard timezone.
 package intent
 
 import (

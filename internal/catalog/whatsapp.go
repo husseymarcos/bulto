@@ -55,22 +55,92 @@ func (o Order) WhatsAppMessage() (string, error) {
 	return b.String(), nil
 }
 
-// WhatsAppURL builds https://wa.me/<digits>?text=<escaped>. Spaces are encoded
-// as %20 because wa.me does not decode "+" as a space.
-func WhatsAppURL(phone, text string) (string, error) {
+// NormalizePhone returns the canonical digits-only form of a WhatsApp
+// number typed in any common format: formatting characters (spaces, "+",
+// "-", "(", ")", ".") are stripped and anything else is rejected. The
+// result always has 8 to 15 digits, so a normalized number always builds
+// a wa.me URL.
+//
+// Argentine numbers typed without the full international mobile format —
+// national ("11 5555-0142"), trunk-prefixed ("011 5555 0142"), or
+// international without the mobile 9 ("+54 11 5555-0142") — are upgraded
+// to the 549 + ten national digits form WhatsApp expects. Any other
+// number must already carry its country code and passes through stripped
+// of formatting.
+func NormalizePhone(raw string) (string, error) {
+	digits, err := phoneDigits(raw)
+	if err != nil {
+		return "", err
+	}
+	if national, ok := arNational(digits); ok {
+		return "549" + national, nil
+	}
+	if len(digits) < 8 || len(digits) > 15 {
+		return "", fmt.Errorf("%w: %q", ErrInvalidPhone, raw)
+	}
+	return digits, nil
+}
+
+// NormalizeARPhone turns an Argentine mobile number as a wholesaler types
+// it ("11 5555-0142", "011 5555 0142", "+54 11 ...", "+54 9 11 ...") into
+// the international digits WhatsApp links need: 549 and ten national
+// digits (5491155550142). Unlike NormalizePhone it accepts only Argentine
+// numbers, so a foreign number is an error rather than a pass-through.
+func NormalizeARPhone(raw string) (string, error) {
+	digits, err := phoneDigits(raw)
+	if err != nil {
+		return "", err
+	}
+	national, ok := arNational(digits)
+	if !ok {
+		return "", fmt.Errorf("%w: %q", ErrInvalidPhone, raw)
+	}
+	return "549" + national, nil
+}
+
+// phoneDigits extracts the digits of a typed phone number. Spaces, "+",
+// "-", "(", ")" and "." are formatting and dropped; any other character
+// (letters included) makes the number invalid.
+func phoneDigits(raw string) (string, error) {
 	var digits strings.Builder
-	for _, r := range phone {
+	for _, r := range raw {
 		switch {
 		case r >= '0' && r <= '9':
 			digits.WriteRune(r)
 		case strings.ContainsRune("+ -().", r):
 		default:
-			return "", fmt.Errorf("%w: %q", ErrInvalidPhone, phone)
+			return "", fmt.Errorf("%w: %q", ErrInvalidPhone, raw)
 		}
 	}
-	d := digits.String()
-	if len(d) < 8 || len(d) > 15 {
-		return "", fmt.Errorf("%w: %q", ErrInvalidPhone, phone)
+	return digits.String(), nil
+}
+
+// arNational extracts the ten-digit Argentine national number (area code
+// plus subscriber number) from its written shapes: national, 0-prefixed
+// trunk, 54-prefixed international, or 549-prefixed mobile. The boolean
+// is false when the digits are none of those forms.
+func arNational(digits string) (string, bool) {
+	switch {
+	case strings.HasPrefix(digits, "549"):
+		digits = digits[len("549"):]
+	case strings.HasPrefix(digits, "54"):
+		digits = digits[len("54"):]
+	case strings.HasPrefix(digits, "0"):
+		digits = digits[len("0"):]
+	}
+	if len(digits) == 10 && !strings.HasPrefix(digits, "0") {
+		return digits, true
+	}
+	return "", false
+}
+
+// WhatsAppURL builds https://wa.me/<digits>?text=<escaped> for a number in
+// any format NormalizePhone accepts. Spaces are encoded as %20 because
+// wa.me does not decode "+" as a space.
+func WhatsAppURL(phone, text string) (string, error) {
+	d, err := NormalizePhone(phone)
+	if err != nil {
+		return "", err
 	}
 	u := "https://wa.me/" + d
 	if text != "" {

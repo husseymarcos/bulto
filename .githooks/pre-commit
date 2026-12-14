@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+staged_go=$(git diff --cached --name-only --diff-filter=ACMR -- '*.go')
+staged_fe=$(git diff --cached --name-only --diff-filter=ACMR -- 'resources/js/' 'resources/css/' 'package.json' 'tsconfig.json' 'vite.config.ts')
+
+if [ -n "$staged_go" ]; then
+    unformatted=$(gofmt -l $staged_go)
+    if [ -n "$unformatted" ]; then
+        echo "pre-commit: unformatted Go files — run 'gofmt -w .':" >&2
+        echo "$unformatted" >&2
+        exit 1
+    fi
+    go vet ./...
+fi
+
+if [ -n "$staged_fe" ]; then
+    if [ ! -d node_modules ]; then
+        echo "pre-commit: node_modules missing — run 'npm ci' before committing frontend changes." >&2
+        exit 1
+    fi
+    npm run types:check
+    npm run check
+fi

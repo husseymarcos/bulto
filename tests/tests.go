@@ -28,7 +28,7 @@ func New(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
 		"WORKFLOW_STORE":       "memory",
 	}
 	if os.Getenv("DATABASE_URL") == "" {
-		env["DATABASE_URL"] = "sqlite:" + filepath.Join(t.TempDir(), "test.sqlite")
+		env["DATABASE_URL"] = "sqlite:" + filepath.Join(t.TempDir(), "test.sqlite") + "?_pragma=synchronous(OFF)&_pragma=temp_store(MEMORY)"
 	}
 
 	with = append([]laraveltest.Option{

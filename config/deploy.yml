@@ -55,7 +55,7 @@ env:
         SERVER_HOST: 0.0.0.0
         SERVER_PORT: '8000'
         SERVER_SHUTDOWN_TIMEOUT: '25'
-        DATABASE_URL: sqlite:/app/storage/database.sqlite
+        DATABASE_URL: sqlite:/app/storage/database.sqlite?_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-64000)
         SESSION_DRIVER: database
         CACHE_STORE: database
         QUEUE_CONNECTION: database

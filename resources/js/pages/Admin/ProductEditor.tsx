@@ -2,8 +2,7 @@ import { Link, router, useForm } from '@inertiajs/react';
 import { ImagePlus } from 'lucide-react';
 import { useEffect, useRef, useState, type SubmitEvent } from 'react';
 import { AdminShell, DeleteRecord, Field, adminUrl, type Workspace } from '../../components/Admin';
-import { ProductImage } from '../../components/Catalog';
-import { stockLabels } from './Products';
+import { BuyerProductCard, stockLabels, type StockStatus } from '../../components/Catalog';
 import { Button, Select, Textarea, TextInput } from '../../components/ui';
 
 type Tier = { id: number; label: string; units_per_pack: number; min_packs: number };
@@ -13,7 +12,7 @@ type CatalogProduct = {
     sku: string;
     name: string;
     description: string | null;
-    stock_status: keyof typeof stockLabels;
+    stock_status: StockStatus;
     active: boolean;
     packaging_tiers?: Tier[];
 };
@@ -26,7 +25,7 @@ function toTierInput(tier: Tier, key: number): TierInput {
 
 type ProductImage = { id: number; url: string; thumb_url: string };
 
-/** Live preview of the buyer catalog card, mirroring the markup in Catalog/Show. */
+/** Live preview reusing the buyer card itself, so it cannot drift from the storefront. */
 function BuyerPreview({
     name,
     stockStatus,
@@ -35,7 +34,7 @@ function BuyerPreview({
     tierLabels,
 }: {
     name: string;
-    stockStatus: keyof typeof stockLabels;
+    stockStatus: StockStatus;
     active: boolean;
     thumbUrl: string | null;
     tierLabels: string[];
@@ -43,29 +42,14 @@ function BuyerPreview({
     const labels = tierLabels.map((label) => label.trim()).filter(Boolean);
     return (
         <>
-            <div className="gloss grid content-start gap-2.5 rounded-xl p-2">
-                <span className="relative block">
-                    <ProductImage
-                        src={thumbUrl}
-                        className={`aspect-square w-full rounded-lg ${stockStatus === 'out_of_stock' ? 'opacity-50' : ''}`}
-                    />
-                    {stockStatus !== 'in_stock' && (
-                        <span className="absolute top-2 left-2 rounded-md bg-neutral-950/85 px-2 py-1 text-[11px] font-medium text-neutral-200 backdrop-blur">
-                            {stockLabels[stockStatus]}
-                        </span>
-                    )}
-                </span>
-                <span className="grid gap-1 px-1 pb-1">
-                    <span
-                        className={`line-clamp-2 min-h-10 text-sm leading-5 font-medium ${name.trim() ? 'text-white' : 'text-neutral-500'}`}
-                    >
-                        {name.trim() || 'Nombre del producto'}
-                    </span>
-                    <span className="text-xs text-neutral-500">
-                        {labels.length > 0 ? labels.join(' · ') : 'Sin presentaciones'}
-                    </span>
-                </span>
-            </div>
+            <BuyerProductCard
+                name={name}
+                stockStatus={stockStatus}
+                thumbUrl={thumbUrl}
+                tierLabels={labels}
+                nameFallback="Nombre del producto"
+                tiersFallback="Sin presentaciones"
+            />
             {!active && <p className="admin-muted">Inactivo: no aparece en el catálogo del comprador.</p>}
         </>
     );

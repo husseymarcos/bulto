@@ -1,14 +1,9 @@
 import { Link } from '@inertiajs/react';
-import { Boxes, LayoutGrid, List, Package, Plus, Upload } from 'lucide-react';
+import { Boxes, LayoutGrid, List, Plus, Upload } from 'lucide-react';
 import { useState } from 'react';
 import { AdminShell, EmptyState, Pagination, adminUrl, type Page, type Workspace } from '../../components/Admin';
+import { ProductImage, stockLabels, type StockStatus } from '../../components/Catalog';
 import { buttonClass } from '../../components/ui';
-
-export const stockLabels = {
-    in_stock: 'En stock',
-    low_stock: 'Poco stock',
-    out_of_stock: 'Sin stock',
-};
 
 type ProductRow = {
     id: number;
@@ -16,7 +11,7 @@ type ProductRow = {
     sku: string;
     category?: { name: string };
     active: boolean;
-    stock_status: keyof typeof stockLabels;
+    stock_status: StockStatus;
     thumb_url: string | null;
 };
 
@@ -74,26 +69,12 @@ function ProductCard({ product, url }: { product: ProductRow; url: string }) {
                 className="gloss group grid h-full content-start gap-2.5 rounded-xl p-2 transition hover:brightness-125"
             >
                 <span className="relative block">
-                    {product.thumb_url ? (
-                        <span className="gloss-inset relative block aspect-square w-full overflow-hidden rounded-lg">
-                            <img
-                                src={product.thumb_url}
-                                alt=""
-                                loading="lazy"
-                                className="absolute inset-0 size-full object-cover"
-                            />
-                        </span>
-                    ) : (
-                        <span
-                            className="gloss-inset grid aspect-square w-full place-items-center rounded-lg"
-                            aria-hidden
-                        >
-                            <span className="grid justify-items-center gap-1.5">
-                                <Package className="size-10 text-neutral-600" strokeWidth={1.4} />
-                                <span className="text-xs text-neutral-500">Sin foto</span>
-                            </span>
-                        </span>
-                    )}
+                    <ProductImage
+                        src={product.thumb_url}
+                        surface="inset"
+                        placeholderLabel="Sin foto"
+                        className="aspect-square w-full rounded-lg"
+                    />
                     <span
                         className={`absolute top-2 left-2 rounded-md px-2 py-1 text-[11px] font-medium ${
                             product.active

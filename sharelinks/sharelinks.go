@@ -349,22 +349,42 @@ type Resolved struct {
 
 // ResolveAvailable loads the link for a public token and reports whether
 // buyers may open it right now: the link exists, is active and unexpired
-// at the moment the check runs (sampled after the load, so a lookup that
+// at the moment the check runs (sampled after the loads, so a lookup that
 // spans the expiry cannot slip through), and its workspace and price
 // list are still there. Tokens are globally unique, so resolution is not
 // workspace-scoped. An unavailable token answers (Resolved{}, false,
 // nil); callers turn that into a 404.
 func ResolveAvailable(ctx context.Context, token string) (Resolved, bool, error) {
-	link, err := model.Query[models.CatalogLink]().
-		WhereEq("token", token).With("workspace").With("price_list").First(ctx)
+	link, err := model.Query[models.CatalogLink]().WhereEq("token", token).First(ctx)
 	if db.IsNotFound(err) {
 		return Resolved{}, false, nil
 	}
 	if err != nil {
 		return Resolved{}, false, err
 	}
-	if !link.AvailableAt(time.Now()) || link.Workspace == nil || link.PriceList == nil {
+	// An inactive or already-expired link stays unavailable, so bail out
+	// before paying for its workspace and price list loads.
+	if !link.AvailableAt(time.Now()) {
 		return Resolved{}, false, nil
 	}
-	return Resolved{Link: link, Workspace: *link.Workspace, PriceList: *link.PriceList}, true, nil
+	workspace, err := model.Find[models.Workspace](ctx, link.WorkspaceID)
+	if db.IsNotFound(err) {
+		return Resolved{}, false, nil
+	}
+	if err != nil {
+		return Resolved{}, false, err
+	}
+	priceList, err := model.Find[models.PriceList](ctx, link.PriceListID)
+	if db.IsNotFound(err) {
+		return Resolved{}, false, nil
+	}
+	if err != nil {
+		return Resolved{}, false, err
+	}
+	if !link.AvailableAt(time.Now()) {
+		return Resolved{}, false, nil
+	}
+	link.Workspace = &workspace
+	link.PriceList = &priceList
+	return Resolved{Link: link, Workspace: workspace, PriceList: priceList}, true, nil
 }

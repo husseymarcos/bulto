@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strings"
 
+	"go.laravel.com/date"
 	"go.laravel.com/db"
-	"go.laravel.com/model"
 
 	"app/models"
 )
@@ -22,13 +22,14 @@ import (
 // on success, so the caller can wrap each row in a nested transaction
 // (a savepoint) and roll a failed row back without poisoning the batch.
 type Batch struct {
-	workspaceID int64
-	priceListID int64
-	categories  map[string]models.Category                // by slug
-	products    map[string]models.Product                 // by SKU
-	tiers       map[int64]map[string]models.PackagingTier // product ID -> label -> tier
-	tierLists   map[int64][]models.PackagingTier          // product ID -> tiers
-	prices      map[int64]models.PriceListItem            // tier ID -> item in priceListID
+	workspaceID   int64
+	priceListID   int64
+	categories    map[string]models.Category                // by slug
+	categorySlugs map[string]string                         // trimmed category name -> slug
+	products      map[string]models.Product                 // by SKU
+	tiers         map[int64]map[string]models.PackagingTier // product ID -> label -> tier
+	tierLists     map[int64][]models.PackagingTier          // product ID -> tiers
+	prices        map[int64]models.PriceListItem            // tier ID -> item in priceListID
 }
 
 // NewBatch preloads the categories named by categoryNames, the products
@@ -38,8 +39,9 @@ type Batch struct {
 func (w Writer) NewBatch(ctx context.Context, priceListID int64, categoryNames, skus []string) (*Batch, error) {
 	b := &Batch{
 		workspaceID: w.workspaceID, priceListID: priceListID,
-		categories: map[string]models.Category{}, products: map[string]models.Product{},
-		tiers: map[int64]map[string]models.PackagingTier{}, tierLists: map[int64][]models.PackagingTier{},
+		categories: map[string]models.Category{}, categorySlugs: map[string]string{},
+		products: map[string]models.Product{},
+		tiers:    map[int64]map[string]models.PackagingTier{}, tierLists: map[int64][]models.PackagingTier{},
 		prices: map[int64]models.PriceListItem{},
 	}
 	slugs := []string{}
@@ -133,7 +135,16 @@ func (b *Batch) ApplyRow(ctx context.Context, category *string, patch ProductPat
 	var stagedCategory *models.Category
 	categorySlug := ""
 	if category != nil {
-		categorySlug = Slug(strings.TrimSpace(*category))
+		name := strings.TrimSpace(*category)
+		if b.categorySlugs == nil {
+			b.categorySlugs = map[string]string{}
+		}
+		if slug, ok := b.categorySlugs[name]; ok {
+			categorySlug = slug
+		} else {
+			categorySlug = Slug(name)
+			b.categorySlugs[name] = categorySlug
+		}
 		if cached, ok := b.categories[categorySlug]; ok {
 			stagedCategory = &cached
 		} else {
@@ -152,28 +163,45 @@ func (b *Batch) ApplyRow(ctx context.Context, category *string, patch ProductPat
 	if stagedCategory != nil {
 		categoryID = &stagedCategory.ID
 	}
+	// Writes below go straight through db.Table instead of
+	// model.Create/model.Update: these models have no hooks and no
+	// event listeners, so the model layer only adds reflection,
+	// RETURNING scans, and event bookkeeping around the same SQL.
+	// SetTiers already writes tiers this way. An update whose row
+	// has vanished still fails with NotFoundError, as model.Update
+	// would.
 	stagedProduct, productExists := b.products[patch.SKU]
 	if productExists {
+		// Only fields whose stored value would change go in the
+		// update, so an unchanged row writes nothing at all.
 		values := db.Values{}
-		if patch.Name != "" {
+		if patch.Name != "" && patch.Name != stagedProduct.Name {
 			values["name"] = patch.Name
+			stagedProduct.Name = patch.Name
 		}
-		if patch.Description != nil {
+		if patch.Description != nil && !ptrEqual(patch.Description, stagedProduct.Description) {
 			values["description"] = patch.Description
+			stagedProduct.Description = patch.Description
 		}
-		if categoryID != nil {
+		if categoryID != nil && !ptrEqual(categoryID, stagedProduct.CategoryID) {
 			values["category_id"] = categoryID
+			stagedProduct.CategoryID = categoryID
 		}
-		if patch.StockStatus != nil {
+		if patch.StockStatus != nil && *patch.StockStatus != stagedProduct.StockStatus {
 			values["stock_status"] = *patch.StockStatus
+			stagedProduct.StockStatus = *patch.StockStatus
 		}
-		if patch.Active != nil {
+		if patch.Active != nil && *patch.Active != stagedProduct.Active {
 			values["active"] = patch.Active
+			stagedProduct.Active = *patch.Active
 		}
 		if len(values) > 0 {
-			if err := model.Update(ctx, &stagedProduct, values); err != nil {
+			now := date.Now(ctx)
+			values["updated_at"] = now
+			if err := updateRow(ctx, "products", b.workspaceID, stagedProduct.ID, values); err != nil {
 				return err
 			}
+			stagedProduct.UpdatedAt = now
 		}
 	} else {
 		if patch.SKU == "" || patch.Name == "" {
@@ -189,9 +217,18 @@ func (b *Batch) ApplyRow(ctx context.Context, category *string, patch ProductPat
 		if patch.Active != nil {
 			stagedProduct.Active = *patch.Active
 		}
-		if err := model.Create(ctx, &stagedProduct); err != nil {
+		now := date.Now(ctx)
+		stagedProduct.CreatedAt, stagedProduct.UpdatedAt = now, now
+		id, err := db.Table("products").InsertGetID(ctx, db.Values{
+			"workspace_id": stagedProduct.WorkspaceID, "category_id": stagedProduct.CategoryID,
+			"sku": stagedProduct.SKU, "name": stagedProduct.Name, "description": stagedProduct.Description,
+			"stock_status": stagedProduct.StockStatus, "active": stagedProduct.Active,
+			"sort_order": stagedProduct.SortOrder, "created_at": now, "updated_at": now,
+		})
+		if err != nil {
 			return err
 		}
+		stagedProduct.ID = id
 	}
 
 	if err := pricingTier(tierIn).Validate(); err != nil {
@@ -199,10 +236,17 @@ func (b *Batch) ApplyRow(ctx context.Context, category *string, patch ProductPat
 	}
 	stagedTier, tierExists := b.lookupTier(stagedProduct.ID, tierIn)
 	if tierExists {
-		if err := model.Update(ctx, &stagedTier, db.Values{
-			"label": tierIn.Label, "units_per_pack": tierIn.UnitsPerPack, "min_packs": tierIn.MinPacks,
-		}); err != nil {
-			return err
+		if tierIn.Label != stagedTier.Label || tierIn.UnitsPerPack != stagedTier.UnitsPerPack ||
+			tierIn.MinPacks != stagedTier.MinPacks {
+			now := date.Now(ctx)
+			if err := updateRow(ctx, "packaging_tiers", b.workspaceID, stagedTier.ID, db.Values{
+				"label": tierIn.Label, "units_per_pack": tierIn.UnitsPerPack, "min_packs": tierIn.MinPacks,
+				"updated_at": now,
+			}); err != nil {
+				return err
+			}
+			stagedTier.Label, stagedTier.UnitsPerPack, stagedTier.MinPacks = tierIn.Label, tierIn.UnitsPerPack, tierIn.MinPacks
+			stagedTier.UpdatedAt = now
 		}
 	} else {
 		if tierIn.ID != 0 {
@@ -213,9 +257,18 @@ func (b *Batch) ApplyRow(ctx context.Context, category *string, patch ProductPat
 			UnitsPerPack: tierIn.UnitsPerPack, MinPacks: tierIn.MinPacks,
 			SortOrder: nextTierSortOrder(b.tierLists[stagedProduct.ID]),
 		}
-		if err := model.Create(ctx, &stagedTier); err != nil {
+		now := date.Now(ctx)
+		stagedTier.CreatedAt, stagedTier.UpdatedAt = now, now
+		id, err := db.Table("packaging_tiers").InsertGetID(ctx, db.Values{
+			"workspace_id": stagedTier.WorkspaceID, "product_id": stagedTier.ProductID,
+			"label": stagedTier.Label, "units_per_pack": stagedTier.UnitsPerPack,
+			"min_packs": stagedTier.MinPacks, "sort_order": stagedTier.SortOrder,
+			"created_at": now, "updated_at": now,
+		})
+		if err != nil {
 			return err
 		}
+		stagedTier.ID = id
 	}
 
 	var stagedItem *models.PriceListItem
@@ -224,18 +277,32 @@ func (b *Batch) ApplyRow(ctx context.Context, category *string, patch ProductPat
 			return ErrNegativePrice
 		}
 		if item, ok := b.prices[stagedTier.ID]; ok {
-			if err := model.Update(ctx, &item, db.Values{"unit_price_cents": *priceCents}); err != nil {
-				return err
+			if *priceCents != item.UnitPriceCents {
+				now := date.Now(ctx)
+				if err := updateRow(ctx, "price_list_items", b.workspaceID, item.ID, db.Values{
+					"unit_price_cents": *priceCents, "updated_at": now,
+				}); err != nil {
+					return err
+				}
+				item.UnitPriceCents, item.UpdatedAt = *priceCents, now
 			}
 			stagedItem = &item
 		} else {
+			now := date.Now(ctx)
 			item := models.PriceListItem{
 				WorkspaceID: b.workspaceID, PriceListID: b.priceListID,
 				PackagingTierID: stagedTier.ID, UnitPriceCents: *priceCents,
+				CreatedAt: now, UpdatedAt: now,
 			}
-			if err := model.Create(ctx, &item); err != nil {
+			id, err := db.Table("price_list_items").InsertGetID(ctx, db.Values{
+				"workspace_id": item.WorkspaceID, "price_list_id": item.PriceListID,
+				"packaging_tier_id": item.PackagingTierID, "unit_price_cents": item.UnitPriceCents,
+				"created_at": now, "updated_at": now,
+			})
+			if err != nil {
 				return err
 			}
+			item.ID = id
 			stagedItem = &item
 		}
 	}
@@ -282,6 +349,28 @@ func (b *Batch) storeTier(productID int64, tier models.PackagingTier, existed bo
 		}
 	}
 	b.tierLists[productID] = append(b.tierLists[productID], tier)
+}
+
+// updateRow updates one workspace row by ID, reporting a missing row
+// the way model.Update does.
+func updateRow(ctx context.Context, table string, workspaceID, id int64, values db.Values) error {
+	n, err := db.Table(table).WhereEq("workspace_id", workspaceID).WhereEq("id", id).Update(ctx, values)
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return &db.NotFoundError{Table: table}
+	}
+	return nil
+}
+
+// ptrEqual reports whether two optional fields hold the same value,
+// with nil equal only to nil.
+func ptrEqual[T comparable](a, b *T) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // nextTierSortOrder mirrors UpsertTier: one past the largest sibling

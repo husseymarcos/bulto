@@ -88,3 +88,80 @@ func TestBatchFailedRowDoesNotPoisonBatch(t *testing.T) {
 		t.Fatalf("caja price = %v, want 200", got)
 	}
 }
+
+// Re-applying an unchanged row must not rewrite the product, tier, or
+// price row (their updated_at stays put, as with model.Update's dirty
+// check), while a changed name or price still lands. Accent-variant
+// category names keep resolving to the one cached category.
+func TestBatchUnchangedRowWritesNothing(t *testing.T) {
+	s := newWriteSetup(t)
+	ctx := s.client.Context()
+	category := "Lámpara LED"
+	patch := catalogwrite.ProductPatch{SKU: "TAZA-12", Name: "Taza"}
+
+	batch, err := s.writes.NewBatch(ctx, s.list.ID, []string{category}, []string{"TAZA-12"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply := func(cat string, p catalogwrite.ProductPatch, price int64) {
+		t.Helper()
+		err := db.Transaction(ctx, func(tx context.Context) error {
+			return batch.ApplyRow(tx, &cat, p, catalogwrite.TierInput{
+				Label: "Unidad", UnitsPerPack: 1, MinPacks: 1,
+			}, &price)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	stored := func() (models.Product, models.PackagingTier, models.PriceListItem) {
+		t.Helper()
+		product, err := model.Query[models.Product]().
+			WhereEq("workspace_id", s.workspace.ID).WhereEq("sku", "TAZA-12").Sole(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tier, err := model.Query[models.PackagingTier]().
+			WhereEq("product_id", product.ID).Sole(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		item, err := model.Query[models.PriceListItem]().
+			WhereEq("packaging_tier_id", tier.ID).Sole(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return product, tier, item
+	}
+
+	apply(category, patch, 100)
+	beforeProduct, beforeTier, beforeItem := stored()
+
+	// Identical row, accent-variant category: nothing is rewritten
+	// and no second category appears.
+	apply("Lampara LED", patch, 100)
+	afterProduct, afterTier, afterItem := stored()
+	if !afterProduct.UpdatedAt.Equal(beforeProduct.UpdatedAt) ||
+		!afterTier.UpdatedAt.Equal(beforeTier.UpdatedAt) ||
+		!afterItem.UpdatedAt.Equal(beforeItem.UpdatedAt) {
+		t.Fatalf("unchanged row rewrote rows: product %v -> %v, tier %v -> %v, price %v -> %v",
+			beforeProduct.UpdatedAt, afterProduct.UpdatedAt,
+			beforeTier.UpdatedAt, afterTier.UpdatedAt,
+			beforeItem.UpdatedAt, afterItem.UpdatedAt)
+	}
+	if n, err := model.Query[models.Category]().WhereEq("workspace_id", s.workspace.ID).Count(ctx); err != nil || n != 1 {
+		t.Fatalf("categories = %d, err %v, want 1", n, err)
+	}
+
+	// A changed name and price still land on the same rows.
+	renamed := patch
+	renamed.Name = "Taza grande"
+	apply(category, renamed, 250)
+	changedProduct, changedTier, changedItem := stored()
+	if changedProduct.ID != beforeProduct.ID || changedProduct.Name != "Taza grande" ||
+		changedTier.ID != beforeTier.ID || changedItem.ID != beforeItem.ID ||
+		changedItem.UnitPriceCents != 250 {
+		t.Fatalf("changed row = product %+v, tier %+v, price %+v, want same rows renamed and repriced",
+			changedProduct, changedTier, changedItem)
+	}
+}

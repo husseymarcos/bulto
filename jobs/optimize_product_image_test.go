@@ -1,9 +1,13 @@
 package jobs
 
 import (
+	"bytes"
 	"image"
 	"image/color"
+	stdraw "image/draw"
 	"testing"
+
+	xdraw "golang.org/x/image/draw"
 )
 
 func solidImage(w, h int, c color.RGBA) *image.RGBA {
@@ -75,6 +79,83 @@ func TestResizeToWidthPreservesSolidColor(t *testing.T) {
 		if rgba.Pix[i+3] != 255 {
 			t.Fatalf("pixel %d alpha = %d, want 255", i/4, rgba.Pix[i+3])
 		}
+	}
+}
+
+// patternedRGBA fills an image with varying color and alpha so premultiplied
+// scaling paths are exercised, deterministically.
+func patternedRGBA(w, h int) *image.RGBA {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			i := img.PixOffset(x, y)
+			img.Pix[i+0] = uint8((x*3 + y*5) % 256)
+			img.Pix[i+1] = uint8((x*5 + y*11 + 40) % 256)
+			img.Pix[i+2] = uint8((x*7 + y*3 + 90) % 256)
+			img.Pix[i+3] = uint8((x*13 + y*7) % 256)
+		}
+	}
+	return img
+}
+
+func TestScaleRGBAMatchesLibrary(t *testing.T) {
+	cases := []struct {
+		name     string
+		kernel   scaleKernel
+		library  xdraw.Scaler
+		sw, sh   int
+		dw, dh   int
+		subimage bool
+	}{
+		{"catmullRom down", catmullRomKernel, xdraw.CatmullRom, 37, 23, 11, 7, false},
+		{"catmullRom exact quarters", catmullRomKernel, xdraw.CatmullRom, 64, 48, 16, 12, false},
+		{"catmullRom subimage src", catmullRomKernel, xdraw.CatmullRom, 37, 23, 13, 9, true},
+		{"bilinear down", biLinearKernel, xdraw.BiLinear, 101, 67, 33, 22, false},
+		{"bilinear mild down", biLinearKernel, xdraw.BiLinear, 40, 30, 32, 24, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			big := patternedRGBA(tc.sw+6, tc.sh+10)
+			var src *image.RGBA
+			if tc.subimage {
+				src = big.SubImage(image.Rect(3, 5, 3+tc.sw, 5+tc.sh)).(*image.RGBA)
+			} else {
+				src = big.SubImage(image.Rect(0, 0, tc.sw, tc.sh)).(*image.RGBA)
+			}
+			got := image.NewRGBA(image.Rect(0, 0, tc.dw, tc.dh))
+			scaleRGBA(got, src, tc.kernel)
+			want := image.NewRGBA(image.Rect(0, 0, tc.dw, tc.dh))
+			tc.library.Scale(want, want.Bounds(), src, src.Bounds(), xdraw.Src, nil)
+			if !bytes.Equal(got.Pix, want.Pix) {
+				t.Fatalf("scaleRGBA pixels differ from x/image/draw library output")
+			}
+		})
+	}
+}
+
+func TestResizeToWidthLargeYCbCrMatchesSequential(t *testing.T) {
+	// Above the parallel threshold, with a JPEG-style YCbCr source: the
+	// row-strip conversion plus kernel scale must match the plain
+	// sequential conversion and library scale pixel for pixel.
+	const w, h = 1024, 768
+	src := image.NewYCbCr(image.Rect(0, 0, w, h), image.YCbCrSubsampleRatio444)
+	for i := range src.Y {
+		src.Y[i] = uint8(i % 251)
+	}
+	for i := range src.Cb {
+		src.Cb[i] = uint8((i*3 + 40) % 256)
+	}
+	for i := range src.Cr {
+		src.Cr[i] = uint8((i*5 + 90) % 256)
+	}
+	got := resizeToWidth(src, 800).(*image.RGBA)
+
+	ref := image.NewRGBA(image.Rect(0, 0, w, h))
+	stdraw.Draw(ref, ref.Bounds(), src, src.Bounds().Min, stdraw.Src)
+	want := image.NewRGBA(image.Rect(0, 0, 800, 600))
+	xdraw.BiLinear.Scale(want, want.Bounds(), ref, ref.Bounds(), xdraw.Src, nil)
+	if !bytes.Equal(got.Pix, want.Pix) {
+		t.Fatalf("resizeToWidth large YCbCr pixels differ from sequential reference")
 	}
 }
 

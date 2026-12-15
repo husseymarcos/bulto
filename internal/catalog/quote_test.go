@@ -67,6 +67,12 @@ func TestQuoteTotals(t *testing.T) {
 			adds:    []addReq{{caja, 1}},
 			wantErr: ErrOverflow,
 		},
+		{
+			name:    "packs overflow rejected before lookup",
+			pl:      PriceList{Currency: USD, ShowPrices: true, UnitCents: map[int64]int64{}},
+			adds:    []addReq{{bulto, math.MaxInt64 / 2}},
+			wantErr: ErrOverflow,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

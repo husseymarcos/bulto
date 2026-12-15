@@ -1,10 +1,13 @@
 package analytics
 
 import (
+	"context"
 	"errors"
 	"sort"
+	"sync"
 	"time"
 
+	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
@@ -96,10 +99,67 @@ func Index(r *web.Request) *web.Response {
 	}
 	linkIDs, scopedLinks := scopeLinks(links, f.LinkID)
 
-	members, err := admin.Scoped[models.WorkspaceMember](access).With("user").Get(r)
-	if err != nil {
-		return web.Fail(err)
+	metrics := intent.NewMetrics(workspace.ID, linkIDs, access.Quotes)
+
+	// The reads below are independent aggregates over the same range, so
+	// they run concurrently; errors still surface in the sequential
+	// order below. ProductActivity needs Quotes' per-product tallies, so
+	// it starts as soon as Quotes lands while the rest are still running.
+	var wg sync.WaitGroup
+	var members []models.WorkspaceMember
+	var membersErr error
+	var counts intent.Counts
+	var opensByLink map[int64]int64
+	var countsErr error
+	var quoteStats intent.QuoteStats
+	var quotesErr error
+	var series []intent.DailyPoint
+	var seriesErr error
+	var recentRows []models.CatalogEvent
+	var recentErr error
+	var activity []intent.ProductActivity
+	var activityErr error
+	quotesDone := make(chan struct{})
+
+	wg.Add(5)
+	go func() {
+		defer wg.Done()
+		members, membersErr = admin.Scoped[models.WorkspaceMember](access).With("user").Get(r)
+	}()
+	go func() {
+		defer wg.Done()
+		counts, opensByLink, countsErr = metrics.CountsAndOpensByLink(r, rng)
+	}()
+	go func() {
+		defer wg.Done()
+		quoteStats, quotesErr = metrics.Quotes(r, rng)
+		close(quotesDone)
+	}()
+	go func() {
+		defer wg.Done()
+		series, seriesErr = dailySeries(r, access, workspace.ID, linkIDs, rng)
+	}()
+	go func() {
+		defer wg.Done()
+		recentRows, recentErr = metrics.Recent(r, rng, 20)
+	}()
+
+	<-quotesDone
+	if access.IsAdmin() && quotesErr == nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			activity, activityErr = metrics.ProductActivity(r, rng, quoteStats.ByProduct)
+		}()
 	}
+	wg.Wait()
+
+	for _, err := range []error{membersErr, countsErr, quotesErr, seriesErr, recentErr} {
+		if err != nil {
+			return web.Fail(err)
+		}
+	}
+
 	memberNames := map[int64]string{}
 	for _, m := range members {
 		name := ""
@@ -107,20 +167,6 @@ func Index(r *web.Request) *web.Response {
 			name = m.User.Name
 		}
 		memberNames[m.ID] = name
-	}
-
-	metrics := intent.NewMetrics(workspace.ID, linkIDs, access.Quotes)
-	counts, opensByLink, err := metrics.CountsAndOpensByLink(r, rng)
-	if err != nil {
-		return web.Fail(err)
-	}
-	quoteStats, err := metrics.Quotes(r, rng)
-	if err != nil {
-		return web.Fail(err)
-	}
-	series, err := metrics.DailySeries(r, rng)
-	if err != nil {
-		return web.Fail(err)
 	}
 
 	byLink := make([]linkStat, 0, len(scopedLinks))
@@ -149,10 +195,6 @@ func Index(r *web.Request) *web.Response {
 		return byLink[i].LinkID < byLink[j].LinkID
 	})
 
-	recentRows, err := metrics.Recent(r, rng, 20)
-	if err != nil {
-		return web.Fail(err)
-	}
 	recent := make([]recentEvent, 0, len(recentRows))
 	for _, row := range recentRows {
 		item := recentEvent{
@@ -189,9 +231,8 @@ func Index(r *web.Request) *web.Response {
 	}
 
 	if access.IsAdmin() {
-		activity, err := metrics.ProductActivity(r, rng, quoteStats.ByProduct)
-		if err != nil {
-			return web.Fail(err)
+		if activityErr != nil {
+			return web.Fail(activityErr)
 		}
 		top := []intent.ProductActivity{}
 		zeroQuote := []intent.ProductActivity{}
@@ -257,4 +298,113 @@ func repActivity(opensByRep, quotesByRep map[int64]int64, memberNames map[int64]
 		return stats[i].MemberID < stats[j].MemberID
 	})
 	return stats
+}
+
+// dailySeries is the chart's zero-filled per-day series for rng. It
+// groups in SQL by UTC day and hour — timestamps are stored as UTC
+// text, so substr reads them directly — and merges hours before 03:00
+// UTC into the previous local day (Location is UTC-3 year-round) in
+// Go, once per distinct day. Grouping quotes by SQL day instead of
+// bucketing each row through intent.DayStart, whose Location() reload
+// per row dominated this page, keeps the same scope (the visible-to
+// quote builder) and the same buckets.
+func dailySeries(ctx context.Context, access admin.Access, workspaceID int64, linkIDs []int64, rng intent.Range) ([]intent.DailyPoint, error) {
+	loc := intent.Location()
+	fromDay := intent.DayStart(rng.Start)
+	if parsed, err := time.ParseInLocation(time.DateOnly, rng.From, loc); err == nil {
+		fromDay = parsed
+	}
+	toDay := intent.DayStart(rng.End).AddDate(0, 0, -1)
+
+	out := []intent.DailyPoint{}
+	index := map[string]int{}
+	for day := fromDay; !day.After(toDay); day = day.AddDate(0, 0, 1) {
+		key := day.Format(time.DateOnly)
+		index[key] = len(out)
+		out = append(out, intent.DailyPoint{Date: key})
+	}
+
+	prevDay := map[string]string{}
+	localDay := func(utcDay, utcHour string) string {
+		if utcHour >= "03" {
+			return utcDay
+		}
+		if day, ok := prevDay[utcDay]; ok {
+			return day
+		}
+		day := utcDay
+		if parsed, err := time.ParseInLocation(time.DateOnly, utcDay, loc); err == nil {
+			day = parsed.AddDate(0, 0, -1).Format(time.DateOnly)
+		}
+		prevDay[utcDay] = day
+		return day
+	}
+
+	type dayCount struct {
+		EventType string
+		Day       string
+		Hour      string
+		Total     int64
+	}
+	eventRows, err := db.Table("catalog_events").
+		Select("event_type").
+		SelectRaw("substr(occurred_at, 1, 10) as day").
+		SelectRaw("substr(occurred_at, 12, 2) as hour").
+		SelectRaw("count(*) as total").
+		WhereEq("workspace_id", workspaceID).
+		WhereIn("catalog_link_id", linkIDs).
+		WhereIn("event_type", []string{
+			string(models.EventLinkOpen), string(models.EventProductView),
+			string(models.EventAddToCart), string(models.EventSearch),
+		}).
+		WhereGe("occurred_at", rng.Start).
+		WhereLt("occurred_at", rng.End).
+		GroupBy("event_type", "day", "hour").
+		Get[dayCount](ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range eventRows {
+		i, ok := index[localDay(row.Day, row.Hour)]
+		if !ok {
+			continue
+		}
+		switch models.EventType(row.EventType) {
+		case models.EventLinkOpen:
+			out[i].Opens += row.Total
+		case models.EventProductView:
+			out[i].ProductViews += row.Total
+		case models.EventAddToCart:
+			out[i].AddToCart += row.Total
+		case models.EventSearch:
+			out[i].Searches += row.Total
+		}
+	}
+
+	// Select converts the visible-to builder to a raw query keeping its
+	// scope; the projection is unused because grouping is by day/hour.
+	type quoteDayCount struct {
+		Day   string
+		Hour  string
+		Total int64
+	}
+	quoteRows, err := access.Quotes().
+		WhereIn("catalog_link_id", linkIDs).
+		WhereGe("created_at", rng.Start).
+		WhereLt("created_at", rng.End).
+		Select("catalog_link_id").
+		SelectRaw("substr(created_at, 1, 10) as day").
+		SelectRaw("substr(created_at, 12, 2) as hour").
+		SelectRaw("count(*) as total").
+		GroupBy("day", "hour").
+		Get[quoteDayCount](ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range quoteRows {
+		if i, ok := index[localDay(row.Day, row.Hour)]; ok {
+			out[i].Quotes += row.Total
+		}
+	}
+	return out, nil
 }

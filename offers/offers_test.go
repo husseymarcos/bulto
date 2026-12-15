@@ -412,6 +412,29 @@ func TestPriceRejectsUnquotableCarts(t *testing.T) {
 			wantIndex: 0,
 		},
 		{
+			name:  "curated foreign tier",
+			offer: func(s offerSetup) offers.Offer { return offers.New(s.curated, s.shown) },
+			lines: func(s offerSetup) []offers.Line {
+				return []offers.Line{{TierID: s.client.Create(factories.PackagingTier).ID, Packs: 1}}
+			},
+			wantErr:   offers.ErrNotOffered,
+			wantIndex: 0,
+		},
+		{
+			name:  "curated picked out of stock",
+			offer: func(s offerSetup) offers.Offer { return offers.New(s.curated, s.shown) },
+			lines: func(s offerSetup) []offers.Line {
+				if err := model.Create(s.client.Context(), &models.CatalogLinkProduct{
+					WorkspaceID: s.workspace.ID, CatalogLinkID: s.curated.ID, ProductID: s.soldOut.ID, SortOrder: 2,
+				}); err != nil {
+					panic(err)
+				}
+				return []offers.Line{{TierID: s.soldOutTr.ID, Packs: 1}}
+			},
+			wantErr:   offers.ErrOutOfStock,
+			wantIndex: 0,
+		},
+		{
 			name:  "duplicate tier",
 			offer: func(s offerSetup) offers.Offer { return offers.New(s.full, s.shown) },
 			lines: func(s offerSetup) []offers.Line {

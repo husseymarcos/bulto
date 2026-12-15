@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"go.laravel.com/model"
+	"go.laravel.com/db"
 
 	pricing "app/internal/catalog"
 	"app/models"
@@ -78,24 +78,34 @@ func (o Offer) Price(ctx context.Context, lines []Line) (Priced, error) {
 		tierIDs = append(tierIDs, line.TierID)
 	}
 
-	tiers, err := model.Query[models.PackagingTier]().
-		WhereEq("workspace_id", o.link.WorkspaceID).WhereIn("id", tierIDs).Get(ctx)
+	if _, err := pricing.ParseCurrency(string(o.priceList.Currency)); err != nil {
+		return Priced{}, err
+	}
+	rows, err := o.quoteRows(ctx, tierIDs)
 	if err != nil {
 		return Priced{}, err
 	}
-	tiersByID := make(map[int64]models.PackagingTier, len(tiers))
-	productIDs := make([]int64, 0, len(tiers))
-	for _, tier := range tiers {
-		tiersByID[tier.ID] = tier
-		productIDs = append(productIDs, tier.ProductID)
+	tiersByID := make(map[int64]models.PackagingTier, len(rows))
+	products := map[int64]models.Product{}
+	unitCents := map[int64]int64{}
+	for _, row := range rows {
+		tiersByID[row.TierID] = models.PackagingTier{
+			ID: row.TierID, ProductID: row.TierProductID, Label: row.Label,
+			UnitsPerPack: row.UnitsPerPack, MinPacks: row.MinPacks,
+		}
+		if row.UnitPriceCents != nil {
+			unitCents[row.TierID] = *row.UnitPriceCents
+		}
+		if row.ProductID != nil && (o.link.Scope == models.ScopeFull || row.PickID != nil) {
+			products[*row.ProductID] = models.Product{
+				ID: *row.ProductID, SKU: *row.SKU, Name: *row.Name,
+				StockStatus: models.StockStatus(*row.StockStatus),
+			}
+		}
 	}
-	products, err := o.activeProducts(ctx, productIDs)
-	if err != nil {
-		return Priced{}, err
-	}
-	resolved, err := o.prices(ctx, tierIDs)
-	if err != nil {
-		return Priced{}, err
+	resolved := pricing.PriceList{
+		Name: o.priceList.Name, Currency: pricing.Currency(o.priceList.Currency),
+		ShowPrices: o.priceList.ShowPrices, UnitCents: unitCents,
 	}
 	quote, err := pricing.NewQuote(resolved)
 	if err != nil {
@@ -151,4 +161,61 @@ func (o Offer) Price(ctx context.Context, lines []Line) (Priced, error) {
 		return Priced{}, err
 	}
 	return Priced{Quote: quote, Items: items, Total: total}, nil
+}
+
+// quoteRow is one cart tier with its product, curated pick, and price
+// from a single join. The joined fields are nil when the product is
+// missing, inactive, or foreign (ProductID), the product is not picked
+// for a curated link (PickID), or the price list has no item for the
+// tier (UnitPriceCents).
+type quoteRow struct {
+	TierID         int64   `db:"tier_id"`
+	TierProductID  int64   `db:"tier_product_id"`
+	Label          string  `db:"label"`
+	UnitsPerPack   int64   `db:"units_per_pack"`
+	MinPacks       int64   `db:"min_packs"`
+	ProductID      *int64  `db:"product_id"`
+	SKU            *string `db:"sku"`
+	Name           *string `db:"name"`
+	StockStatus    *string `db:"stock_status"`
+	PickID         *int64  `db:"pick_id"`
+	UnitPriceCents *int64  `db:"unit_price_cents"`
+}
+
+// quoteRows loads the cart tiers in one scan: tiers left-joined to their
+// active product in the link's workspace — and, for curated links, to
+// the pick — and to the link's price list, which a hidden list needs no
+// price column from.
+func (o Offer) quoteRows(ctx context.Context, tierIDs []int64) ([]quoteRow, error) {
+	columns := []string{
+		"packaging_tiers.id AS tier_id",
+		"packaging_tiers.product_id AS tier_product_id",
+		"packaging_tiers.label", "packaging_tiers.units_per_pack", "packaging_tiers.min_packs",
+		"products.id AS product_id", "products.sku", "products.name", "products.stock_status",
+	}
+	query := db.Table("packaging_tiers").
+		WhereEq("packaging_tiers.workspace_id", o.link.WorkspaceID).
+		WhereIn("packaging_tiers.id", tierIDs).
+		LeftJoinOn("products", func(q *db.Query) *db.Query {
+			return q.WhereColumn("products.id", "=", "packaging_tiers.product_id").
+				WhereEq("products.workspace_id", o.link.WorkspaceID).
+				WhereEq("products.active", true)
+		})
+	if o.link.Scope != models.ScopeFull {
+		columns = append(columns, "catalog_link_products.id AS pick_id")
+		query = query.LeftJoinOn("catalog_link_products", func(q *db.Query) *db.Query {
+			return q.WhereColumn("catalog_link_products.product_id", "=", "packaging_tiers.product_id").
+				WhereEq("catalog_link_products.workspace_id", o.link.WorkspaceID).
+				WhereEq("catalog_link_products.catalog_link_id", o.link.ID)
+		})
+	}
+	if o.priceList.ShowPrices {
+		columns = append(columns, "price_list_items.unit_price_cents")
+		query = query.LeftJoinOn("price_list_items", func(q *db.Query) *db.Query {
+			return q.WhereColumn("price_list_items.packaging_tier_id", "=", "packaging_tiers.id").
+				WhereEq("price_list_items.workspace_id", o.priceList.WorkspaceID).
+				WhereEq("price_list_items.price_list_id", o.priceList.ID)
+		})
+	}
+	return query.Select(columns...).Get[quoteRow](ctx)
 }

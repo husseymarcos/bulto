@@ -204,34 +204,6 @@ func (o Offer) offeredProducts(ctx context.Context) ([]models.Product, error) {
 	return ordered, nil
 }
 
-// activeProducts returns the active products among ids that this link
-// offers, keyed by product ID.
-func (o Offer) activeProducts(ctx context.Context, ids []int64) (map[int64]models.Product, error) {
-	offered := map[int64]models.Product{}
-	if len(ids) == 0 {
-		return offered, nil
-	}
-	if o.link.Scope != models.ScopeFull {
-		picked, err := o.picks(ctx, ids)
-		if err != nil {
-			return nil, err
-		}
-		if len(picked) == 0 {
-			return offered, nil
-		}
-		ids = picked
-	}
-	products, err := model.Query[models.Product]().
-		WhereEq("workspace_id", o.link.WorkspaceID).WhereEq("active", true).WhereIn("id", ids).Get(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, product := range products {
-		offered[product.ID] = product
-	}
-	return offered, nil
-}
-
 // picks returns the link's curated product IDs in pick order. When only
 // is non-empty, picks outside it are dropped.
 func (o Offer) picks(ctx context.Context, only []int64) ([]int64, error) {
@@ -250,33 +222,6 @@ func (o Offer) picks(ctx context.Context, only []int64) ([]int64, error) {
 		ids = append(ids, row.ProductID)
 	}
 	return ids, nil
-}
-
-// prices resolves the link's price list for the given tiers: every price
-// item of the list for those tiers, or none when the list hides prices
-// (lookups then answer hidden without an item).
-func (o Offer) prices(ctx context.Context, tierIDs []int64) (pricing.PriceList, error) {
-	if _, err := pricing.ParseCurrency(string(o.priceList.Currency)); err != nil {
-		return pricing.PriceList{}, err
-	}
-	resolved := pricing.PriceList{
-		Name: o.priceList.Name, Currency: pricing.Currency(o.priceList.Currency),
-		ShowPrices: o.priceList.ShowPrices, UnitCents: map[int64]int64{},
-	}
-	if !o.priceList.ShowPrices || len(tierIDs) == 0 {
-		return resolved, nil
-	}
-	items, err := db.Table("price_list_items").
-		Select("packaging_tier_id", "unit_price_cents").
-		WhereEq("workspace_id", o.priceList.WorkspaceID).WhereEq("price_list_id", o.priceList.ID).
-		WhereIn("packaging_tier_id", tierIDs).Get[models.PriceListItem](ctx)
-	if err != nil {
-		return pricing.PriceList{}, err
-	}
-	for _, item := range items {
-		resolved.UnitCents[item.PackagingTierID] = item.UnitPriceCents
-	}
-	return resolved, nil
 }
 
 func (o Offer) firstThumbs(ctx context.Context, productIDs []int64) (map[int64]*string, error) {

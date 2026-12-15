@@ -175,6 +175,34 @@ func TestDashboardNamesPreferClientLabels(t *testing.T) {
 	}
 }
 
+// Location must hand back one cached zone: LoadLocation re-reads tzdata
+// per call and DayStart runs once per quote row in DailySeries, so a
+// fresh load per call was the bucketing loop's whole cost. DayStart
+// bucketing itself (UTC instant -> Argentina calendar day) is pinned
+// either side of local midnight.
+func TestLocationIsCachedAndDayStartBuckets(t *testing.T) {
+	if Location() != Location() {
+		t.Fatal("Location() must return the cached zone, not reload it per call")
+	}
+
+	// 02:30 UTC is still the previous evening in UTC-3.
+	beforeMidnight := time.Date(2026, 6, 15, 2, 30, 0, 0, time.UTC)
+	if got := DayStart(beforeMidnight); got.Format(time.DateOnly) != "2026-06-14" ||
+		!got.Equal(time.Date(2026, 6, 14, 3, 0, 0, 0, time.UTC)) {
+		t.Errorf("DayStart(2026-06-15T02:30Z) = %s (%s), want start of 2026-06-14 ART",
+			got.Format(time.DateTime), got.UTC().Format(time.DateTime))
+	}
+
+	// 03:00 UTC is exactly local midnight.
+	atMidnight := time.Date(2026, 6, 15, 3, 0, 0, 0, time.UTC)
+	if got := DayStart(atMidnight); !got.Equal(atMidnight) {
+		t.Errorf("DayStart(2026-06-15T03:00Z) = %s, want itself", got.Format(time.DateTime))
+	}
+	if again := DayStart(DayStart(beforeMidnight)); !again.Equal(DayStart(beforeMidnight)) {
+		t.Errorf("DayStart not idempotent: %s vs %s", again.Format(time.DateTime), DayStart(beforeMidnight).Format(time.DateTime))
+	}
+}
+
 func TestParseRangeReturnsTypedRangeError(t *testing.T) {
 	now := time.Date(2026, 6, 15, 10, 0, 0, 0, time.UTC)
 

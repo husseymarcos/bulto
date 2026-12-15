@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"go.laravel.com/db"
@@ -25,8 +26,10 @@ const localDayExpr = "date(occurred_at, '-3 hours') as day"
 // the day the server filters. Stored timestamps remain UTC.
 const rangeTimeZone = "America/Argentina/Buenos_Aires"
 
-// Location is the calendar timezone dashboards bucket days in.
-func Location() *time.Location {
+// cachedLocation loads the zone once: LoadLocation re-reads tzdata on
+// every call, and DayStart (called once per quote row in DailySeries)
+// paid that twice per row.
+var cachedLocation = sync.OnceValue(func() *time.Location {
 	if loc, err := time.LoadLocation(rangeTimeZone); err == nil {
 		return loc
 	}
@@ -34,12 +37,16 @@ func Location() *time.Location {
 	// most 366 days, so the fixed offset is exact where it matters when
 	// the host has no zoneinfo database.
 	return time.FixedZone(rangeTimeZone, -3*60*60)
-}
+})
+
+// Location is the calendar timezone dashboards bucket days in.
+func Location() *time.Location { return cachedLocation() }
 
 // DayStart is the start of the calendar day containing t in Location.
 func DayStart(t time.Time) time.Time {
-	local := t.In(Location())
-	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, Location())
+	loc := Location()
+	local := t.In(loc)
+	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
 }
 
 // Range is a calendar date range: From and To are the YYYY-MM-DD days

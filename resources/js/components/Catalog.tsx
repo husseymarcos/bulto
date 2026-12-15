@@ -1,5 +1,5 @@
 import { Minus, Package, Plus, X } from 'lucide-react';
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { formatMoney } from '../lib/money';
 
 // Buyer catalog pieces (/c/{token}): the photo-first grid, the product and order sheets.
@@ -85,7 +85,7 @@ export function ProductImage({
  * `priceCents` omitted hides the price block (the editor preview, whose
  * prices live in price lists); `null` renders "A cotizar".
  */
-export function BuyerProductCard({
+export const BuyerProductCard = memo(function BuyerProductCard({
     name,
     stockStatus,
     thumbUrl,
@@ -165,7 +165,7 @@ export function BuyerProductCard({
         );
     }
     return <div className="gloss grid content-start gap-2.5 rounded-xl p-2">{body}</div>;
-}
+});
 
 export function PackStepper({
     packs,

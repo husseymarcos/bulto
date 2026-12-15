@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -237,4 +238,118 @@ func TestReadCSVRowsEmptyAndBareQuote(t *testing.T) {
 	if _, err := ReadCSVRows(strings.NewReader("sku;name\nA\"-1;Taza\n")); err == nil {
 		t.Fatal("want error for bare quote")
 	}
+}
+
+// parseViaPipeline is the pre-fusion job pipeline ParseImportCSV must match.
+func parseViaPipeline(t *testing.T, in string) ([]ImportRow, []RowError, error) {
+	t.Helper()
+	raw, err := ReadCSVRows(strings.NewReader(in))
+	if err != nil {
+		return nil, nil, err
+	}
+	return ParseImportRows(raw)
+}
+
+func equalStrPtr(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func equalBoolPtr(a, b *bool) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func equalInt64Ptr(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func assertSameImport(t *testing.T, in string) {
+	t.Helper()
+	gotRows, gotErrs, gotErr := ParseImportCSV([]byte(in))
+	wantRows, wantErrs, wantErr := parseViaPipeline(t, in)
+	if (gotErr == nil) != (wantErr == nil) {
+		t.Fatalf("ParseImportCSV(%q) err = %v, pipeline err = %v", in, gotErr, wantErr)
+	}
+	if gotErr != nil && gotErr.Error() != wantErr.Error() {
+		t.Fatalf("ParseImportCSV(%q) err = %q, pipeline err = %q", in, gotErr, wantErr)
+	}
+	if len(gotRows) != len(wantRows) {
+		t.Fatalf("ParseImportCSV(%q) rows = %+v, pipeline rows = %+v", in, gotRows, wantRows)
+	}
+	for i := range wantRows {
+		g, w := gotRows[i], wantRows[i]
+		if g.Row != w.Row || g.SKU != w.SKU || g.Name != w.Name || g.TierLabel != w.TierLabel ||
+			g.UnitsPerPack != w.UnitsPerPack || g.MinPacks != w.MinPacks ||
+			!equalStrPtr(g.Description, w.Description) || !equalStrPtr(g.Category, w.Category) ||
+			!equalStrPtr(g.StockStatus, w.StockStatus) || !equalBoolPtr(g.Active, w.Active) ||
+			!equalInt64Ptr(g.PriceCents, w.PriceCents) {
+			t.Fatalf("ParseImportCSV(%q) row %d = %+v, pipeline = %+v", in, i, g, w)
+		}
+	}
+	if len(gotErrs) != len(wantErrs) {
+		t.Fatalf("ParseImportCSV(%q) errs = %+v, pipeline errs = %+v", in, gotErrs, wantErrs)
+	}
+	for i := range wantErrs {
+		if gotErrs[i] != wantErrs[i] {
+			t.Fatalf("ParseImportCSV(%q) err %d = %+v, pipeline = %+v", in, i, gotErrs[i], wantErrs[i])
+		}
+	}
+}
+
+func TestParseImportCSVMatchesPipeline(t *testing.T) {
+	inputs := []string{
+		"",
+		"\n\n",
+		"   \n",
+		"sku;name\n",
+		"SKU;Nombre;Categoría;Precio;Stock;Activo\nTAZA-1;Taza;Bazar;1.234,56;IN_STOCK;SÍ\nVASO-2;Vaso;;2,50;;no\n",
+		"sku,name,precio\nA-1,Taza,\"1,234.56\"\nB-2,\"Ta\"\"za\",10.00\n",
+		"\ufeffsku;name\r\nA-1;Taza\r\n",
+		"sku;name\n\n   \nA-1;Taza\n\nB-2;Plato",
+		"\n\nsku;name\nA-1;Taza\nB-2;Plato\n",
+		"  \nsku;name\nA-1;Taza\n",
+		"sku;name;precio\nA-1;Taza;no-es-precio\n;Sin sku;1,00\nB-2;Vaso;2,50\n",
+		"name;precio\nTaza;1,00\n",
+		"sku;precio\nA-1;1,00\n",
+		"sku;name\nA\"-1;Taza\n",
+		"sku;name;\nA-1;Taza;\n",
+		"sku;name\nA-1;Taza\r",
+		"sku;name\n\u00a0A-1;  Taza\n",
+		"sku;name;stock;active\nA-1;Taza;RARO;quizá\n",
+	}
+	for _, in := range inputs {
+		assertSameImport(t, in)
+	}
+}
+
+func TestParseImportCSVParallelMatchesPipeline(t *testing.T) {
+	old := csvParallelThreshold
+	csvParallelThreshold = 1
+	defer func() { csvParallelThreshold = old }()
+
+	var b strings.Builder
+	b.WriteString("\nSKU;Nombre;Categoría;Stock;Activo;Precio\n")
+	for i := 0; i < 5000; i++ {
+		switch {
+		case i%97 == 0 && i > 0:
+			b.WriteString("\n")
+		case i%89 == 0 && i > 0:
+			b.WriteString("   \n")
+		case i%101 == 0 && i > 0:
+			fmt.Fprintf(&b, "ART-%d;Prod %d;Bazar;in_stock;sí;no-es-precio\n", i, i)
+		case i%103 == 0 && i > 0:
+			fmt.Fprintf(&b, ";Prod %d;Bazar;in_stock;sí;1,00\n", i)
+		default:
+			fmt.Fprintf(&b, "ART-%d;Prod %d;Bazar;low_stock;true;%d.%03d,%02d\n", i, i, 1+i%999, (i*7)%1000, i%100)
+		}
+	}
+	assertSameImport(t, b.String())
 }

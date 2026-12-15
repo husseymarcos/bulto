@@ -526,6 +526,44 @@ func TestResolveAvailable(t *testing.T) {
 	}
 }
 
+func TestResolveAvailablePopulatesLinkRelations(t *testing.T) {
+	s := newLinkSetup(t)
+	ctx := s.ctx()
+
+	open, err := s.svc.Create(ctx, s.fullInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, ok, err := sharelinks.ResolveAvailable(ctx, open.Token)
+	if err != nil || !ok {
+		t.Fatalf("resolve = ok %v, err %v, want available", ok, err)
+	}
+	if resolved.Link.Workspace == nil || resolved.Link.Workspace.ID != s.workspace.ID ||
+		resolved.Link.PriceList == nil || resolved.Link.PriceList.ID != s.list.ID {
+		t.Fatalf("link relations = workspace %v, price list %v, want both loaded", resolved.Link.Workspace, resolved.Link.PriceList)
+	}
+
+	// An expired link resolves to the zero Resolved without loading its
+	// relations.
+	past := time.Now().Add(-time.Hour)
+	expired := models.CatalogLink{
+		WorkspaceID: s.workspace.ID, CreatedByMemberID: s.member.ID, PriceListID: s.list.ID,
+		Token: "expired-relations-token", Title: "Vencido", Scope: models.ScopeFull,
+		Active: true, ExpiresAt: &past,
+	}
+	if err := model.Create(ctx, &expired); err != nil {
+		t.Fatal(err)
+	}
+	resolved, ok, err = sharelinks.ResolveAvailable(ctx, expired.Token)
+	if err != nil || ok {
+		t.Fatalf("expired resolve = ok %v, err %v, want unavailable", ok, err)
+	}
+	if resolved.Link.ID != 0 || resolved.Workspace.ID != 0 || resolved.PriceList.ID != 0 ||
+		resolved.Link.Workspace != nil || resolved.Link.PriceList != nil {
+		t.Fatalf("expired resolve = %+v, want the zero Resolved", resolved)
+	}
+}
+
 func TestEnsureDefaultCreatesOnce(t *testing.T) {
 	s := newLinkSetup(t)
 	first, err := s.svc.EnsureDefault(s.ctx(), s.member.ID, s.list.ID)

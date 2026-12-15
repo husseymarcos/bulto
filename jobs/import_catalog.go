@@ -68,11 +68,7 @@ func (j ImportCatalog) Handle(ctx context.Context) error {
 	if err != nil {
 		return fail(fmt.Sprintf("could not read the uploaded file: %v", err))
 	}
-	raw, err := spreadsheetRows(data, imp.StoragePath)
-	if err != nil {
-		return fail(err.Error())
-	}
-	rows, errs, err := catalog.ParseImportRows(raw)
+	rows, errs, err := parseStoredImport(data, imp.StoragePath)
 	if err != nil {
 		return fail(err.Error())
 	}
@@ -134,20 +130,31 @@ func readStored(ctx context.Context, storagePath string) ([]byte, error) {
 	return data, nil
 }
 
-func spreadsheetRows(data []byte, storagePath string) ([][]string, error) {
+// parseStoredImport parses one stored spreadsheet into import rows. CSV
+// goes through catalog.ParseImportCSV (one pass, no intermediate cells);
+// XLSX keeps the excelize path into ParseImportRows.
+func parseStoredImport(data []byte, storagePath string) ([]catalog.ImportRow, []catalog.RowError, error) {
 	if strings.EqualFold(path.Ext(storagePath), ".xlsx") {
-		f, err := excelize.OpenReader(bytes.NewReader(data))
+		raw, err := spreadsheetRows(data)
 		if err != nil {
-			return nil, fmt.Errorf("could not open the Excel file: %w", err)
+			return nil, nil, err
 		}
-		defer f.Close()
-		sheets := f.GetSheetList()
-		if len(sheets) == 0 {
-			return nil, fmt.Errorf("the Excel file has no sheets")
-		}
-		return f.GetRows(sheets[0])
+		return catalog.ParseImportRows(raw)
 	}
-	return catalog.ReadCSVRows(bytes.NewReader(data))
+	return catalog.ParseImportCSV(data)
+}
+
+func spreadsheetRows(data []byte) ([][]string, error) {
+	f, err := excelize.OpenReader(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("could not open the Excel file: %w", err)
+	}
+	defer f.Close()
+	sheets := f.GetSheetList()
+	if len(sheets) == 0 {
+		return nil, fmt.Errorf("the Excel file has no sheets")
+	}
+	return f.GetRows(sheets[0])
 }
 
 // applyImportChunk applies one bounded chunk of rows in a single

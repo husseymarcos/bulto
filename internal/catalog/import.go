@@ -7,10 +7,13 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
+	"unsafe"
 )
 
 // RowError describes one rejected spreadsheet row. Row is the spreadsheet row
@@ -45,14 +48,14 @@ type ImportRow struct {
 // as three decimal places; money never carries more than two decimal digits.
 // Empty text returns present=false.
 func ParsePriceText(text string) (cents int64, present bool, err error) {
-	s := strings.TrimSpace(text)
+	s := trimSpaceFast(text)
 	if s == "" {
 		return 0, false, nil
 	}
 	if len(s) >= 3 && lowerASCII(s[0]) == 'u' && lowerASCII(s[1]) == 's' && s[2] == '$' {
-		s = strings.TrimSpace(s[3:])
+		s = trimSpaceFast(s[3:])
 	} else if s[0] == '$' {
-		s = strings.TrimSpace(s[1:])
+		s = trimSpaceFast(s[1:])
 	}
 	if s == "" {
 		return 0, false, fmt.Errorf("price %q has no amount", text)
@@ -88,20 +91,32 @@ var (
 // cents, accumulating digits without allocating. Validation order and inner
 // error texts match the previous split-then-parse implementation exactly.
 func priceCents(s string) (int64, error) {
-	lastDot := strings.LastIndexByte(s, '.')
-	lastComma := strings.LastIndexByte(s, ',')
+	// One scan locates both separators; the rightmost one is decimal.
+	lastDot, lastComma := -1, -1
+	dotCount, commaCount := 0, 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '.':
+			lastDot = i
+			dotCount++
+		case ',':
+			lastComma = i
+			commaCount++
+		}
+	}
 	decimal := byte(0)
+	sepCount := 0
 	switch {
 	case lastDot >= 0 && lastComma >= 0:
 		if lastDot > lastComma {
-			decimal = '.'
+			decimal, sepCount = '.', dotCount
 		} else {
-			decimal = ','
+			decimal, sepCount = ',', commaCount
 		}
 	case lastComma >= 0:
-		decimal = ','
+		decimal, sepCount = ',', commaCount
 	case lastDot >= 0:
-		decimal = '.'
+		decimal, sepCount = '.', dotCount
 	}
 	var acc priceAcc
 	if decimal == 0 {
@@ -112,12 +127,6 @@ func priceCents(s string) (int64, error) {
 		acc.add('0')
 		acc.add('0')
 		return acc.result()
-	}
-	sepCount := 0
-	for i := 0; i < len(s); i++ {
-		if s[i] == decimal {
-			sepCount++
-		}
 	}
 	if sepCount > 1 {
 		// Repeated decimal separator: every group must be a thousands group.
@@ -133,21 +142,38 @@ func priceCents(s string) (int64, error) {
 		acc.add('0')
 		return acc.result()
 	}
-	intPart := s[:strings.IndexByte(s, decimal)]
-	tail := s[strings.LastIndexByte(s, decimal)+1:]
+	decimalPos := lastDot
+	if decimal == ',' {
+		decimalPos = lastComma
+	}
+	intPart := s[:decimalPos]
+	tail := s[decimalPos+1:]
 	if intPart == "" || !allDigits(tail) {
 		return 0, errNotNumber
 	}
 	// The other separator, when present, is a thousands separator in the
 	// integer part. A lone separator with three trailing digits and a short
-	// integer part is a thousands group, not three decimal places.
+	// integer part is a thousands group, not three decimal places. Group
+	// validity is recorded during this scan (validGroupsSep semantics for
+	// intPart) but only applied after the too-many-decimals check, exactly
+	// as before.
 	other := otherSep(decimal)
 	otherCount := 0
 	digitLen := 0
+	segLen := 0
+	groupingBad := false
 	for i := 0; i < len(intPart); i++ {
 		c := intPart[i]
 		if c == other {
+			if otherCount == 0 {
+				if segLen == 0 || segLen > 3 {
+					groupingBad = true
+				}
+			} else if segLen != 3 {
+				groupingBad = true
+			}
 			otherCount++
+			segLen = 0
 			continue
 		}
 		if c < '0' || c > '9' {
@@ -155,6 +181,10 @@ func priceCents(s string) (int64, error) {
 		}
 		acc.add(c)
 		digitLen++
+		segLen++
+	}
+	if otherCount > 0 && segLen != 3 {
+		groupingBad = true
 	}
 	if digitLen == 0 {
 		return 0, errInvalidGrouping
@@ -168,7 +198,7 @@ func priceCents(s string) (int64, error) {
 	if len(tail) > 2 {
 		return 0, errTooManyDecimals
 	}
-	if otherCount > 0 && !validGroupsSep(intPart, other) {
+	if groupingBad {
 		return 0, errInvalidGrouping
 	}
 	acc.addString(tail)
@@ -273,21 +303,9 @@ func ParseImportRows(all [][]string) ([]ImportRow, []RowError, error) {
 	if headerAt < 0 {
 		return nil, nil, fmt.Errorf("the file has no header row")
 	}
-	columns := importColumnIdx{
-		sku: -1, name: -1, description: -1, category: -1, stockStatus: -1,
-		active: -1, tierLabel: -1, unitsPerPack: -1, minPacks: -1, price: -1,
-	}
-	for i, cell := range all[headerAt] {
-		key := strings.ToLower(strings.TrimSpace(cell))
-		if field, ok := importColumns[key]; ok {
-			columns.set(field, i)
-		}
-	}
-	if columns.sku < 0 {
-		return nil, nil, fmt.Errorf("missing required column %q", "sku")
-	}
-	if columns.name < 0 {
-		return nil, nil, fmt.Errorf("missing required column %q", "name")
+	columns, err := importColumnsFor(all[headerAt])
+	if err != nil {
+		return nil, nil, err
 	}
 	available := len(all) - headerAt - 1
 	hint := min(available, 1<<18)
@@ -310,6 +328,28 @@ func ParseImportRows(all [][]string) ([]ImportRow, []RowError, error) {
 		rows = nil
 	}
 	return rows, errs, nil
+}
+
+// importColumnsFor maps a header row to column indexes. A missing required
+// column is fatal, matching ParseImportRows.
+func importColumnsFor(header []string) (importColumnIdx, error) {
+	columns := importColumnIdx{
+		sku: -1, name: -1, description: -1, category: -1, stockStatus: -1,
+		active: -1, tierLabel: -1, unitsPerPack: -1, minPacks: -1, price: -1,
+	}
+	for i, cell := range header {
+		key := strings.ToLower(strings.TrimSpace(cell))
+		if field, ok := importColumns[key]; ok {
+			columns.set(field, i)
+		}
+	}
+	if columns.sku < 0 {
+		return columns, fmt.Errorf("missing required column %q", "sku")
+	}
+	if columns.name < 0 {
+		return columns, fmt.Errorf("missing required column %q", "name")
+	}
+	return columns, nil
 }
 
 // importArenas backs every pointer field of the parsed rows with one
@@ -396,11 +436,23 @@ func (c *importColumnIdx) set(field string, idx int) {
 	}
 }
 
+// trimSpaceFast is strings.TrimSpace with an identity fast path: when both
+// ends are ASCII graphic bytes, no Unicode space can be trimmed.
+func trimSpaceFast(s string) string {
+	if s == "" {
+		return s
+	}
+	if b0, b1 := s[0], s[len(s)-1]; b0 > ' ' && b0 < 0x7f && b1 > ' ' && b1 < 0x7f {
+		return s
+	}
+	return strings.TrimSpace(s)
+}
+
 func cellAt(cells []string, idx int) string {
 	if idx < 0 || idx >= len(cells) {
 		return ""
 	}
-	return strings.TrimSpace(cells[idx])
+	return trimSpaceFast(cells[idx])
 }
 
 func parseImportRow(cells []string, columns importColumnIdx, arenas *importArenas, rowNumber int64) (ImportRow, *RowError) {
@@ -469,13 +521,19 @@ func matchStockStatus(v string) (string, bool) {
 		}
 		return "", false
 	}
-	switch {
-	case equalLowerASCII(v, "in_stock"):
-		return "in_stock", true
-	case equalLowerASCII(v, "low_stock"):
-		return "low_stock", true
-	case equalLowerASCII(v, "out_of_stock"):
-		return "out_of_stock", true
+	switch len(v) {
+	case 8:
+		if equalLowerASCII(v, "in_stock") {
+			return "in_stock", true
+		}
+	case 9:
+		if equalLowerASCII(v, "low_stock") {
+			return "low_stock", true
+		}
+	case 12:
+		if equalLowerASCII(v, "out_of_stock") {
+			return "out_of_stock", true
+		}
 	}
 	return "", false
 }
@@ -502,13 +560,35 @@ func equalLowerASCII(s, lower string) bool {
 }
 
 func parseActive(v string) (bool, error) {
-	s := strings.TrimSpace(v)
+	s := trimSpaceFast(v)
 	if isASCII(s) {
-		switch {
-		case equalLowerASCII(s, "true"), s == "1", equalLowerASCII(s, "si"), equalLowerASCII(s, "yes"):
-			return true, nil
-		case equalLowerASCII(s, "false"), s == "0", equalLowerASCII(s, "no"):
-			return false, nil
+		switch len(s) {
+		case 1:
+			if s == "1" {
+				return true, nil
+			}
+			if s == "0" {
+				return false, nil
+			}
+		case 2:
+			if equalLowerASCII(s, "si") {
+				return true, nil
+			}
+			if equalLowerASCII(s, "no") {
+				return false, nil
+			}
+		case 3:
+			if equalLowerASCII(s, "yes") {
+				return true, nil
+			}
+		case 4:
+			if equalLowerASCII(s, "true") {
+				return true, nil
+			}
+		case 5:
+			if equalLowerASCII(s, "false") {
+				return false, nil
+			}
 		}
 		return false, fmt.Errorf("active %q must be true or false", v)
 	}
@@ -553,6 +633,233 @@ func hasNonSpace(s string) bool {
 		}
 	}
 	return false
+}
+
+// csvParallelThreshold is the unquoted-CSV remainder size (after the header
+// line) at or above which ParseImportCSV splits parsing across workers.
+// A var so tests can lower it to exercise the parallel path on small inputs.
+var csvParallelThreshold = 1 << 20
+
+var csvNewline = []byte{'\n'}
+
+// ParseImportCSV parses CSV bytes straight into import rows, with the same
+// output and errors as ReadCSVRows followed by ParseImportRows. Data with
+// any quote character falls back to that exact pipeline (encoding/csv), so
+// quoted fields keep their semantics; unquoted data — the common Excel
+// export shape — splits in one pass without materializing every cell, and
+// large inputs parse in parallel line ranges merged in file order, so the
+// result is identical for any worker count. data must not be mutated
+// afterwards: returned strings reference it.
+func ParseImportCSV(data []byte) ([]ImportRow, []RowError, error) {
+	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
+	delim := byte(',')
+	if first, _, _ := bytes.Cut(data, []byte("\n")); bytes.Count(first, []byte(";")) > bytes.Count(first, []byte(",")) {
+		delim = ';'
+	}
+	if bytes.IndexByte(data, '"') >= 0 {
+		raw, err := ReadCSVRows(bytes.NewReader(data))
+		if err != nil {
+			return nil, nil, err
+		}
+		return ParseImportRows(raw)
+	}
+	if len(data) == 0 {
+		return nil, nil, fmt.Errorf("the file is empty")
+	}
+	// Zero-copy view: fields are substrings of data (never mutated here).
+	text := unsafe.String(unsafe.SliceData(data), len(data))
+	// Phase 1: find the header row (first record with a non-space cell).
+	var columns importColumnIdx
+	recordsSeen := 0
+	dataStart := -1
+	fields := make([]string, 0, 16)
+	for pos := 0; pos < len(data) && dataStart < 0; {
+		lineEnd, next := csvLineBounds(data, pos, len(data))
+		if lineEnd == pos {
+			pos = next
+			continue
+		}
+		recordsSeen++
+		fields = splitCSVLine(data, text, delim, pos, lineEnd, fields[:0])
+		if !anyNonEmpty(fields) {
+			pos = next
+			continue
+		}
+		cols, err := importColumnsFor(fields)
+		if err != nil {
+			return nil, nil, err
+		}
+		columns = cols
+		dataStart = next
+	}
+	if dataStart < 0 {
+		if recordsSeen == 0 {
+			return nil, nil, fmt.Errorf("the file is empty")
+		}
+		return nil, nil, fmt.Errorf("the file has no header row")
+	}
+	headerRecords := int64(recordsSeen)
+	// Phase 2: parse the data lines, in one range or parallel ranges.
+	starts := csvRangeStarts(data, dataStart)
+	if len(starts) == 1 {
+		rows, errs, _ := parseImportCSVRange(data, text, delim, columns, dataStart, len(data))
+		offsetImportRows(rows, errs, headerRecords)
+		if len(rows) == 0 {
+			rows = nil
+		}
+		return rows, errs, nil
+	}
+	type rangeResult struct {
+		rows    []ImportRow
+		errs    []RowError
+		records int64
+	}
+	results := make([]rangeResult, len(starts))
+	var wg sync.WaitGroup
+	for i, start := range starts {
+		end := len(data)
+		if i+1 < len(starts) {
+			end = starts[i+1]
+		}
+		wg.Add(1)
+		go func(i, start, end int) {
+			defer wg.Done()
+			rows, errs, records := parseImportCSVRange(data, text, delim, columns, start, end)
+			results[i] = rangeResult{rows, errs, records}
+		}(i, start, end)
+	}
+	wg.Wait()
+	totalRows, totalErrs := 0, 0
+	for _, r := range results {
+		totalRows += len(r.rows)
+		totalErrs += len(r.errs)
+	}
+	rows := make([]ImportRow, 0, totalRows)
+	var errs []RowError
+	if totalErrs > 0 {
+		errs = make([]RowError, 0, totalErrs)
+	}
+	base := headerRecords
+	for _, r := range results {
+		offsetImportRows(r.rows, r.errs, base)
+		rows = append(rows, r.rows...)
+		errs = append(errs, r.errs...)
+		base += r.records
+	}
+	if len(rows) == 0 {
+		rows = nil
+	}
+	return rows, errs, nil
+}
+
+// offsetImportRows shifts locally numbered rows/errors to file row numbers.
+func offsetImportRows(rows []ImportRow, errs []RowError, base int64) {
+	if base == 0 {
+		return
+	}
+	for i := range rows {
+		rows[i].Row += base
+	}
+	for i := range errs {
+		errs[i].Row += base
+	}
+}
+
+// csvLineBounds returns the end (excluding '\n', and a preceding '\r') and
+// the next line start for the line beginning at pos, bounded by end.
+func csvLineBounds(data []byte, pos, end int) (lineEnd, next int) {
+	lineEnd, next = end, end
+	if nl := bytes.IndexByte(data[pos:end], '\n'); nl >= 0 {
+		lineEnd = pos + nl
+		next = lineEnd + 1
+	}
+	if lineEnd > pos && data[lineEnd-1] == '\r' {
+		lineEnd--
+	}
+	return lineEnd, next
+}
+
+// splitCSVLine fills fields with the line's fields (leading spaces trimmed),
+// reusing the caller's buffer.
+func splitCSVLine(data []byte, text string, delim byte, start, lineEnd int, fields []string) []string {
+	for {
+		end := lineEnd
+		if i := bytes.IndexByte(data[start:lineEnd], delim); i >= 0 {
+			end = start + i
+		}
+		fs := start
+		if fs >= end || data[fs] <= ' ' || data[fs] >= 0x80 {
+			fs = trimLeadingSpace(data, start, end)
+		}
+		fields = append(fields, text[fs:end])
+		if end == lineEnd {
+			return fields
+		}
+		start = end + 1
+	}
+}
+
+// csvRangeStarts returns line-aligned range starts partitioning
+// data[start:] into at most GOMAXPROCS (capped at 8) roughly equal ranges,
+// or a single start when the remainder is small.
+func csvRangeStarts(data []byte, start int) []int {
+	remaining := len(data) - start
+	workers := runtime.GOMAXPROCS(0)
+	if workers > 8 {
+		workers = 8
+	}
+	if remaining < csvParallelThreshold || workers <= 1 {
+		return []int{start}
+	}
+	target := remaining / workers
+	starts := []int{start}
+	for i := 1; i < workers; i++ {
+		at := start + i*target
+		if at >= len(data) {
+			break
+		}
+		nl := bytes.IndexByte(data[at:], '\n')
+		if nl < 0 {
+			break
+		}
+		if b := at + nl + 1; b > starts[len(starts)-1] && b < len(data) {
+			starts = append(starts, b)
+		}
+	}
+	return starts
+}
+
+// parseImportCSVRange parses data lines in [start, end) into import rows
+// numbered locally from 1; the caller offsets them to file row numbers.
+// It also returns the range's record count (non-blank lines).
+func parseImportCSVRange(data []byte, text string, delim byte, columns importColumnIdx, start, end int) ([]ImportRow, []RowError, int64) {
+	hint := min(bytes.Count(data[start:end], csvNewline)+1, 1<<18)
+	rows := make([]ImportRow, 0, hint)
+	arenas := newImportArenas(hint)
+	var errs []RowError
+	var records int64
+	fields := make([]string, 0, 16)
+	for pos := start; pos < end; {
+		lineEnd, next := csvLineBounds(data, pos, end)
+		if lineEnd == pos {
+			pos = next
+			continue
+		}
+		records++
+		fields = splitCSVLine(data, text, delim, pos, lineEnd, fields[:0])
+		if !anyNonEmpty(fields) {
+			pos = next
+			continue
+		}
+		parsed, rowErr := parseImportRow(fields, columns, &arenas, records)
+		if rowErr != nil {
+			errs = append(errs, *rowErr)
+		} else {
+			rows = append(rows, parsed)
+		}
+		pos = next
+	}
+	return rows, errs, records
 }
 
 // ReadCSVRows reads a CSV file, sniffing a semicolon delimiter from the

@@ -1,6 +1,27 @@
 package catalog
 
-import "fmt"
+import (
+	"fmt"
+	"math"
+	"math/bits"
+)
+
+// mulChecked is mulCents without the division: same contract (any
+// negative operand or a product past MaxInt64 is ErrOverflow), but the
+// overflow check is a widening multiply instead of MaxInt64/b.
+func mulChecked(a, b int64) (int64, error) {
+	if a == 0 || b == 0 {
+		return 0, nil
+	}
+	if a < 0 || b < 0 {
+		return 0, ErrOverflow
+	}
+	hi, lo := bits.Mul64(uint64(a), uint64(b))
+	if hi != 0 || lo > math.MaxInt64 {
+		return 0, ErrOverflow
+	}
+	return int64(lo), nil
+}
 
 // Line is one product/tier entry in a buyer's quote cart.
 type Line struct {
@@ -18,7 +39,7 @@ func (l Line) Subtotal() (Price, error) {
 	if l.Price.Hidden {
 		return l.Price, nil
 	}
-	cents, err := mulCents(l.Price.UnitPrice.Cents, l.Units())
+	cents, err := mulChecked(l.Price.UnitPrice.Cents, l.Units())
 	if err != nil {
 		return Price{}, fmt.Errorf("%s: %w", l.SKU, err)
 	}
@@ -32,8 +53,10 @@ type Quote struct {
 }
 
 func NewQuote(pl PriceList) (*Quote, error) {
-	if _, err := ParseCurrency(string(pl.Currency)); err != nil {
-		return nil, err
+	if pl.Currency != USD && pl.Currency != ARS {
+		if _, err := ParseCurrency(string(pl.Currency)); err != nil {
+			return nil, err
+		}
 	}
 	return &Quote{PriceList: pl}, nil
 }
@@ -43,17 +66,20 @@ func (q *Quote) Add(sku, name string, tier Tier, packs int64) (Line, error) {
 	if err := tier.CheckPacks(packs); err != nil {
 		return Line{}, fmt.Errorf("%s: %w", sku, err)
 	}
-	if _, err := mulCents(packs, tier.UnitsPerPack); err != nil {
+	units, err := mulChecked(packs, tier.UnitsPerPack)
+	if err != nil {
 		return Line{}, fmt.Errorf("%s: %w", sku, err)
 	}
 	price, err := q.PriceList.Lookup(tier.ID)
 	if err != nil {
 		return Line{}, fmt.Errorf("%s: %w", sku, err)
 	}
-	line := Line{SKU: sku, ProductName: name, Tier: tier, Packs: packs, Price: price}
-	if _, err := line.Subtotal(); err != nil {
-		return Line{}, err
+	if !price.Hidden {
+		if _, err := mulChecked(price.UnitPrice.Cents, units); err != nil {
+			return Line{}, fmt.Errorf("%s: %w", sku, err)
+		}
 	}
+	line := Line{SKU: sku, ProductName: name, Tier: tier, Packs: packs, Price: price}
 	q.Lines = append(q.Lines, line)
 	return line, nil
 }

@@ -114,20 +114,30 @@ function clearStoredCart(token: string) {
 }
 
 function cheapest(product: Product): Tier | null {
-    return product.tiers
-        .filter(priced)
-        .reduce<Tier | null>(
-            (best, tier) => (best && cents(best.unit_price_cents) <= cents(tier.unit_price_cents) ? best : tier),
-            null,
-        );
+    let best: Tier | null = null;
+    let bestCents = 0n;
+    for (const tier of product.tiers) {
+        if (!priced(tier)) continue;
+        const tierCents = cents(tier.unit_price_cents);
+        if (best === null || tierCents < bestCents) {
+            best = tier;
+            bestCents = tierCents;
+        }
+    }
+    return best;
 }
 
-/** Percent saved per unit against the product's smallest presentation, whatever its display order. */
-function savings(product: Product, tier: Tier): number {
-    const base = product.tiers.reduce<Tier | undefined>(
-        (small, t) => (small && small.units_per_pack <= t.units_per_pack ? small : t),
-        undefined,
-    );
+/** The product's smallest presentation, whatever its display order. */
+function smallestTier(product: Product): Tier | undefined {
+    let small: Tier | undefined;
+    for (const tier of product.tiers) {
+        if (!small || tier.units_per_pack < small.units_per_pack) small = tier;
+    }
+    return small;
+}
+
+/** Percent saved per unit against the product's smallest presentation. */
+function savings(base: Tier | undefined, tier: Tier): number {
     if (!base || base === tier || !priced(base) || !priced(tier)) return 0;
     const baseCents = cents(base.unit_price_cents);
     if (baseCents <= 0n) return 0;
@@ -162,14 +172,28 @@ export default function Show({
     const [cartOpen, setCartOpen] = useState(false);
     const [receipt, setReceipt] = useState<Receipt | null>(null);
 
+    // Per-product derived data, computed once per catalog instead of on every
+    // keystroke/render: normalized search text, tier labels, cheapest price.
+    const searchIndex = useMemo(() => {
+        const index = new Map<number, { haystack: string; tierLabels: string[]; bestPrice: string | number | null }>();
+        for (const product of all) {
+            index.set(product.id, {
+                haystack: normalize(`${product.sku} ${product.name}`),
+                tierLabels: product.tiers.map((tier) => tier.label),
+                bestPrice: cheapest(product)?.unit_price_cents ?? null,
+            });
+        }
+        return index;
+    }, [all]);
+
     const visible = useMemo(() => {
         const needle = normalize(query.trim());
         return all.filter((product) => {
             if (categoryID !== 0 && product.category_id !== categoryID) return false;
             if (needle === '') return true;
-            return normalize(`${product.sku} ${product.name}`).includes(needle);
+            return searchIndex.get(product.id)?.haystack.includes(needle) ?? false;
         });
-    }, [all, categoryID, query]);
+    }, [all, categoryID, query, searchIndex]);
 
     const categoryCounts = useMemo(() => {
         const counts = new Map<number, number>();
@@ -213,10 +237,18 @@ export default function Show({
 
     const packsIn = (product: Product) => product.tiers.reduce((sum, tier) => sum + (cart[tier.id] ?? 0), 0);
 
-    const openProduct = (product: Product) => {
+    const openProduct = useCallback((product: Product) => {
         setSelected(product);
         setProductOpen(true);
-    };
+    }, []);
+    // Stable per-product handlers so memoized cards can bail out on re-renders.
+    const selectHandlers = useMemo(() => {
+        const handlers = new Map<number, () => void>();
+        for (const product of all) {
+            handlers.set(product.id, () => openProduct(product));
+        }
+        return handlers;
+    }, [all, openProduct]);
     const closeProduct = useCallback(() => setProductOpen(false), []);
     const closeCart = useCallback(() => setCartOpen(false), []);
 
@@ -285,6 +317,7 @@ export default function Show({
         .slice(0, 2)
         .map((word) => word[0]?.toUpperCase())
         .join('');
+    const selectedBase = selected ? smallestTier(selected) : undefined;
 
     return (
         <div className="min-h-dvh bg-neutral-950 pb-28 text-neutral-100" lang="es-AR">
@@ -425,18 +458,18 @@ export default function Show({
                         ) : (
                             <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
                                 {visible.map((product) => {
-                                    const best = cheapest(product);
+                                    const derived = searchIndex.get(product.id);
                                     return (
                                         <li key={product.id} data-product-id={product.id}>
                                             <BuyerProductCard
                                                 name={product.name}
                                                 stockStatus={product.stock_status}
                                                 thumbUrl={product.thumb_url}
-                                                tierLabels={product.tiers.map((tier) => tier.label)}
-                                                priceCents={best?.unit_price_cents ?? null}
+                                                tierLabels={derived?.tierLabels ?? []}
+                                                priceCents={derived?.bestPrice ?? null}
                                                 currency={currency}
                                                 inCart={packsIn(product)}
-                                                onSelect={() => openProduct(product)}
+                                                onSelect={selectHandlers.get(product.id)}
                                             />
                                         </li>
                                     );
@@ -474,7 +507,7 @@ export default function Show({
                             </div>
                             <ul className="grid gap-2">
                                 {selected.tiers.map((tier) => {
-                                    const off = savings(selected, tier);
+                                    const off = savings(selectedBase, tier);
                                     return (
                                         <li key={tier.id} className="gloss flex items-center gap-3 rounded-xl p-3">
                                             <div className="min-w-0 flex-1">

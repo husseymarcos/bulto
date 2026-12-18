@@ -1,9 +1,13 @@
 package quotes
 
 import (
+	"cmp"
+	"slices"
+
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
+	"go.laravel.com/pagination"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -76,12 +80,18 @@ func Index(r *web.Request) *web.Response {
 			counts.Closed = n
 		}
 	}
-	query := access.Quotes()
-	if filters.Status != "" {
-		query = query.WhereEq("status", filters.Status)
+	page := r.Page(30)
+	var quotes *pagination.SimplePaginator[models.QuoteRequest]
+	if filters.Status == "" && access.IsAdmin() {
+		quotes, err = adminPage(r, access, page)
+	} else {
+		query := access.Quotes()
+		if filters.Status != "" {
+			query = query.WhereEq("status", filters.Status)
+		}
+		quotes, err = query.With("catalog_link", "rep_member.user").
+			OrderByDesc("created_at").OrderByDesc("id").SimplePaginate(r, page)
 	}
-	quotes, err := query.With("catalog_link", "rep_member.user").
-		OrderByDesc("created_at").OrderByDesc("id").SimplePaginate(r, r.Page(30))
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -111,4 +121,43 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	return web.Back().With("status", "Pedido actualizado.")
+}
+
+// adminPage loads one unfiltered inbox page for an admin. Ordering the
+// whole workspace by created_at in SQL cannot use the
+// (workspace_id, status, created_at) index — status is not pinned — so
+// the database sorts every quote row before applying the page limit.
+// Pinning one status at a time lets that index walk newest-first and
+// stop after offset+page+1 rows however many quotes the workspace
+// holds; merging the three streams in Go restores the exact
+// created_at/id order a single query would produce. Filtered and rep
+// listings keep the single-query path: the status filter pins the same
+// index, and a rep's scope pins (workspace_id, rep_member_id,
+// created_at) instead.
+func adminPage(r *web.Request, access admin.Access, page pagination.Page) (*pagination.SimplePaginator[models.QuoteRequest], error) {
+	limit := page.Offset() + max(page.Size, 1) + 1
+	merged := []models.QuoteRequest{}
+	for _, status := range statuses {
+		rows, err := access.Quotes().WhereEq("status", status).
+			With("catalog_link", "rep_member.user").
+			OrderByDesc("created_at").OrderByDesc("id").Limit(limit).Get(r)
+		if err != nil {
+			return nil, err
+		}
+		merged = append(merged, rows...)
+	}
+	slices.SortFunc(merged, func(a, b models.QuoteRequest) int {
+		if c := b.CreatedAt.Compare(a.CreatedAt); c != 0 {
+			return c
+		}
+		return cmp.Compare(b.ID, a.ID)
+	})
+	if offset := page.Offset(); offset > 0 {
+		if offset >= len(merged) {
+			merged = []models.QuoteRequest{}
+		} else {
+			merged = merged[offset:]
+		}
+	}
+	return pagination.NewSimple(merged, page), nil
 }

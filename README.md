@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="public/icon-512.png" alt="Bulto" width="160" />
+  <img src="resources/images/bulto-mark.svg" alt="Bulto" width="160" />
 </p>
 
 <h1 align="center">Bulto</h1>

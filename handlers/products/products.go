@@ -8,7 +8,6 @@ import (
 
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
-	"go.laravel.com/queue"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -16,7 +15,6 @@ import (
 	"app/catalogwrite"
 	"app/handlers/admin"
 	"app/httperr"
-	"app/jobs"
 	"app/models"
 	"app/productimages"
 )
@@ -133,22 +131,16 @@ func Destroy(r *web.Request) *web.Response {
 	}
 	workspace := access.Workspace
 	svc := productimages.New(workspace.ID)
-	var photos []models.ProductImage
 	err = access.Write(r, func(r *web.Request) error {
 		product, err := admin.ScopedRoute[models.Product](access, r, "product")
 		if err != nil {
 			return err
 		}
-		photos, err = svc.Images(r, product.ID)
-		if err != nil {
-			return err
-		}
-		return model.Delete(r, &product)
+		return svc.RemoveProduct(r, product)
 	})
 	if err != nil {
 		return web.Fail(err)
 	}
-	svc.DeleteFiles(r, photos)
 	return web.RedirectRoute("admin.products.index", "workspace", workspace.ID).With("status", "Producto eliminado.")
 }
 
@@ -177,7 +169,6 @@ func save(r *web.Request, creating bool) *web.Response {
 	}
 	workspace := access.Workspace
 	svc := productimages.New(workspace.ID)
-	var attached models.ProductImage
 	err = access.Write(r, func(r *web.Request) error {
 		product := models.Product{WorkspaceID: workspace.ID}
 		if !creating {
@@ -196,25 +187,14 @@ func save(r *web.Request, creating bool) *web.Response {
 			return err
 		}
 		if creating && form.Image != nil {
-			attached, err = svc.Attach(r, saved, form.Image)
-			if err != nil {
+			if _, err := svc.Attach(r, saved, form.Image); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
 	if err != nil {
-		// A rolled-back transaction leaves no product or photo row;
-		// remove the stored upload too when Attach recorded one.
-		svc.DeleteFiles(r, []models.ProductImage{attached})
 		return web.Fail(err)
-	}
-	if attached.ID != 0 {
-		if _, err := queue.Dispatch(r, jobs.OptimizeProductImage{
-			WorkspaceID: workspace.ID, ProductImageID: attached.ID,
-		}); err != nil {
-			return web.Fail(err)
-		}
 	}
 	return web.RedirectRoute("admin.products.index", "workspace", workspace.ID).With("status", "Producto guardado.")
 }

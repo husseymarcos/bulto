@@ -15,8 +15,8 @@ import (
 	"go.laravel.com/webtest"
 
 	"app/database/factories"
-	"app/jobs"
 	"app/models"
+	"app/productimages"
 	"app/tests"
 )
 
@@ -387,11 +387,11 @@ func TestAdminCreatesProductWithOptionalImage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("image on created product: %v", err)
 	}
-	pushed := queued.Pushed[jobs.OptimizeProductImage]()
+	pushed := queued.Pushed[productimages.OptimizeProductImage]()
 	if len(pushed) != 1 {
 		t.Fatalf("pushed %d optimize jobs, want 1", len(pushed))
 	}
-	client.Attempt(jobs.OptimizeProductImage{
+	client.Attempt(productimages.OptimizeProductImage{
 		WorkspaceID: workspace.ID, ProductImageID: pushed[0].Job.ProductImageID,
 	}).AssertSucceeded()
 	thumb, err := model.Find[models.ProductImage](ctx, image.ID)

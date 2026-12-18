@@ -3,7 +3,6 @@ package quotes
 import (
 	"errors"
 	"fmt"
-	"net/http"
 	"strings"
 
 	"go.laravel.com/inertia"
@@ -11,11 +10,9 @@ import (
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/buyervisit"
 	"app/httperr"
-	"app/intent"
 	"app/offers"
-	"app/quoting"
-	"app/sharelinks"
 )
 
 type quoteForm struct {
@@ -50,17 +47,12 @@ func (l *quoteLine) Rules() validation.Rules {
 // owner, priced on the server from the link's price list, and builds the
 // wa.me URL that opens the order message in the rep's WhatsApp chat.
 func Store(r *web.Request) *web.Response {
-	resolved, ok, err := sharelinks.ResolveAvailable(r, r.PathValue("token"))
+	visit, err := buyervisit.Resolve(r, r.PathValue("token"))
 	if err != nil {
-		return web.Fail(err)
+		return buyervisit.Fail(err)
 	}
-	if !ok {
-		return web.Abort(http.StatusNotFound)
-	}
-	link, workspace, priceList := resolved.Link, resolved.Workspace, resolved.PriceList
-	buyer := intent.BuyerFromRequest(r, link)
-	if !buyer.Unlocked {
-		return web.Abort(http.StatusForbidden)
+	if err := visit.RequireUnlocked(); err != nil {
+		return buyervisit.Fail(err)
 	}
 	form, err := r.Validate[quoteForm]()
 	if err != nil {
@@ -78,14 +70,14 @@ func Store(r *web.Request) *web.Response {
 	for _, item := range form.Items {
 		lines = append(lines, offers.Line{TierID: item.TierID, Packs: item.Packs})
 	}
-	saved, err := quoting.New(link, workspace, priceList).Place(r, offers.New(link, priceList), buyer, quoting.Input{
+	saved, err := visit.PlaceQuote(r, buyervisit.QuoteInput{
 		BuyerName: buyerName, BuyerPhone: buyerPhone, BuyerNote: form.BuyerNote, Lines: lines,
 	})
 	if err != nil {
-		return web.Fail(quoteFieldError(err))
+		return buyervisit.Fail(quoteFieldError(err))
 	}
 	inertia.Flash(r, "quote", saved)
-	return web.RedirectRoute("catalog.show", "token", link.Token)
+	return web.RedirectRoute("catalog.show", "token", visit.Link.Token)
 }
 
 // quoteFieldError maps an offers pricing failure onto the form field the

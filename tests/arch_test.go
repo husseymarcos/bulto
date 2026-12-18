@@ -93,7 +93,7 @@ func TestNoFloatMoneyInDomainPackages(t *testing.T) {
 	dirs := []string{
 		filepath.Join(root, "internal", "catalog"),
 		filepath.Join(root, "models"),
-		filepath.Join(root, "quoting"),
+		filepath.Join(root, "buyervisit"),
 		filepath.Join(root, "offers"),
 		filepath.Join(root, "catalogwrite"),
 	}

@@ -25,6 +25,7 @@ var (
 	ErrPriceListNotFound = errors.New("catalogwrite: price list not found in this workspace")
 	ErrTierNotFound      = errors.New("catalogwrite: packaging tier not found in this workspace")
 	ErrNegativePrice     = errors.New("catalogwrite: price must not be negative")
+	ErrPriceTooLarge     = errors.New("catalogwrite: price over maximum")
 	ErrTierNotOnProduct  = errors.New("catalogwrite: tier does not belong to this product")
 )
 

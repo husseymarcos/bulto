@@ -96,6 +96,7 @@ func TestNoFloatMoneyInDomainPackages(t *testing.T) {
 		filepath.Join(root, "quoting"),
 		filepath.Join(root, "offers"),
 		filepath.Join(root, "catalogwrite"),
+		filepath.Join(root, "pricelists"),
 	}
 
 	for _, dir := range dirs {

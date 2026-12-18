@@ -2,7 +2,6 @@ package feature_test
 
 import (
 	"fmt"
-	"math"
 	"net/url"
 	"strconv"
 	"strings"
@@ -143,6 +142,10 @@ func TestAdminCategoryIndexCountsProductsPerCategory(t *testing.T) {
 		AssertPropMissing("categories.3")
 }
 
+// The default switch, currency lock, delete guard, register counts,
+// and price rules are covered through the pricelists module's own
+// tests; this keeps only the HTTP smoke: redirects, props, and the
+// form-field mapping of the module's rule failures.
 func TestAdminManagesPriceListsAndExactTierPrices(t *testing.T) {
 	client, workspace, base := adminCatalog(t)
 	ctx := client.Context()
@@ -167,27 +170,20 @@ func TestAdminManagesPriceListsAndExactTierPrices(t *testing.T) {
 	prop := fmt.Sprintf("prices.%d.0.unit_price_cents", tier.ProductID)
 	client.Get(lists).AssertInertia("Admin/PriceLists")
 	client.Get(listURL+"/edit").AssertInertia("Admin/PriceLists").AssertProp("list.currency", "USD")
-	client.From(pricesURL).PutJSON(priceURL, map[string]any{"unit_price_cents": strconv.FormatInt(math.MaxInt64, 10)}).
-		AssertRedirectBack()
-	client.Get(pricesURL).AssertInertia("Admin/Prices").AssertProp(prop, strconv.FormatInt(math.MaxInt64, 10))
+	client.From(pricesURL).PutJSON(priceURL, map[string]any{"unit_price_cents": "500"}).AssertRedirectBack()
+	client.Get(pricesURL).AssertInertia("Admin/Prices").AssertProp(prop, "500")
+	client.PutJSON(priceURL, map[string]any{"unit_price_cents": "1000000000001"}).AssertUnprocessable().AssertInvalid("unit_price_cents")
+	client.PutJSON(priceURL, map[string]any{}).AssertUnprocessable().AssertInvalid("unit_price")
 	link := client.Create(factories.CatalogLink.Recycle(workspace), func(link *models.CatalogLink) {
 		link.PriceListID = list.ID
 	})
 	client.Get(lists).AssertInertia("Admin/PriceLists").
 		AssertProp("lists.0.priced_products_count", 0).AssertProp("lists.0.links_count", 0).
 		AssertProp("lists.1.priced_products_count", 1).AssertProp("lists.1.links_count", 1)
-	client.PutJSON(priceURL, map[string]any{"unit_price_cents": "9223372036854775808"}).AssertUnprocessable().AssertInvalid("unit_price_cents")
-	client.PutJSON(priceURL, map[string]any{"unit_price_cents": "-1"}).AssertUnprocessable().AssertInvalid("unit_price_cents")
-	client.PutJSON(priceURL, map[string]any{}).AssertUnprocessable().AssertInvalid("unit_price")
+	client.DeleteJSON(listURL).AssertUnprocessable().AssertInvalid("delete")
 
-	form["name"], form["show_prices"], form["is_default"] = "Sin precios", false, false
-	client.PutJSON(listURL, form).AssertRedirect(pricesURL)
-	client.Get(pricesURL).AssertInertia("Admin/Prices").AssertProp("list.show_prices", false).
-		AssertProp("list.is_default", false).AssertProp(prop, strconv.FormatInt(math.MaxInt64, 10))
 	form["currency"] = "ARS"
 	client.PutJSON(listURL, form).AssertUnprocessable().AssertInvalid("currency")
-	client.From(pricesURL).PutJSON(priceURL, map[string]any{"unit_price_cents": "0"}).AssertRedirectBack()
-	client.Get(pricesURL).AssertInertia("Admin/Prices").AssertProp(prop, "0")
 	client.From(pricesURL).PutJSON(priceURL, map[string]any{"unit_price_cents": nil}).AssertRedirectBack()
 	client.Get(pricesURL).AssertInertia("Admin/Prices").AssertProp(prop, nil)
 	client.PutJSON(listURL, form).AssertRedirect(pricesURL)
@@ -225,14 +221,12 @@ func TestAdminPricesAcceptMajorUnitsAndFirstPhoto(t *testing.T) {
 	priceURL := fmt.Sprintf("%s/%d", pricesURL, tier.ID)
 	prop := fmt.Sprintf("prices.%d.0.unit_price_cents", product.ID)
 
-	client.From(pricesURL).PutJSON(priceURL, map[string]any{"unit_price": "266,80"}).AssertRedirectBack()
-	client.From(pricesURL).PutJSON(priceURL, map[string]any{"unit_price": "1.234,56"}).AssertRedirectBack()
 	client.From(pricesURL).PutJSON(priceURL, map[string]any{"unit_price": "$ 850"}).AssertRedirectBack()
 	client.Get(pricesURL).AssertInertia("Admin/Prices").AssertProp(prop, "85000").
 		AssertProp(fmt.Sprintf("photos.%d", product.ID), photoURL)
 	client.From(pricesURL).PutJSON(priceURL, map[string]any{"unit_price": "1.23,45"}).
 		AssertUnprocessable().AssertInvalid("unit_price")
-	client.From(pricesURL).PutJSON(priceURL, map[string]any{"unit_price": "-3,50"}).
+	client.From(pricesURL).PutJSON(priceURL, map[string]any{"unit_price": "10.000.000.000,01"}).
 		AssertUnprocessable().AssertInvalid("unit_price")
 	client.Get(pricesURL).AssertProp(prop, "85000")
 	client.From(pricesURL).PutJSON(priceURL, map[string]any{"unit_price_cents": "500"}).AssertRedirectBack()

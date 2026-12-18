@@ -1,10 +1,5 @@
 import type { BarItem, DailyPoint } from '../components/AnalyticsCharts';
 
-// Elyx adapters for the Admin/Analytics charts in components/AnalyticsCharts.tsx.
-// They make the chart data a designer can't type into the inspector: a day-by-day
-// series for TrendChart and ranked rows for ComparisonBars.
-
-/** Numbers from 0 to 1 that look random, and are the same for the same seed. */
 function randomFrom(seed: number) {
     let state = Math.imul(Math.round(seed) + 1, 0x9e3779b1);
     return () => {
@@ -15,9 +10,10 @@ function randomFrom(seed: number) {
     };
 }
 
-/** The `YYYY-MM-DD` of the day `offset` days before 31 Dec 2025, so renders stay the same. */
+const SAMPLE_LAST_DAY = Date.UTC(2025, 11, 31);
+
 function dayBefore(offset: number): string {
-    return new Date(Date.UTC(2025, 11, 31 - offset)).toISOString().slice(0, 10);
+    return new Date(SAMPLE_LAST_DAY - offset * 86_400_000).toISOString().slice(0, 10);
 }
 
 /**

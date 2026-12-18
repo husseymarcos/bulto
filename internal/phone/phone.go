@@ -1,15 +1,10 @@
-// Package phone is the one place that decides what a typed phone number
-// means. Every stored number — rep, workspace, buyer — goes through Parse
-// (or ParseAR for the workspace default), so a number saved anywhere can
-// always build a wa.me link, and an Argentine number typed nationally
-// ("11 5555-0142") is upgraded to the 549 international mobile form
-// WhatsApp expects instead of being stored as typed.
 package phone
 
 import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
 )
 
@@ -44,11 +39,7 @@ func Parse(raw string) (Phone, error) {
 }
 
 // ParseAR is Parse restricted to Argentine numbers: a foreign number is
-// an error rather than a pass-through. The workspace default uses it —
-// onboarding presents a +54 number with a national-format hint, so a
-// non-AR workspace number is rejected there even though reps and buyers
-// may save foreign numbers. That asymmetry is deliberate: the workspace
-// field is AR-only by UI contract, the others are not.
+// an error rather than a pass-through.
 func ParseAR(raw string) (Phone, error) {
 	digits, err := phoneDigits(raw)
 	if err != nil {
@@ -64,7 +55,6 @@ func ParseAR(raw string) (Phone, error) {
 // Digits returns the canonical digits-only form (5491155550142).
 func (p Phone) Digits() string { return p.digits }
 
-// String returns the canonical digits, like Digits.
 func (p Phone) String() string { return p.digits }
 
 // IsAR reports whether the number is an Argentine mobile in canonical
@@ -131,8 +121,7 @@ func WhatsAppURL(raw, text string) (string, error) {
 // DisplayAndURL renders a possibly-legacy stored value for display:
 // values Parse accepts get the canonical display form and wa.me link;
 // anything else falls back to its digits (and the raw text as the
-// display), so a pre-normalization row still links somewhere sensible
-// instead of disappearing from the UI.
+// display).
 func DisplayAndURL(raw string) (display, link string) {
 	if p, err := Parse(raw); err == nil {
 		return p.Display(), p.WhatsAppURL("")
@@ -144,9 +133,6 @@ func DisplayAndURL(raw string) (display, link string) {
 	return raw, "https://wa.me/" + digits
 }
 
-// phoneDigits extracts the digits of a typed phone number. Spaces, "+",
-// "-", "(", ")" and "." are formatting and dropped; any other character
-// (letters included) makes the number invalid.
 func phoneDigits(raw string) (string, error) {
 	var digits strings.Builder
 	for _, r := range raw {
@@ -171,10 +157,6 @@ func digitsOnly(raw string) string {
 	return b.String()
 }
 
-// arNational extracts the ten-digit Argentine national number (area code
-// plus subscriber number) from its written shapes: national, 0-prefixed
-// trunk, 54-prefixed international, or 549-prefixed mobile. The boolean
-// is false when the digits are none of those forms.
 func arNational(digits string) (string, bool) {
 	switch {
 	case strings.HasPrefix(digits, "549"):
@@ -190,16 +172,26 @@ func arNational(digits string) (string, bool) {
 	return "", false
 }
 
-// formatNational groups a ten-digit AR national number for display:
-// "11 5555 0142" for the 2-digit Buenos Aires area code, "221 555 1234"
-// for the common 3-digit provincial area codes. Other area-code lengths
-// keep every digit, just grouped 3-3-4.
+// fourDigitAreaCode matches national numbers whose area code has four
+// digits, from libphonenumber's Argentina metadata:
+// https://github.com/google/libphonenumber/blob/master/resources/PhoneNumberMetadata.xml
+var fourDigitAreaCode = regexp.MustCompile(`^(?:` +
+	`2(?:[23]02|6(?:[25]|4(?:64|[78]))|9(?:[02356]|4(?:[0268]|5[2-6])|72|8[23]))|` +
+	`3(?:3[28]|4(?:[04679]|3(?:5(?:4[0-25689]|[56])|[78])|58|8[2379])|` +
+	`5(?:[2467]|3[237]|8(?:[23]|4(?:[45]|60)|5(?:4[0-39]|5|64)))|7[1-578]|` +
+	`8(?:[2469]|3[278]|54(?:4|5[13-7]|6[89])|86[3-6]))|` +
+	`2(?:2[24-9]|3[1-59]|47)|38(?:[58][78]|7[378])|3(?:454|85[56])[46]|` +
+	`3(?:4(?:36|5[56])|8(?:[38]5|76))[4-6]` +
+	`)`)
+
 func formatNational(national string) string {
-	if len(national) != 10 {
+	switch {
+	case len(national) != 10:
 		return national
-	}
-	if strings.HasPrefix(national, "11") {
+	case strings.HasPrefix(national, "11"):
 		return national[:2] + " " + national[2:6] + " " + national[6:]
+	case fourDigitAreaCode.MatchString(national):
+		return national[:4] + " " + national[4:6] + " " + national[6:]
 	}
 	return national[:3] + " " + national[3:6] + " " + national[6:]
 }

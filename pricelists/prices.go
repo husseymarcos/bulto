@@ -11,18 +11,14 @@ import (
 )
 
 // Default returns this workspace's default price list, or the model's
-// not-found error when it has none yet. The onboarding wizard turns
-// that into EnsureDefault; the prices page only reads lists by ID.
+// not-found error when it has none yet.
 func (s Service) Default(ctx context.Context) (models.PriceList, error) {
 	return s.scoped().WhereEq("is_default", true).First(ctx)
 }
 
 // EnsureDefault returns the workspace's default price list, creating
 // the general one ("Lista general", prices shown, in the given
-// currency) when it has none yet. It is the onboarding wizard's first
-// product step that needs a list before the admin ever sees the
-// price-list screens, so creation goes through the same Create rule
-// as every other list.
+// currency) when it has none yet.
 func (s Service) EnsureDefault(ctx context.Context, currency models.Currency) (models.PriceList, error) {
 	list, err := s.Default(ctx)
 	if err == nil {
@@ -58,8 +54,7 @@ func (s Service) Prices(ctx context.Context, listID int64, tierIDs []int64) (map
 }
 
 // DefaultPrices is Prices for the workspace's default list. A
-// workspace with no default yet (the wizard before its first product
-// is saved) reads as no prices, not an error.
+// workspace with no default yet reads as no prices, not an error.
 func (s Service) DefaultPrices(ctx context.Context, tierIDs []int64) (map[int64]int64, error) {
 	list, err := s.Default(ctx)
 	if db.IsNotFound(err) {
@@ -82,8 +77,7 @@ type TierPrice struct {
 }
 
 // ProductPrices groups one page of products' tiers by product, each
-// priced from the list: the tiers query plus the Prices projection.
-// Products without tiers are absent from the result.
+// priced from the list. Products without tiers are absent from the result.
 func (s Service) ProductPrices(ctx context.Context, listID int64, productIDs []int64) (map[int64][]TierPrice, error) {
 	out := make(map[int64][]TierPrice, len(productIDs))
 	if len(productIDs) == 0 {
@@ -116,8 +110,7 @@ func (s Service) ProductPrices(ctx context.Context, listID int64, productIDs []i
 
 // SetPrice stores one tier's price in one list, in minor units. A nil
 // price clears the tier's price in the list (deleting its item, or
-// doing nothing when there is none), which is how both the price
-// editor's empty field and a price-less import read. Amounts must
+// doing nothing when there is none). Amounts must
 // pass ValidateCents; the list and the tier must belong to this
 // workspace.
 func (s Service) SetPrice(ctx context.Context, listID, tierID int64, cents *int64) error {

@@ -10,9 +10,6 @@ import (
 
 var (
 	// ErrQuoteSubmitBeacon means the beacon claimed a quote_submit.
-	// Those are recorded server-side when a quote is placed (see
-	// PlaceQuote), so a beacon claim is rejected rather than counted
-	// from an unverified claim.
 	ErrQuoteSubmitBeacon = errors.New("buyervisit: quote_submit is recorded when a quote is placed")
 	// ErrMissingProduct means a product event carried no usable
 	// product id.
@@ -22,19 +19,14 @@ var (
 	ErrProductNotOffered = errors.New("buyervisit: product is not offered by this link")
 )
 
-// EventInput is one parsed beacon payload: the event type plus its
-// optional product, search term, and client-supplied fallback session.
 type EventInput struct {
-	Type         models.EventType
-	ProductID    *int64
-	Query        *string
-	SessionToken *string
+	Type                 models.EventType
+	ProductID            *int64
+	Query                *string
+	FallbackSessionToken *string
 }
 
-// RecordEvent stores one beacon event for this visit. Events are
-// deduplicated per buyer session inside intent.Record: the same
-// session opening the same link, viewing or adding the same product,
-// or repeating the same search records one row.
+// RecordEvent stores one beacon event for this visit.
 //
 // A locked buyer may record only link_open; every other event answers
 // ErrLocked before any product lookup. Product events must name a
@@ -48,7 +40,7 @@ func (v Visit) RecordEvent(ctx context.Context, in EventInput) error {
 	if in.Type != models.EventLinkOpen && v.Locked() {
 		return ErrLocked
 	}
-	event := intent.Event{Type: in.Type, SessionToken: in.SessionToken}
+	event := intent.Event{Type: in.Type, SessionToken: in.FallbackSessionToken}
 	switch in.Type {
 	case models.EventProductView, models.EventAddToCart:
 		if in.ProductID == nil || *in.ProductID < 1 {

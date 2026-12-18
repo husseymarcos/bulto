@@ -20,17 +20,13 @@ type Row struct {
 	Links          int             `json:"links_count"`
 }
 
-// pricedProduct is one distinct (price list, product) pair with a price
-// on any of the product's packaging tiers.
 type pricedProduct struct {
 	PriceListID int64 `db:"price_list_id"`
 	ProductID   int64 `db:"product_id"`
 }
 
 // Register lists this workspace's price lists in name order, each with
-// its priced-product and link counts. The counts are tallied in two
-// grouped queries instead of one count per list; an empty workspace
-// answers after the lists query alone.
+// its priced-product and link counts.
 func (s Service) Register(ctx context.Context) ([]Row, error) {
 	lists, err := s.scoped().OrderBy("name").OrderBy("id").Get(ctx)
 	if err != nil {

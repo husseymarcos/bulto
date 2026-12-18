@@ -38,8 +38,7 @@ type linkOption struct {
 // Index is the buyer-intent dashboard. Admins see workspace-wide product
 // signals and per-rep/per-link activity; reps only ever see aggregates
 // over their own links because every query is scoped to the visible link
-// set before any number is computed. The read model owns the whole
-// rollup; this handler only resolves access and maps it to props.
+// set before any number is computed.
 func Index(r *web.Request) *web.Response {
 	access, err := admin.Resolve(r)
 	if err != nil {

@@ -35,9 +35,6 @@ func Edit(r *web.Request) *web.Response {
 	if err != nil {
 		return onboarding.Fail(err)
 	}
-	// whatsapp_local is the stored number in the national form the
-	// +54-prefixed input expects, so the page never has to invert the
-	// canonical 549 rule itself.
 	whatsappLocal := ""
 	if access.Workspace.WhatsappDefault != nil {
 		if parsed, err := phone.Parse(*access.Workspace.WhatsappDefault); err == nil {
@@ -63,8 +60,6 @@ func Update(r *web.Request) *web.Response {
 		}
 		var whatsapp *string
 		if form.Whatsapp != nil && strings.TrimSpace(*form.Whatsapp) != "" {
-			// AR-only on purpose: this +54 field is the workspace
-			// default, unlike rep/buyer numbers which may be foreign.
 			parsed, err := phone.ParseAR(*form.Whatsapp)
 			if err != nil {
 				return httperr.Invalid("whatsapp", "Ingresá el número con código de área, por ejemplo 11 5555 0142.")

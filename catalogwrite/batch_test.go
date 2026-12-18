@@ -11,10 +11,6 @@ import (
 	"app/models"
 )
 
-// ApplyRows owns per-row isolation: the bad first row (invalid tier,
-// failing after the category and product steps) reports a RowError and
-// writes nothing, while the good rows around it — including a later row
-// for the same SKU and category — still land.
 func TestBatchApplyRowsIsolatesBadRow(t *testing.T) {
 	s := newWriteSetup(t)
 	ctx := s.client.Context()
@@ -162,86 +158,57 @@ func TestBatchUnchangedRowWritesNothing(t *testing.T) {
 	}
 }
 
-// A product can hold several tiers with one label (nothing prevents it
-// in storage). Both writers must resolve that label to the same tier:
-// the first by (sort_order, id) — not the first inserted, and not an
-// arbitrary database row. Inserted out of order here so ID order and
-// sort order disagree.
-func TestDuplicateTierLabelMatchesFirstBySortOrder(t *testing.T) {
+func TestTierLabelsAreUniquePerProduct(t *testing.T) {
 	s := newWriteSetup(t)
 	ctx := s.client.Context()
 	product, err := s.writes.UpsertProduct(ctx, catalogwrite.ProductPatch{SKU: "TAZA-12", Name: "Taza"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	mk := func(units, sortOrder int64) models.PackagingTier {
-		t.Helper()
-		tier := models.PackagingTier{
-			WorkspaceID: s.workspace.ID, ProductID: product.ID,
-			Label: "Unidad", UnitsPerPack: units, MinPacks: 1, SortOrder: sortOrder,
-		}
-		if err := model.Create(ctx, &tier); err != nil {
-			t.Fatal(err)
-		}
-		return tier
-	}
-	lastBySort := mk(10, 5) // smallest ID, largest sort_order
-	winner := mk(20, 2)     // first by (sort_order, id)
-	tieLoser := mk(30, 2)   // same sort_order as winner, larger ID
-	if !(lastBySort.ID < winner.ID && winner.ID < tieLoser.ID) {
-		t.Fatalf("fixture IDs = %d, %d, %d, want insertion order", lastBySort.ID, winner.ID, tieLoser.ID)
-	}
-
-	assert := func(wantWinnerUnits int64) {
-		t.Helper()
-		stored := s.tiers(t, product.ID) // ordered by (sort_order, id)
-		if len(stored) != 3 {
-			t.Fatalf("tiers = %+v, want the original 3 duplicates, no new tier", stored)
-		}
-		if stored[0].ID != winner.ID || stored[0].UnitsPerPack != wantWinnerUnits {
-			t.Fatalf("winner tier = %+v, want ID %d with units %d", stored[0], winner.ID, wantWinnerUnits)
-		}
-		if stored[1].ID != tieLoser.ID || stored[1].UnitsPerPack != 30 {
-			t.Fatalf("tie loser = %+v, want untouched units 30", stored[1])
-		}
-		if stored[2].ID != lastBySort.ID || stored[2].UnitsPerPack != 10 {
-			t.Fatalf("late tier = %+v, want untouched units 10", stored[2])
-		}
-	}
-
-	// Through the batch importer path.
-	batch, err := s.writes.NewBatch(ctx, s.list.ID, nil, []string{"TAZA-12"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	applied, errs, err := batch.ApplyRows(ctx, []catalogwrite.Row{{
-		Patch:      catalogwrite.ProductPatch{SKU: "TAZA-12", Name: "Taza"},
-		Tier:       catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 99, MinPacks: 1},
-		PriceCents: cents(500),
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if applied != 1 || len(errs) != 0 {
-		t.Fatalf("applied = %d, errs = %+v, want the row applied", applied, errs)
-	}
-	assert(99)
-	if got := s.price(t, winner.ID); got == nil || *got != 500 {
-		t.Fatalf("winner price = %v, want 500 on the matched tier", got)
-	}
-	if got := s.price(t, tieLoser.ID); got != nil {
-		t.Fatalf("tie loser price = %v, want none", *got)
-	}
-
-	// Through the single-row writer: same tier, same rule.
-	got, err := s.writes.UpsertTier(ctx, product, catalogwrite.TierInput{
-		Label: "Unidad", UnitsPerPack: 55, MinPacks: 1,
+	tiers, err := s.writes.SetTiers(ctx, product, []catalogwrite.TierInput{
+		{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1},
+		{Label: "Caja x12", UnitsPerPack: 12, MinPacks: 1},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.ID != winner.ID {
-		t.Fatalf("UpsertTier matched tier %d, want winner %d", got.ID, winner.ID)
+	unidad, caja := tiers[0], tiers[1]
+
+	_, err = s.writes.SetTiers(ctx, product, []catalogwrite.TierInput{
+		{ID: unidad.ID, Label: "Unidad", UnitsPerPack: 1, MinPacks: 1},
+		{Label: "Unidad", UnitsPerPack: 6, MinPacks: 1},
+	})
+	var tierErr *catalogwrite.Error
+	if !errors.As(err, &tierErr) || tierErr.Index != 1 || !errors.Is(err, catalogwrite.ErrDuplicateTierLabel) {
+		t.Fatalf("SetTiers with a repeated label err = %v, want ErrDuplicateTierLabel at index 1", err)
 	}
-	assert(55)
+
+	if _, err := s.writes.UpsertTier(ctx, product, catalogwrite.TierInput{
+		ID: caja.ID, Label: "Unidad", UnitsPerPack: 12, MinPacks: 1,
+	}); !errors.Is(err, catalogwrite.ErrDuplicateTierLabel) {
+		t.Fatalf("UpsertTier onto a sibling's label err = %v, want ErrDuplicateTierLabel", err)
+	}
+
+	swapped, err := s.writes.SetTiers(ctx, product, []catalogwrite.TierInput{
+		{ID: unidad.ID, Label: "Caja x12", UnitsPerPack: 1, MinPacks: 1},
+		{ID: caja.ID, Label: "Unidad", UnitsPerPack: 12, MinPacks: 1},
+	})
+	if err != nil {
+		t.Fatalf("SetTiers swapping two labels: %v", err)
+	}
+	if swapped[0].ID != unidad.ID || swapped[0].Label != "Caja x12" ||
+		swapped[1].ID != caja.ID || swapped[1].Label != "Unidad" {
+		t.Fatalf("swapped = %+v, want the two tiers to keep their IDs and trade labels", swapped)
+	}
+
+	renamed, err := s.writes.SetTiers(ctx, product, []catalogwrite.TierInput{
+		{ID: unidad.ID, Label: "Unidad", UnitsPerPack: 1, MinPacks: 1},
+	})
+	if err != nil {
+		t.Fatalf("SetTiers renaming onto a deleted tier's label: %v", err)
+	}
+	stored := s.tiers(t, product.ID)
+	if len(renamed) != 1 || len(stored) != 1 || stored[0].ID != unidad.ID || stored[0].Label != "Unidad" {
+		t.Fatalf("stored = %+v, want only the kept tier, relabeled Unidad", stored)
+	}
 }

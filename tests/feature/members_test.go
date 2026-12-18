@@ -12,12 +12,6 @@ import (
 	"app/models"
 )
 
-// Member WhatsApp numbers follow the same canonical rule as every other
-// saved number (phone.Parse): formatted local or international
-// input is stored digits-only, and anything the rule rejects — including
-// the 7-digit numbers the old regex accepted, which WhatsAppURL could
-// never dial — is refused at save time instead of failing silently when
-// a quote tries to reach the rep.
 func TestMembersWhatsappNumberUsesCanonicalCatalogRule(t *testing.T) {
 	client, workspace, base := adminCatalog(t)
 	ctx := client.Context()

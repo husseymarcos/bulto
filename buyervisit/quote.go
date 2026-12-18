@@ -15,9 +15,9 @@ import (
 	"app/offers"
 )
 
-// QuoteInput is one buyer's submitted cart for this visit: who they
-// are and what they picked. BuyerNote is the raw form value; PlaceQuote
-// trims it and stores nil when it is blank.
+// QuoteInput is one buyer's submitted cart for this visit. BuyerNote is
+// the raw form value; PlaceQuote trims it and stores nil when it is
+// blank.
 type QuoteInput struct {
 	BuyerName  string
 	BuyerPhone string
@@ -26,10 +26,7 @@ type QuoteInput struct {
 }
 
 // Receipt is a placed quote: the stored row plus the WhatsApp handoff
-// for the rep. It is flashed back to the catalog page, which reads ID,
-// WhatsAppURL and Message to clear the cart and hand the buyer over to
-// WhatsApp; Quote carries the stored row for callers that need it and
-// is never part of the flash shape.
+// for the rep.
 type Receipt struct {
 	ID          int64               `json:"id"`
 	WhatsAppURL *string             `json:"whatsapp_url"`
@@ -38,9 +35,8 @@ type Receipt struct {
 }
 
 // PlaceQuote prices the cart against this visit's offer, then stores
-// the QuoteRequest and its buyer-intent events in one transaction, so
-// a logged quote and its conversion signals land together or not at
-// all. Prices are never trusted from the buyer, and the quote is
+// the QuoteRequest and its buyer-intent events in one transaction.
+// Prices are never trusted from the buyer, and the quote is
 // attributed to the link's owner. It also builds the WhatsApp handoff:
 // the order message for the rep and a wa.me URL for the first
 // reachable number, trying the link owner's own number before the
@@ -107,8 +103,6 @@ func (v Visit) PlaceQuote(ctx context.Context, in QuoteInput) (Receipt, error) {
 	return saved, nil
 }
 
-// repPhones lists the WhatsApp numbers to try, in order: the link owner's
-// own number while they are an active member, then the workspace default.
 func (v Visit) repPhones(ctx context.Context) ([]string, error) {
 	phones := []string{}
 	owner, err := model.Query[models.WorkspaceMember]().

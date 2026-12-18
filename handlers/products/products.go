@@ -229,6 +229,9 @@ func saveProduct(ctx context.Context, access admin.Access, product models.Produc
 		if errors.As(err, &tierErr) && errors.Is(err, catalogwrite.ErrTierNotOnProduct) {
 			return models.Product{}, httperr.Invalid(fmt.Sprintf("tiers.%d.id", tierErr.Index), "La presentación no pertenece a este producto o está repetida.")
 		}
+		if errors.As(err, &tierErr) && errors.Is(err, catalogwrite.ErrDuplicateTierLabel) {
+			return models.Product{}, httperr.Invalid(fmt.Sprintf("tiers.%d.label", tierErr.Index), "Ya hay otra presentación con ese nombre.")
+		}
 		return models.Product{}, err
 	}
 	return saved, nil

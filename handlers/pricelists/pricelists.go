@@ -136,8 +136,6 @@ func save(r *web.Request, creating bool) *web.Response {
 	return web.RedirectRoute("admin.prices.index", "workspace", workspace.ID, "list", list.ID).With("status", "Lista guardada.")
 }
 
-// invalidFor maps pricelist rule failures onto the form field the
-// admin must fix. Anything else passes through as-is.
 func invalidFor(err error) error {
 	switch {
 	case errors.Is(err, domain.ErrCurrencyLocked):

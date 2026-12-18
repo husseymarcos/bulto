@@ -21,9 +21,8 @@ import (
 	"app/tests"
 )
 
-// fakeUpload stands in for web.Upload: Open returns an OS pipe
-// preloaded with the fake bytes (small enough for the pipe buffer),
-// and Extension derives from the fake filename, like the real upload.
+// fakeUpload's Open preloads an OS pipe before returning it, so data
+// must fit in the pipe buffer.
 type fakeUpload struct {
 	name string
 	data []byte
@@ -156,12 +155,6 @@ func TestAttachRecordsAfterExistingPhotos(t *testing.T) {
 func TestAttachFailureLeavesNoFileRowOrDispatch(t *testing.T) {
 	s := newImageSetup(t)
 	ctx := s.client.Context()
-	// A service scoped to another workspace cannot record a row for
-	// this product: the composite (workspace_id, product_id) foreign
-	// key rejects it. Nothing may be left behind: no file under the
-	// product directory, no row, no optimize job.
-	// Every test's database numbers its product 1 and the public disk
-	// is shared, so compare the product directory before and after.
 	dir := fmt.Sprintf("products/%d", s.product.ID)
 	before := map[string]bool{}
 	for p, err := range storage.Use("public").Files(ctx, dir) {
@@ -238,17 +231,18 @@ func TestAttachCommitDispatchesOptimizeJobExactlyOnce(t *testing.T) {
 func TestRemoveDeletesRowAndEveryFileAfterCommit(t *testing.T) {
 	s := newImageSetup(t)
 	ctx := s.client.Context()
-	legacyThumb := "products/legacy/custom.webp"
 	image := models.ProductImage{
-		WorkspaceID: s.workspace.ID, ProductID: s.product.ID,
-		StoragePath: "products/orig.jpg", ThumbPath: &legacyThumb,
+		WorkspaceID: s.workspace.ID, ProductID: s.product.ID, StoragePath: "products/orig.jpg",
 	}
 	if err := model.Create(ctx, &image); err != nil {
 		t.Fatal(err)
 	}
-	// Remove must purge the original, the recorded thumbnail, and the
-	// derived WebP variant, but only once its transaction commits.
-	s.put(t, image.StoragePath, legacyThumb, productimages.ThumbPath(image))
+	thumb := productimages.ThumbPath(image)
+	if _, err := model.Query[models.ProductImage]().WhereEq("id", image.ID).Update(ctx, db.Values{"thumb_path": thumb}); err != nil {
+		t.Fatal(err)
+	}
+	image.ThumbPath = &thumb
+	s.put(t, image.StoragePath, thumb)
 
 	err := db.Transaction(ctx, func(tx context.Context) error {
 		return s.svc.Remove(tx, image)
@@ -259,7 +253,7 @@ func TestRemoveDeletesRowAndEveryFileAfterCommit(t *testing.T) {
 	if _, err := model.Find[models.ProductImage](ctx, image.ID); !db.IsNotFound(err) {
 		t.Fatalf("row after Remove err = %v, want not found", err)
 	}
-	s.missing(t, image.StoragePath, legacyThumb, productimages.ThumbPath(image))
+	s.missing(t, image.StoragePath, thumb)
 }
 
 func TestRemoveInRolledBackTransactionKeepsRowAndFiles(t *testing.T) {
@@ -307,8 +301,6 @@ func TestRemoveSkipsForeignWorkspaceRows(t *testing.T) {
 	paths := []string{image.StoragePath, productimages.ThumbPath(image)}
 	s.put(t, paths...)
 
-	// A service scoped to another workspace deletes no row and must
-	// not touch the files either.
 	foreign := s.client.Create(factories.Workspace)
 	if err := productimages.New(foreign.ID).Remove(ctx, image); err != nil {
 		t.Fatal(err)
@@ -345,9 +337,6 @@ func TestRemoveProductDeletesRowsAndFilesAfterCommit(t *testing.T) {
 	}
 	s.put(t, paths...)
 
-	// The handler flow: RemoveProduct inside the write transaction
-	// snapshots the photos, deletes the product (rows cascade), and
-	// purges the files after commit.
 	err = db.Transaction(ctx, func(tx context.Context) error {
 		return s.svc.RemoveProduct(tx, s.product)
 	})

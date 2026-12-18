@@ -82,7 +82,6 @@ func TestCreateSwitchesTheDefault(t *testing.T) {
 		t.Fatalf("first list after switch = %+v, err %v, want not default", stored, err)
 	}
 
-	// A non-default create leaves the current default alone.
 	third := s.create(t, pricelists.Input{Name: "Zona sur", Currency: models.ARS, ShowPrices: true})
 	if got := s.storedDefault(t); got == nil || got.ID != second.ID {
 		t.Fatalf("default after plain create = %+v, want still the second list", got)
@@ -102,8 +101,6 @@ func TestUpdateLocksCurrencyWhilePricedAndSwitchesDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// While the list holds a price, its currency is locked and the
-	// stored list is untouched.
 	locked := pricelists.Input{Name: "Mayorista", Currency: models.USD, ShowPrices: true, IsDefault: true}
 	if _, err := s.svc.Update(s.ctx(), list, locked); !errors.Is(err, pricelists.ErrCurrencyLocked) {
 		t.Fatalf("currency change err = %v, want ErrCurrencyLocked", err)
@@ -113,7 +110,6 @@ func TestUpdateLocksCurrencyWhilePricedAndSwitchesDefault(t *testing.T) {
 		t.Fatalf("stored after locked update = %+v, err %v, want still ARS", stored, err)
 	}
 
-	// Once the price is cleared the currency moves.
 	if err := s.svc.SetPrice(s.ctx(), list.ID, tier.ID, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +121,6 @@ func TestUpdateLocksCurrencyWhilePricedAndSwitchesDefault(t *testing.T) {
 		t.Fatalf("updated = %+v, want USD default", updated)
 	}
 
-	// Switching the other list to default clears this one.
 	bit := pricelists.Input{Name: "Minorista", Currency: models.ARS, ShowPrices: false, IsDefault: true}
 	if _, err := s.svc.Update(s.ctx(), other, bit); err != nil {
 		t.Fatal(err)
@@ -238,8 +233,6 @@ func TestRegisterCountsDistinctPricedProductsAndLinks(t *testing.T) {
 	t1 := s.tier(t, p1, "Unidad", 1)
 	t2 := s.tier(t, p1, "Caja x12", 12)
 	t3 := s.tier(t, p2, "Unidad", 1)
-	// Two priced tiers on p1 still count as one priced product; the
-	// same tier priced in bList counts there, not in aList.
 	for _, tc := range []struct{ listID, tierID int64 }{
 		{aList.ID, t1.ID}, {aList.ID, t2.ID}, {bList.ID, t1.ID}, {bList.ID, t3.ID},
 	} {
@@ -277,7 +270,6 @@ func TestEnsureDefaultCreatesOnceAndDefaultPricesReadsIt(t *testing.T) {
 	product := s.product(t, "SKU-DEF-1")
 	tier := s.tier(t, product, "Unidad", 1)
 
-	// Before any list exists the default prices read as none.
 	prices, err := s.svc.DefaultPrices(s.ctx(), []int64{tier.ID})
 	if err != nil || len(prices) != 0 {
 		t.Fatalf("default prices before ensure = %v, err %v, want empty", prices, err)
@@ -314,7 +306,6 @@ func TestSharedPriceCapAppliesToEveryEntryPoint(t *testing.T) {
 	product := s.product(t, "SKU-CAP-1")
 	tier := s.tier(t, product, "Unidad", 1)
 
-	// Typed text at the maximum parses; one cent over does not.
 	atMax, present, err := pricelists.ParsePrice("10.000.000.000,00")
 	if err != nil || !present || atMax != pricelists.MaxUnitPriceCents {
 		t.Fatalf("at-max parse = %d, present %v, err %v", atMax, present, err)
@@ -335,8 +326,6 @@ func TestSharedPriceCapAppliesToEveryEntryPoint(t *testing.T) {
 		t.Fatalf("over-max cents err = %v, want ErrPriceTooLarge", err)
 	}
 
-	// The write itself refuses over-maximum and negative amounts and
-	// stores nothing for them.
 	if err := s.svc.SetPrice(s.ctx(), list.ID, tier.ID, cents(500)); err != nil {
 		t.Fatal(err)
 	}
@@ -404,7 +393,6 @@ func TestSetPriceClearsResetsAndRefusesForeignRows(t *testing.T) {
 	if err != nil || len(prices) != 0 {
 		t.Fatalf("after clear = %v, err %v, want no price", prices, err)
 	}
-	// Clearing a tier with no price is a no-op, not an error.
 	if err := s.svc.SetPrice(s.ctx(), list.ID, tier.ID, nil); err != nil {
 		t.Fatalf("second clear: %v", err)
 	}

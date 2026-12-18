@@ -11,9 +11,6 @@ import (
 	"app/models"
 )
 
-// The analytics report folds one grouped event scan into the headline
-// totals, per-link opens, and per-rep activity, with quotes counted
-// from the quote rows alongside.
 func TestAnalyticsReportTotalsLinksAndReps(t *testing.T) {
 	s := newLinksSetup(t)
 	ctx := s.client.Context()
@@ -87,10 +84,6 @@ func TestAnalyticsReportTotalsLinksAndReps(t *testing.T) {
 	}
 }
 
-// Quote tallies must keep their rules through the report: a product
-// counts once per quote even when repeated in the snapshot, reps only
-// tally quotes on their own links, and a quote with no item snapshot
-// still counts toward the totals without inventing a product.
 func TestAnalyticsReportQuoteTalliesRespectScopeDedupAndNullItems(t *testing.T) {
 	s := newLinksSetup(t)
 	ctx := s.client.Context()
@@ -119,8 +112,6 @@ func TestAnalyticsReportQuoteTalliesRespectScopeDedupAndNullItems(t *testing.T) 
 	quote(repLink, s.otherRep.ID, []models.QuoteItem{item(s.products[1]), item(s.products[2])})
 	quote(otherLink, s.otherRep.ID, []models.QuoteItem{item(s.products[2])})
 	quote(repLink, s.rep.ID, nil)
-	// One view per quoted product, so the admin product signals surface
-	// the per-product quote tallies.
 	for i := range s.products[:3] {
 		seedIntentEvent(t, s, repLink, &s.products[i], models.EventProductView, "view-"+s.products[i].SKU, at)
 	}

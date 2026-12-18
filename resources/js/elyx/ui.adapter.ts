@@ -1,6 +1,3 @@
-// Elyx adapter for SegmentedControl's options (components/ui.tsx). Set the
-// control's `value` to one of the options' values to choose the selected one.
-
 type SegmentOption = { value: string; label: string; count?: number };
 
 /**

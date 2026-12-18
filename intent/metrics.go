@@ -3,6 +3,7 @@ package intent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -16,10 +17,13 @@ import (
 
 const maxRangeDays = 366
 
-// localDayExpr buckets a stored UTC timestamp by its calendar day in
-// Location. The zone is UTC-3 year-round, so the fixed SQL shift is
-// exact for every date the dashboards can show.
-const localDayExpr = "date(occurred_at, '-3 hours') as day"
+// rangeUTCOffsetHours is rangeTimeZone's offset. Argentina has kept
+// UTC-3 year-round since 2009.
+const rangeUTCOffsetHours = -3
+
+func localDay(column string) string {
+	return fmt.Sprintf("date(%s, '%+d hours') as day", column, rangeUTCOffsetHours)
+}
 
 // rangeTimeZone is the calendar timezone for dashboard date ranges. The
 // page presets and timestamps use the same zone, so a day on screen is
@@ -27,16 +31,12 @@ const localDayExpr = "date(occurred_at, '-3 hours') as day"
 const rangeTimeZone = "America/Argentina/Buenos_Aires"
 
 // cachedLocation loads the zone once: LoadLocation re-reads tzdata on
-// every call, and DayStart runs inside every dashboard window and
-// range parse, so a fresh load per call was pure overhead.
+// every call.
 var cachedLocation = sync.OnceValue(func() *time.Location {
 	if loc, err := time.LoadLocation(rangeTimeZone); err == nil {
 		return loc
 	}
-	// Argentina has kept UTC-3 year-round since 2009, and ranges span at
-	// most 366 days, so the fixed offset is exact where it matters when
-	// the host has no zoneinfo database.
-	return time.FixedZone(rangeTimeZone, -3*60*60)
+	return time.FixedZone(rangeTimeZone, rangeUTCOffsetHours*60*60)
 })
 
 // Location is the calendar timezone dashboards bucket days in.
@@ -139,8 +139,6 @@ var analyticsEventTypes = []string{
 	string(models.EventAddToCart), string(models.EventSearch),
 }
 
-// Event buckets: the single mapping from event type to tally slot that
-// every rollup (totals, daily series, weekly activity) shares.
 const (
 	bucketOpens = iota
 	bucketProductViews
@@ -164,8 +162,6 @@ func eventBucket(eventType models.EventType) (int, bool) {
 	}
 }
 
-// counts are the event totals in a range. Sessions counts distinct
-// buyer session hashes across every event type.
 type counts struct {
 	Opens        int64
 	ProductViews int64
@@ -208,8 +204,6 @@ func (m Metrics) eventTypeLinkCounts(ctx context.Context, rng Range) ([]eventTyp
 		Get[eventTypeLinkCount](ctx)
 }
 
-// tallyEventCounts folds one grouped event scan into the range totals
-// and the per-link opens in a single pass over the shared buckets.
 func tallyEventCounts(rows []eventTypeLinkCount) (counts, map[int64]int64) {
 	var byType [bucketCount]int64
 	opensByLink := map[int64]int64{}
@@ -229,8 +223,6 @@ func tallyEventCounts(rows []eventTypeLinkCount) (counts, map[int64]int64) {
 	}, opensByLink
 }
 
-// countsAndOpensByLink tallies the range totals and the per-link opens
-// from a single grouped event scan plus the distinct-sessions scan.
 func (m Metrics) countsAndOpensByLink(ctx context.Context, rng Range) (counts, map[int64]int64, error) {
 	rows, err := m.eventTypeLinkCounts(ctx, rng)
 	if err != nil {
@@ -244,13 +236,11 @@ func (m Metrics) countsAndOpensByLink(ctx context.Context, rng Range) (counts, m
 	return tallied, opensByLink, nil
 }
 
-// sessions counts distinct buyer session hashes in a range.
 func (m Metrics) sessions(ctx context.Context, rng Range) (int64, error) {
 	n, err := m.events(rng).CountDistinct(ctx, "session_hash")
 	return int64(n), err
 }
 
-// productViews counts product_view events per product in a range.
 func (m Metrics) productViews(ctx context.Context, rng Range) (map[int64]int64, error) {
 	type viewCount struct {
 		ProductID int64
@@ -277,9 +267,6 @@ func (m Metrics) productViews(ctx context.Context, rng Range) (map[int64]int64, 
 	return out, nil
 }
 
-// productActivity joins per-product views with per-product quotes
-// (counted once per quote, see quoteTallies) and catalog rows, most
-// viewed first.
 type ProductActivity struct {
 	ProductID   int64  `json:"product_id"`
 	SKU         string `json:"sku"`
@@ -351,20 +338,12 @@ func (m Metrics) productActivity(ctx context.Context, rng Range, productQuotes m
 	return stats, nil
 }
 
-// quoteDashboardRows loads only the quote columns the dashboard buckets
-// on. The full rows carry the items JSON snapshot and buyer fields the
-// dashboard never reads, so projecting them out keeps a wide window of
-// quotes cheap to scan.
 func (m Metrics) quoteDashboardRows(ctx context.Context, rng Range) ([]models.QuoteRequest, error) {
 	return m.quotesInRange(rng).
 		Select("catalog_link_id", "rep_member_id", "currency", "total_cents", "status", "created_at").
 		Get[models.QuoteRequest](ctx)
 }
 
-// quoteStats aggregates the quotes in a range. ByProduct counts each
-// quote once per product from its item snapshot, so orders placed
-// before event tracking shipped cannot invent zero-quote signals the
-// way quote_submit events alone would.
 type quoteStats struct {
 	Total     int64
 	ByLink    map[int64]int64
@@ -418,9 +397,6 @@ func (m Metrics) quoteTallies(ctx context.Context, rng Range) (quoteStats, error
 	return stats, nil
 }
 
-// recent returns the latest opens and product views in a range, newest
-// first. quote_submit rows are excluded: one row per quoted product
-// would let a single order crowd every follow-up signal out of the feed.
 func (m Metrics) recent(ctx context.Context, rng Range, limit int) ([]models.CatalogEvent, error) {
 	return m.events(rng).
 		WhereIn("event_type", []string{
@@ -431,18 +407,12 @@ func (m Metrics) recent(ctx context.Context, rng Range, limit int) ([]models.Cat
 		Limit(limit).Get(ctx)
 }
 
-// weekActivity is one calendar week's opens and product views.
 type weekActivity struct {
 	Start time.Time
 	Opens int64
 	Views int64
 }
 
-// weeklyEvents counts opens and views per week for weeks weeks starting
-// at from, in a single grouped query instead of one count per week and
-// type. Days are calendar days in Location: occurred_at is stored in
-// UTC and the zone is UTC-3 year-round, so the SQL day shift below is
-// exact for every date the dashboards can show.
 func (m Metrics) weeklyEvents(ctx context.Context, from time.Time, weeks int) ([]weekActivity, error) {
 	out := make([]weekActivity, weeks)
 	for i := range out {
@@ -455,7 +425,7 @@ func (m Metrics) weeklyEvents(ctx context.Context, from time.Time, weeks int) ([
 	}
 	rows, err := db.Table("catalog_events").
 		Select("event_type").
-		SelectRaw(localDayExpr).
+		SelectRaw(localDay("occurred_at")).
 		SelectRaw("count(*) as total").
 		WhereEq("workspace_id", m.workspaceID).
 		WhereIn("catalog_link_id", m.linkIDs).
@@ -503,7 +473,6 @@ type DailyPoint struct {
 	Quotes       int64  `json:"quotes"`
 }
 
-// addEvent folds one grouped event total into the day's bucket.
 func (p *DailyPoint) addEvent(eventType models.EventType, total int64) {
 	bucket, ok := eventBucket(eventType)
 	if !ok {
@@ -521,15 +490,6 @@ func (p *DailyPoint) addEvent(eventType models.EventType, total int64) {
 	}
 }
 
-// dailySeries is the chart's zero-filled per-day series for rng: opens,
-// product views, cart adds, searches, and quotes per calendar day in
-// Location. It groups in SQL by UTC day and hour — timestamps are
-// stored as UTC text, so substr reads them directly — and merges hours
-// before 03:00 UTC into the previous local day (Location is UTC-3
-// year-round) in Go, once per distinct day. Grouping in SQL instead of
-// bucketing each row through DayStart keeps the series to two queries
-// however wide the range is, and quotes keep the visible-to scope, so
-// the series total always matches the page totals.
 func (m Metrics) dailySeries(ctx context.Context, rng Range) ([]DailyPoint, error) {
 	loc := Location()
 	fromDay := DayStart(rng.Start)
@@ -546,45 +506,27 @@ func (m Metrics) dailySeries(ctx context.Context, rng Range) ([]DailyPoint, erro
 		out = append(out, DailyPoint{Date: key})
 	}
 
-	prevDay := map[string]string{}
-	localDay := func(utcDay, utcHour string) string {
-		if utcHour >= "03" {
-			return utcDay
-		}
-		if day, ok := prevDay[utcDay]; ok {
-			return day
-		}
-		day := utcDay
-		if parsed, err := time.ParseInLocation(time.DateOnly, utcDay, loc); err == nil {
-			day = parsed.AddDate(0, 0, -1).Format(time.DateOnly)
-		}
-		prevDay[utcDay] = day
-		return day
-	}
-
 	type dayCount struct {
 		EventType string
 		Day       string
-		Hour      string
 		Total     int64
 	}
 	eventRows, err := db.Table("catalog_events").
 		Select("event_type").
-		SelectRaw("substr(occurred_at, 1, 10) as day").
-		SelectRaw("substr(occurred_at, 12, 2) as hour").
+		SelectRaw(localDay("occurred_at")).
 		SelectRaw("count(*) as total").
 		WhereEq("workspace_id", m.workspaceID).
 		WhereIn("catalog_link_id", m.linkIDs).
 		WhereIn("event_type", analyticsEventTypes).
 		WhereGe("occurred_at", rng.Start).
 		WhereLt("occurred_at", rng.End).
-		GroupBy("event_type", "day", "hour").
+		GroupBy("event_type", "day").
 		Get[dayCount](ctx)
 	if err != nil {
 		return nil, err
 	}
 	for _, row := range eventRows {
-		if i, ok := index[localDay(row.Day, row.Hour)]; ok {
+		if i, ok := index[row.Day]; ok {
 			out[i].addEvent(models.EventType(row.EventType), row.Total)
 		}
 	}
@@ -593,21 +535,19 @@ func (m Metrics) dailySeries(ctx context.Context, rng Range) ([]DailyPoint, erro
 	// scope; the projection is unused because grouping is by day/hour.
 	type quoteDayCount struct {
 		Day   string
-		Hour  string
 		Total int64
 	}
 	quoteRows, err := m.quotesInRange(rng).
 		Select("catalog_link_id").
-		SelectRaw("substr(created_at, 1, 10) as day").
-		SelectRaw("substr(created_at, 12, 2) as hour").
+		SelectRaw(localDay("created_at")).
 		SelectRaw("count(*) as total").
-		GroupBy("day", "hour").
+		GroupBy("day").
 		Get[quoteDayCount](ctx)
 	if err != nil {
 		return nil, err
 	}
 	for _, row := range quoteRows {
-		if i, ok := index[localDay(row.Day, row.Hour)]; ok {
+		if i, ok := index[row.Day]; ok {
 			out[i].Quotes += row.Total
 		}
 	}
@@ -619,8 +559,6 @@ const (
 	topProductsLimit = 10
 )
 
-// zeroQuoteMinViews is the view count at which a product with no quotes
-// in range becomes a pricing or stock signal worth surfacing.
 const zeroQuoteMinViews = 5
 
 // LinkStat is one link's opens and quotes in the range, with its rep.
@@ -658,9 +596,7 @@ type RecentEvent struct {
 // AnalyticsReport is the whole analytics rollup for a range: headline
 // totals, the zero-filled daily series, per-link and per-rep activity,
 // product signals, and the recent feed. ByRep, TopProducts, and
-// ZeroQuoteProducts are admin-only: reps get nil slices for them, so
-// callers can gate the props on the same flag they scoped the reads
-// with.
+// ZeroQuoteProducts are admin-only: reps get nil slices for them.
 type AnalyticsReport struct {
 	Totals            Totals
 	Series            []DailyPoint
@@ -672,13 +608,8 @@ type AnalyticsReport struct {
 }
 
 // Analytics computes the analytics report for rng over the scoped links
-// (the same link set this Metrics was built with, loaded for their
-// titles and creators). The reads are independent aggregates over the
-// same range, so they run concurrently; errors still surface in a
-// fixed precedence (members, counts, quotes, series, recent, products).
-// Product activity needs the quote tallies' per-product counts, so for
-// admins it starts as soon as those land while the rest are still
-// running. Links with no opens and no quotes never appear in ByLink.
+// (the same link set this Metrics was built with). Links with no opens
+// and no quotes never appear in ByLink.
 func (m Metrics) Analytics(ctx context.Context, rng Range, links []models.CatalogLink, admin bool) (AnalyticsReport, error) {
 	var wg sync.WaitGroup
 	var members []models.WorkspaceMember
@@ -821,8 +752,6 @@ func repActivity(opensByRep, quotesByRep map[int64]int64, memberNames map[int64]
 	return stats
 }
 
-// topAndZeroQuoteProducts splits the sorted product activity into the
-// most-viewed products and the viewed-but-never-quoted pricing signals.
 func topAndZeroQuoteProducts(activity []ProductActivity) (top, zeroQuote []ProductActivity) {
 	top = []ProductActivity{}
 	zeroQuote = []ProductActivity{}

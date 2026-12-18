@@ -29,13 +29,13 @@ const importChunkSize = 250
 
 // ImportCatalog reads one stored spreadsheet (CSV or XLSX) and applies it to
 // the catalog. Existing SKUs update in place, so shared catalog links keep
-// pointing at the same products. Rows run in bounded chunks: one
-// transaction per chunk, and catalogwrite.Batch.ApplyRows isolates each
-// row in a nested transaction (savepoint), so a bad row is recorded on
-// the import and never aborts the valid rows.
+// pointing at the same products. Rows run in bounded chunks, and a bad
+// row is recorded on the import and never aborts the valid rows.
 type ImportCatalog struct {
 	ImportID int64
 }
+
+func (ImportCatalog) JobName() string { return "import-catalog" }
 
 func (j ImportCatalog) Handle(ctx context.Context) error {
 	imp, err := model.Find[models.CatalogImport](ctx, j.ImportID)
@@ -152,15 +152,6 @@ func spreadsheetRows(data []byte) ([][]string, error) {
 	return f.GetRows(sheets[0])
 }
 
-// applyImportChunk applies one bounded chunk of rows in a single
-// transaction. The transaction takes the workspace row lock and
-// re-checks the importer is still an active admin, then preloads the
-// chunk's categories, products, tiers, and prices through
-// catalogwrite.Batch and writes the rows through Batch.ApplyRows — the
-// one row writer, which isolates each row's failure itself. The price
-// list's workspace membership was already verified once by Handle;
-// chunks trust it. A fatal error (such as a canceled context) is
-// returned so Handle surfaces it instead of recording row errors.
 func applyImportChunk(ctx context.Context, workspaceID, priceListID, importedByMemberID int64, rows []catalog.ImportRow) (int64, []catalog.RowError, error) {
 	var imported int64
 	var errs []catalog.RowError

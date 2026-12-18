@@ -32,10 +32,6 @@ type statusCounts struct {
 	Closed    int `json:"closed"`
 }
 
-// quoteRow is one inbox row: the stored quote plus the buyer's display
-// phone and wa.me link, resolved on the server so the page never
-// rebuilds them from the stored digits. Legacy rows stored raw are
-// parsed here with a digits fallback (phone.DisplayAndURL).
 type quoteRow struct {
 	models.QuoteRequest
 	BuyerPhoneDisplay string `json:"buyer_phone_display"`

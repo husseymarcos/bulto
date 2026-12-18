@@ -1,4 +1,4 @@
-import mark from '../../images/bulto-mark.webp';
+import mark from '../../images/bulto-mark.svg';
 import dragon from '../../images/dragon-flight.webp';
 import './Logo.css';
 

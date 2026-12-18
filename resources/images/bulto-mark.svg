@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x2=".35" y2="1">
+      <stop offset="0.0" stop-color="#baffdf"/>
+      <stop offset="0.5" stop-color="#48f5b5"/>
+      <stop offset="1.0" stop-color="#00ae79"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="57" fill="url(#bg)"/>
+  <linearGradient id="face" x2=".35" y2="1">
+    <stop offset="0.0" stop-color="#337869"/>
+    <stop offset="0.3333333333333333" stop-color="#073b34"/>
+    <stop offset="0.6666666666666666" stop-color="#001e1b"/>
+    <stop offset="1.0" stop-color="#064539"/>
+  </linearGradient>
+  <defs>
+    <path id="letter" fill-rule="evenodd" d="M56 69Q56 45 80 45H140C193 45 207 99 178 123C217 144 203 207 146 207H80Q56 207 56 183Z M99 82V109H137C157 109 157 82 137 82Z M99 142V170H143C165 170 165 142 143 142Z"/>
+    <filter id="shadow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="9"/>
+    </filter>
+    <clipPath id="mask">
+      <path clip-rule="evenodd" d="M56 69Q56 45 80 45H140C193 45 207 99 178 123C217 144 203 207 146 207H80Q56 207 56 183Z M99 82V109H137C157 109 157 82 137 82Z M99 142V170H143C165 170 165 142 143 142Z"/>
+    </clipPath>
+    <linearGradient id="rim" x2=".28" y2="1">
+      <stop stop-color="#b5ffee"/>
+      <stop offset=".18" stop-color="#4f9987"/>
+      <stop offset=".52" stop-color="#133c35"/>
+      <stop offset="1" stop-color="#358470"/>
+    </linearGradient>
+    <filter id="sm">
+      <feGaussianBlur stdDeviation="1.5"/>
+    </filter>
+  </defs>
+  <g transform="translate(0 -3)">
+    <use href="#letter" y="12" fill="#002b23" opacity=".44" filter="url(#shadow)"/>
+    <use href="#letter" y="7" fill="#001e19"/>
+    <use href="#letter" y="4" fill="#03372c"/>
+    <use href="#letter" fill="url(#face)"/>
+    <g clip-path="url(#mask)">
+      <use href="#letter" fill="none" stroke="url(#rim)" stroke-width="8" filter="url(#sm)" opacity=".8"/>
+      <path d="M58 93V69Q58 47 80 47H138M101 110H139Q151 110 153 100M101 171H144Q157 171 159 158" fill="none" stroke="#dcfff8" stroke-opacity=".72" stroke-width="1.4"/>
+    </g>
+  </g>
+</svg>

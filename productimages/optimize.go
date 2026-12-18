@@ -469,16 +469,6 @@ func newKernelDistrib(k scaleKernel, dw, sw int) kernelDistrib {
 	return kernelDistrib{sources, contribs}
 }
 
-// v257tab[v] is float64(v*0x101), the 16-bit expansion of a byte
-// channel. Looking it up replaces a multiply and a conversion in the
-// scale tap loops; the values are exact, so products round identically.
-var v257tab = func() (t [256]float64) {
-	for i := range t {
-		t[i] = float64(uint32(i) * 0x101)
-	}
-	return t
-}()
-
 func ftou(f float64) uint16 {
 	i := int32(float64(0xffff*f) + 0.5)
 	if i > 0xffff {
@@ -496,7 +486,10 @@ func ftou(f float64) uint16 {
 // The vertical pass accumulates tap-major (one contributor row at a
 // time across the whole row) instead of gathering strided pixels per
 // output pixel; each output pixel still adds its taps in the same
-// order, so the floating-point results are identical.
+// order, so the floating-point results are identical. Every tap
+// product keeps the library's explicit float64 conversion: without
+// it the compiler may fuse multiply-add into an FMA (arm64, or amd64
+// with GOAMD64=v3), changing rounding and breaking bit-identity.
 func scaleRGBA(dst, src *image.RGBA, k scaleKernel) {
 	sr := src.Bounds()
 	dw, dh := dst.Bounds().Dx(), dst.Bounds().Dy()
@@ -505,7 +498,6 @@ func scaleRGBA(dst, src *image.RGBA, k scaleKernel) {
 	vertical := newKernelDistrib(k, dh, sh)
 	tmp := make([][4]float64, dw*sh)
 	baseX := (sr.Min.X - src.Rect.Min.X) * 4
-	pix := src.Pix
 	forRowRange(sh, sw*sh, func(y0, y1 int) {
 		for y := y0; y < y1; y++ {
 			t := y * dw
@@ -514,10 +506,10 @@ func scaleRGBA(dst, src *image.RGBA, k scaleKernel) {
 				var pr, pg, pb, pa float64
 				for _, c := range horizontal.contribs[s.i:s.j] {
 					pi := row + int(c.coord)*4
-					pr += v257tab[pix[pi+0]] * c.weight
-					pg += v257tab[pix[pi+1]] * c.weight
-					pb += v257tab[pix[pi+2]] * c.weight
-					pa += v257tab[pix[pi+3]] * c.weight
+					pr += float64(float64(uint32(src.Pix[pi+0])*0x101) * c.weight)
+					pg += float64(float64(uint32(src.Pix[pi+1])*0x101) * c.weight)
+					pb += float64(float64(uint32(src.Pix[pi+2])*0x101) * c.weight)
+					pa += float64(float64(uint32(src.Pix[pi+3])*0x101) * c.weight)
 				}
 				tmp[t] = [4]float64{
 					pr * s.invTotalWeightFFFF,
@@ -539,10 +531,10 @@ func scaleRGBA(dst, src *image.RGBA, k scaleKernel) {
 				srcRow := tmp[int(c.coord)*dw:]
 				for x := 0; x < dw; x++ {
 					p := &srcRow[x]
-					acc[x][0] += p[0] * w
-					acc[x][1] += p[1] * w
-					acc[x][2] += p[2] * w
-					acc[x][3] += p[3] * w
+					acc[x][0] += float64(p[0] * w)
+					acc[x][1] += float64(p[1] * w)
+					acc[x][2] += float64(p[2] * w)
+					acc[x][3] += float64(p[3] * w)
 				}
 			}
 			d := dst.PixOffset(dst.Rect.Min.X, dst.Rect.Min.Y+y)

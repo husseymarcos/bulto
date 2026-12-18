@@ -1,6 +1,11 @@
 package catalog
 
-import "testing"
+import (
+	"errors"
+	"math"
+	"strings"
+	"testing"
+)
 
 func TestWhatsAppMessage(t *testing.T) {
 	priced := PriceList{Currency: USD, ShowPrices: true, UnitCents: map[int64]int64{2: 199, 3: 150}}
@@ -89,6 +94,78 @@ Total unidades: 120
 			}
 			if got != tt.want {
 				t.Errorf("message mismatch\ngot:\n%s\nwant:\n%s", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestWhatsAppMessageErrors pins the failure behavior the single-pass
+// renderer must keep from the old Total()-then-render version: the
+// first failing line wins, hidden price lists still surface a priced
+// line's overflow, and a failed message is always empty.
+func TestWhatsAppMessageErrors(t *testing.T) {
+	pricedLine := func(sku string, cents int64, currency Currency) Line {
+		return Line{SKU: sku, ProductName: "Producto", Tier: caja, Packs: 1,
+			Price: Price{UnitPrice: Money{Cents: cents, Currency: currency}}}
+	}
+	tests := []struct {
+		name    string
+		quote   *Quote
+		wantErr error
+		wantSKU string
+	}{
+		{
+			name: "subtotal overflow",
+			quote: &Quote{
+				PriceList: PriceList{Currency: USD, ShowPrices: true},
+				Lines:     []Line{pricedLine("BIG-1", math.MaxInt64, USD)},
+			},
+			wantErr: ErrOverflow, wantSKU: "BIG-1",
+		},
+		{
+			name: "currency mismatch",
+			quote: &Quote{
+				PriceList: PriceList{Currency: USD, ShowPrices: true},
+				Lines: []Line{
+					pricedLine("OK-1", 100, USD),
+					pricedLine("ARS-1", 100, ARS),
+				},
+			},
+			wantErr: ErrCurrencyMismatch, wantSKU: "ARS-1",
+		},
+		{
+			name: "hidden list still reports priced line overflow",
+			quote: &Quote{
+				PriceList: PriceList{Currency: USD, ShowPrices: false},
+				Lines:     []Line{pricedLine("BIG-2", math.MaxInt64, USD)},
+			},
+			wantErr: ErrOverflow, wantSKU: "BIG-2",
+		},
+		{
+			name: "sum overflow",
+			quote: &Quote{
+				PriceList: PriceList{Currency: USD, ShowPrices: true},
+				Lines: []Line{
+					{SKU: "SUM-1", ProductName: "Producto", Tier: Tier{ID: 9, Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, Packs: 1,
+						Price: Price{UnitPrice: Money{Cents: math.MaxInt64/2 + 1, Currency: USD}}},
+					{SKU: "SUM-2", ProductName: "Producto", Tier: Tier{ID: 9, Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, Packs: 1,
+						Price: Price{UnitPrice: Money{Cents: math.MaxInt64/2 + 1, Currency: USD}}},
+				},
+			},
+			wantErr: ErrOverflow,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := Order{Quote: tt.quote}.WhatsAppMessage()
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if got != "" {
+				t.Fatalf("message = %q, want empty on error", got)
+			}
+			if tt.wantSKU != "" && !strings.Contains(err.Error(), tt.wantSKU) {
+				t.Fatalf("err = %v, want it to name line %s", err, tt.wantSKU)
 			}
 		})
 	}

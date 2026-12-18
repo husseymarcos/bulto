@@ -1,0 +1,54 @@
+import "design/tokens/colors@light.elyx" as light
+
+// The app's raw scale (resources/css/app.css). Used to build the `colors` roles, not directly in components.
+export palette = tokens {
+  white: .white,
+  neutral-100: .whitesmoke,
+  neutral-200: rgb(89.8039%, 89.8039%, 89.8039%),
+  neutral-300: rgb(83.1373%, 83.1373%, 83.1373%),
+  neutral-400: rgb(63.9216%, 63.9216%, 63.9216%),
+  neutral-500: rgb(45.098%, 45.098%, 45.098%),
+  neutral-600: rgb(32.1569%, 32.1569%, 32.1569%),
+  neutral-700: rgb(25.098%, 25.098%, 25.098%),
+  neutral-800: rgb(14.902%, 14.902%, 14.902%),
+  neutral-900: rgb(9.0196%, 9.0196%, 9.0196%),
+  neutral-950: rgb(3.9216%, 3.9216%, 3.9216%),
+  black: .black,
+  emerald-300: rgb(43.1373%, 90.5882%, 71.7647%),
+  emerald-400: rgb(20.3922%, 82.7451%, 60%),
+  emerald-500: rgb(6.2745%, 72.549%, 50.5882%),
+  emerald-700: rgb(1.5686%, 47.0588%, 34.1176%),
+  emerald-950: rgb(0.7843%, 17.2549%, 13.3333%),
+  red-300: rgb(98.8235%, 64.7059%, 64.7059%),
+  red-400: rgb(97.2549%, 44.3137%, 44.3137%),
+  red-700: rgb(72.549%, 10.9804%, 10.9804%)
+}
+
+// Color roles. Values without a context are the dark theme's; the light ones are in colors@light.elyx.
+@variants(light.lightColors)
+export colors = tokens {
+  background: palette.neutral-950,
+  surface: palette.neutral-900,
+  surface-raised: rgb(17.2549%, 17.2549%, 18.0392%),
+  surface-raised-end: rgb(12.1569%, 12.1569%, 12.9412%),
+  sunken: rgb(1.9608%, 1.9608%, 1.9608%),
+  border: rgb(100%, 100%, 100%, 7%),
+  border-soft: rgb(100%, 100%, 100%, 5%),
+  border-strong: rgb(100%, 100%, 100%, 14%),
+  text: palette.white,
+  text-secondary: palette.neutral-300,
+  text-muted: palette.neutral-400,
+  text-disabled: palette.neutral-600,
+  primary: palette.white,
+  primary-end: .gainsboro,
+  on-primary: palette.neutral-950,
+  accent: palette.emerald-400,
+  accent-soft: rgb(20.392%, 82.745%, 60%, 15%),
+  on-accent: palette.emerald-950,
+  danger: palette.red-400,
+  danger-text: palette.red-300,
+  danger-soft: rgb(97.255%, 44.314%, 44.314%, 14%),
+  scrim: rgb(0%, 0%, 0%, 60%),
+  shadow: rgb(0%, 0%, 0%, 50%),
+  highlight: rgb(100%, 100%, 100%, 7%)
+}

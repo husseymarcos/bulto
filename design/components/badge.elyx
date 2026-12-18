@@ -1,0 +1,49 @@
+use "design/fonts/Geist-Medium.ttf"
+
+import "design/components/typography.elyx" as typo
+import "design/tokens/colors.elyx" as color
+import "design/tokens/sizes.elyx" as sizes
+
+// Neutral badge for statuses and short counts.
+@variants(success, danger)
+export badge = frame {
+  left: 0px,
+  top: 0px,
+  layout: {stack: {align-items: .center}},
+  fill: color.colors.border,
+  corner-radius: sizes.radii.small,
+  padding: [1px, 6px],
+  children: labelText,
+
+  labelText = text : typo.caption {
+    left: 0px,
+    top: 0px,
+    contents: "Draft",
+    font-style: "Medium",
+    fill[0].color: color.colors.text-secondary
+  }
+}
+
+// Positive: in stock, discounts, active.
+export success = frame : badge {
+  left: 80px,
+  top: 0px,
+  fill[0].color: color.colors.accent-soft,
+
+  labelText {
+    fill[0].color: color.colors.accent,
+    contents: "In stock"
+  }
+}
+
+// Negative: out of stock, expired.
+export danger = frame : badge {
+  left: 160px,
+  top: 0px,
+  fill[0].color: color.colors.danger-soft,
+
+  labelText {
+    fill[0].color: color.colors.danger-text,
+    contents: "Out of stock"
+  }
+}

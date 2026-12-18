@@ -1,0 +1,32 @@
+import "design/tokens/colors.elyx" as base
+
+@context(appearance="light")
+file {}
+
+// Light-theme color roles: neutrals with a slight green tint, like app.css's light-dark().
+export lightColors = tokens : base.colors {
+  background: rgb(96.0784%, 96.8627%, 96.4706%),
+  surface: .white,
+  surface-raised: .white,
+  surface-raised-end: rgb(92.9412%, 94.5098%, 93.7255%),
+  sunken: rgb(98.4314%, 98.8235%, 98.4314%),
+  border: rgb(9.02%, 14.51%, 11.76%, 14%),
+  border-soft: rgb(9.02%, 14.51%, 11.76%, 9%),
+  border-strong: rgb(9.02%, 14.51%, 11.76%, 22%),
+  text: rgb(6.6667%, 9.0196%, 7.8431%),
+  text-secondary: rgb(22.3529%, 26.6667%, 24.7059%),
+  text-muted: rgb(31.3726%, 36.0784%, 33.7255%),
+  text-disabled: rgb(54.1176%, 57.6471%, 55.6863%),
+  primary: rgb(14.902%, 22.7451%, 19.2157%),
+  primary-end: rgb(7.8431%, 14.902%, 11.7647%),
+  on-primary: .white,
+  accent: rgb(1.5686%, 47.0588%, 34.1176%),
+  accent-soft: rgb(1.569%, 47.059%, 34.118%, 10%),
+  on-accent: .white,
+  danger: rgb(72.549%, 10.9804%, 10.9804%),
+  danger-text: rgb(72.549%, 10.9804%, 10.9804%),
+  danger-soft: rgb(72.549%, 10.98%, 10.98%, 8%),
+  scrim: rgb(9.02%, 14.51%, 11.76%, 35%),
+  shadow: rgb(9.02%, 14.51%, 11.76%, 10%),
+  highlight: .white
+}

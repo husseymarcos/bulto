@@ -1,0 +1,89 @@
+use "design/fonts/Geist-Medium.ttf"
+
+import "design/components/typography.elyx" as typo
+import "design/tokens/colors.elyx" as color
+import "design/tokens/sizes.elyx" as sizes
+
+// Toggle, off. The knob is white in both themes.
+@variants(on, disabled)
+export toggle = frame {
+  left: 0px,
+  top: 0px,
+  width: 36px,
+  height: 20px,
+  layout: {stack: {align-items: .center}},
+  fill: color.colors.border-strong,
+  shadow: {
+    inner-shadow: {
+      color: color.colors.shadow,
+      offset: point(0px, 1px),
+      blur-radius: 2px
+    }
+  },
+  corner-radius: sizes.radii.full,
+  padding: 2px,
+  children: knob,
+
+  knob = frame {
+    width: 16px,
+    height: 16px,
+    fill: .white,
+    shadow: {
+      drop-shadow: {
+        color: rgb(0%, 0%, 0%, 30%),
+        offset: point(0px, 1px),
+        blur-radius: 2px
+      }
+    },
+    corner-radius: sizes.radii.full
+  }
+}
+
+// On: accent track, knob on the right.
+export on = frame : toggle {
+  left: 60px,
+  top: 0px,
+  fill[0].color: color.colors.accent,
+  layout.stack.justify-content: .end
+}
+
+// Disabled.
+export disabled = frame : toggle {
+  left: 120px,
+  top: 0px,
+  opacity: 0.45
+}
+
+// Setting row: title, description and the toggle on the right.
+export toggleRow = frame {
+  left: 0px,
+  top: 60px,
+  width: 360px,
+  layout: {stack: {align-items: .center, item-gap: sizes.spacing.x4}},
+  children: [textGroup, control],
+
+  textGroup = frame {
+    width: 100%,
+    layout: {stack: {direction: .column, item-gap: 2px}},
+    children: [title, description],
+
+    title = text : typo.body {
+      left: 0px,
+      top: 0px,
+      contents: "Show prices",
+      font-style: "Medium"
+    }
+
+    description = text : typo.small {
+      left: 0px,
+      top: 0px,
+      width: 100%,
+      contents: "Buyers see the prices of their assigned list."
+    }
+  }
+
+  control = frame : toggle {
+    left: 0px,
+    top: 0px
+  }
+}

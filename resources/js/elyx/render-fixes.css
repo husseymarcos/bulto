@@ -1,0 +1,14 @@
+/*
+ * Elyx's renderer keeps its own gray button background under Tailwind's
+ * preflight reset, which browsers drop. Restate the reset, in the same layer
+ * so utilities such as bg-emerald-400 still win, as they do in the app.
+ */
+@layer base {
+    button,
+    input,
+    select,
+    optgroup,
+    textarea {
+        background-color: transparent;
+    }
+}

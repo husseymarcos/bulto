@@ -1,0 +1,63 @@
+import "design/tokens/colors.elyx" as color
+import "design/images/icons/plus.svg" as svgPlus
+import "design/images/icons/search.svg" as svgSearch
+import "design/images/icons/close.svg" as svgClose
+import "design/images/icons/check.svg" as svgCheck
+import "design/images/icons/chevron-down.svg" as svgChevronDown
+import "design/images/icons/alert.svg" as svgAlert
+import "design/images/icons/package.svg" as svgPackage
+import "design/images/icons/trash.svg" as svgTrash
+
+// 16px Lucide icon tinted with the text color. Change the glyph with a variant or with `contents`.
+@variants(search, close, check, chevronDown, alert, package, trash)
+export glyph = asset {
+  left: 0px,
+  top: 0px,
+  width: 16px,
+  height: 16px,
+  fill: color.colors.text,
+  contents: svgPlus,
+  sizing: .fit
+}
+
+export search = asset : glyph {
+  left: 32px,
+  top: 0px,
+  contents: svgSearch
+}
+
+export close = asset : glyph {
+  left: 64px,
+  top: 0px,
+  contents: svgClose
+}
+
+export check = asset : glyph {
+  left: 96px,
+  top: 0px,
+  contents: svgCheck
+}
+
+export chevronDown = asset : glyph {
+  left: 128px,
+  top: 0px,
+  contents: svgChevronDown
+}
+
+export alert = asset : glyph {
+  left: 160px,
+  top: 0px,
+  contents: svgAlert
+}
+
+export package = asset : glyph {
+  left: 192px,
+  top: 0px,
+  contents: svgPackage
+}
+
+export trash = asset : glyph {
+  left: 224px,
+  top: 0px,
+  contents: svgTrash
+}

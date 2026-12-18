@@ -1,0 +1,185 @@
+import "design/components/typography.elyx" as typo
+import "design/tokens/colors.elyx" as color
+import "design/components/button.elyx" as buttons
+import "design/tokens/sizes.elyx" as sizes
+import "design/components/label.elyx" as labels
+import "design/components/field.elyx" as fields
+import "design/components/toggle.elyx" as toggles
+import "design/components/badge.elyx" as badges
+
+// Admin settings panel: header, fields, toggle settings and a footer with actions.
+export panel = frame {
+  left: 0px,
+  top: 0px,
+  width: 440px,
+  layout: {stack: {direction: .column}},
+  fill: color.colors.surface,
+  border: color.colors.border,
+  shadow: [
+    {
+      inner-shadow: {
+        color: color.colors.highlight,
+        offset: point(0px, 1px),
+        blur-radius: 0px
+      }
+    },
+    {
+      drop-shadow: {
+        color: color.colors.shadow,
+        offset: point(0px, 8px),
+        blur-radius: 24px,
+        spread: -12px
+      }
+    }
+  ],
+  corner-radius: sizes.radii.large,
+  overflow: .clip,
+  children: [header, form, settings, footer],
+
+  header = frame {
+    width: 100%,
+    layout: {
+      stack: {justify-content: .space-between, item-gap: sizes.spacing.x3}
+    },
+    padding: [sizes.spacing.x5, sizes.spacing.x5, 0px],
+    children: [textGroup, status],
+
+    textGroup = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: 2px}},
+      children: [title, description],
+
+      title = text : typo.heading {
+        left: 0px,
+        top: 0px,
+        contents: "Public catalog"
+      }
+
+      description = text : typo.small {
+        left: 0px,
+        top: 0px,
+        width: 100%,
+        contents: "How buyers who open a link see your catalog."
+      }
+    }
+
+    status = frame : badges.success {
+      left: 0px,
+      top: 0px,
+
+      labelText {
+        contents: "Active"
+      }
+    }
+  }
+
+  form = frame {
+    width: 100%,
+    layout: {stack: {direction: .column, item-gap: sizes.spacing.x4}},
+    padding: sizes.spacing.x5,
+    children: [companyName, phone],
+
+    companyName = frame : fields.field {
+      left: 0px,
+      top: 0px,
+      width: 100%,
+
+      input {
+        inputText {
+          fill[0].color: color.colors.text,
+          contents: "Ríos Wholesale"
+        }
+      }
+    }
+
+    phone = frame : fields.field {
+      left: 0px,
+      top: 0px,
+      width: 100%,
+
+      hint {
+        contents: "Orders go to this number when the link has no sales rep."
+      }
+
+      input {
+        inputText {
+          contents: "+54 9 11 5555-0100"
+        }
+      }
+
+      @with-variant(labels.withOptional)
+      label {
+        left: 0px,
+        top: 0px
+      }
+    }
+  }
+
+  settings = frame {
+    width: 100%,
+    layout: {stack: {direction: .column, item-gap: sizes.spacing.x4}},
+    border: {color: color.colors.border-soft, sides: .top},
+    padding: sizes.spacing.x5,
+    children: [prices, pin],
+
+    prices = frame : toggles.toggleRow {
+      left: 0px,
+      top: 0px,
+      width: 100%,
+
+      @with-variant(toggles.on)
+      control {
+        left: 0px
+      }
+    }
+
+    pin = frame : toggles.toggleRow {
+      left: 0px,
+      top: 0px,
+      width: 100%,
+
+      textGroup {
+        title {
+          contents: "Require PIN"
+        }
+
+        description {
+          contents: "Adds a 4-digit code on top of the link."
+        }
+      }
+    }
+  }
+
+  footer = frame {
+    width: 100%,
+    layout: {
+      stack: {
+        justify-content: .end,
+        align-items: .center,
+        item-gap: sizes.spacing.x2
+      }
+    },
+    fill: color.colors.border-soft,
+    border: {color: color.colors.border-soft, sides: .top},
+    padding: [sizes.spacing.x3, sizes.spacing.x5],
+    children: [discard, save],
+
+    discard = frame : buttons.ghost {
+      left: 0px,
+      top: 0px,
+
+      label {
+        contents: "Discard"
+      }
+    }
+
+    save = frame : buttons.primary {
+      left: 0px,
+      top: 0px,
+
+      label {
+        contents: "Save changes"
+      }
+    }
+  }
+}

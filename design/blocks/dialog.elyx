@@ -1,0 +1,128 @@
+import "design/components/typography.elyx" as typo
+import "design/tokens/colors.elyx" as color
+import "design/components/glyph.elyx" as glyphs
+import "design/components/button.elyx" as buttons
+import "design/tokens/sizes.elyx" as sizes
+import "design/components/field.elyx" as fields
+
+// Confirmation dialog: title with a close button, explanation, an optional field and actions on the right.
+export dialog = frame {
+  left: 0px,
+  top: 0px,
+  width: 400px,
+  layout: {stack: {direction: .column, item-gap: sizes.spacing.x4}},
+  fill: color.colors.surface,
+  border: color.colors.border,
+  shadow: [
+    {
+      inner-shadow: {
+        color: color.colors.highlight,
+        offset: point(0px, 1px),
+        blur-radius: 0px
+      }
+    },
+    {
+      drop-shadow: {
+        color: color.colors.shadow,
+        offset: point(0px, 16px),
+        blur-radius: 40px
+      }
+    }
+  ],
+  corner-radius: sizes.radii.large,
+  padding: sizes.spacing.x5,
+  children: [header, message, confirmation, actions],
+
+  header = frame {
+    width: 100%,
+    layout: {
+      stack: {
+        justify-content: .space-between,
+        align-items: .center,
+        item-gap: sizes.spacing.x3
+      }
+    },
+    children: [title, close],
+
+    title = text : typo.heading {
+      left: 0px,
+      top: 0px,
+      contents: "Delete the Wholesale list?"
+    }
+
+    close = frame : buttons.ghost {
+      left: 0px,
+      top: 0px,
+      width: sizes.heights.control-small,
+      height: sizes.heights.control-small,
+      padding-left: 0px,
+      padding-right: 0px,
+
+      label {
+        display: .none
+      }
+
+      @with-variant(glyphs.close)
+      glyph {
+        left: 0px,
+        display: .visible
+      }
+    }
+  }
+
+  message = text : typo.small {
+    left: 0px,
+    top: 0px,
+    width: 100%,
+    contents: "The 12 links that use this list switch to “No prices”. This can't be undone."
+  }
+
+  confirmation = frame : fields.field {
+    left: 0px,
+    top: 0px,
+    width: 100%,
+
+    input {
+      inputText {
+        fill[0].color: color.colors.text,
+        contents: "DELETE"
+      }
+    }
+
+    hint {
+      display: .none
+    }
+
+    label {
+      labelText {
+        contents: "Type DELETE to confirm"
+      }
+    }
+  }
+
+  actions = frame {
+    width: 100%,
+    layout: {
+      stack: {
+        justify-content: .end,
+        align-items: .center,
+        item-gap: sizes.spacing.x2
+      }
+    },
+    children: [cancel, confirm],
+
+    cancel = frame : buttons.ghost {
+      left: 0px,
+      top: 0px
+    }
+
+    confirm = frame : buttons.danger {
+      left: 0px,
+      top: 0px,
+
+      label {
+        contents: "Delete list"
+      }
+    }
+  }
+}

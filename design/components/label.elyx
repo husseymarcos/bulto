@@ -1,0 +1,40 @@
+use "design/fonts/Geist-Medium.ttf"
+
+import "design/components/typography.elyx" as typo
+
+// Label for a form control. The "Optional" marker is hidden by default.
+@variants(withOptional)
+export label = frame {
+  left: 0px,
+  top: 0px,
+  layout: {stack: {align-items: .center, item-gap: 6px}},
+  children: [labelText, optional],
+
+  labelText = text : typo.small {
+    left: 0px,
+    top: 0px,
+    contents: "Name",
+    font-style: "Medium"
+  }
+
+  optional = text : typo.caption {
+    left: 0px,
+    top: 0px,
+    display: .none,
+    contents: "Optional"
+  }
+}
+
+// Label for a field that can be left empty.
+export withOptional = frame : label {
+  left: 106px,
+  top: 40px,
+
+  labelText {
+    contents: "WhatsApp phone"
+  }
+
+  optional {
+    display: .visible
+  }
+}

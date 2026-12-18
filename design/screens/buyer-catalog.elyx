@@ -1,0 +1,690 @@
+use "design/fonts/Geist-Regular.ttf"
+use "design/fonts/Geist-Medium.ttf"
+use "design/fonts/Geist-SemiBold.ttf"
+use "design/fonts/GeistMono-Regular.ttf"
+use "design/fonts/GeistMono-Medium.ttf"
+
+import "resources/js/elyx/BuyerProductCardPreview.tsx" as card
+import "resources/js/components/ui.tsx" as ui
+import "resources/js/components/Catalog.tsx" as catalog
+
+// Buyer catalog (/c/{token}) on a 375px phone.
+export buyerCatalog = frame {
+  doc: "Catalog open, no search, All category. The buyer has already added 3 products, so the view-order bar floats at the bottom.",
+  meta: {code: "resources/js/pages/Catalog/Show.tsx#Show"},
+  left: 0px,
+  top: 0px,
+  width: 375px,
+  height: 812px,
+  layout: {stack: {direction: .column}},
+  fill: rgb(3.9216%, 3.9216%, 3.9216%),
+  overflow: .clip,
+  children: [heading, productGrid, orderBar],
+
+  heading = frame {
+    width: 100%,
+    layout: {stack: {direction: .column, item-gap: 12px}},
+    fill: rgb(3.9216%, 3.9216%, 3.9216%, 85%),
+    border: {color: rgb(32.1569%, 32.1569%, 32.1569%, 20%), sides: .bottom},
+    padding: [16px, 16px, 12px],
+    children: [brand, searchField, categories],
+
+    brand = frame {
+      width: 100%,
+      layout: {stack: {align-items: .center, item-gap: 12px}},
+      children: [initials, brandNames],
+
+      initials = frame {
+        width: 36px,
+        height: 36px,
+        layout: {stack: {justify-content: .center, align-items: .center}},
+        fill: {
+          linear-gradient: {
+            angle: 180deg,
+            stops: [
+              stop(0%, rgb(17.2549%, 17.2549%, 18.0392%)),
+              stop(100%, rgb(12.1569%, 12.1569%, 12.9412%))
+            ]
+          }
+        },
+        border: rgb(100%, 100%, 100%, 7%),
+        shadow: {
+          drop-shadow: {
+            color: rgb(0%, 0%, 0%, 50%),
+            offset: point(0px, 1px),
+            blur-radius: 2px
+          }
+        },
+        corner-radius: 8px,
+        children: initialsText,
+
+        initialsText = text {
+          fill: .white,
+          contents: "MR",
+          font-size: 12,
+          font-style: "SemiBold"
+        }
+      }
+
+      brandNames = frame {
+        layout: {stack: {direction: .column}},
+        children: [company, priceList],
+
+        company = text {
+          fill: .white,
+          contents: "Mayorista Ríos",
+          font-size: 14,
+          font-style: "SemiBold",
+          line-height: 1.43
+        }
+
+        priceList = text {
+          fill: rgb(45.098%, 45.098%, 45.098%),
+          contents: "Lista mayorista · Diciembre",
+          font-size: 12,
+          line-height: 1.33
+        }
+      }
+    }
+
+    searchField = frame : ui.SearchInput {
+      props: {
+        label: "Buscar por nombre o SKU",
+        placeholder: "Buscar por nombre o SKU…",
+        shortcut: ""
+      },
+      width: 100%,
+      height: 36px
+    }
+
+    categories = frame {
+      width: 100%,
+      layout: {stack: {item-gap: 6px}},
+      children: [catAll, catGrocery, catDrinks, catCleaning, catToiletries],
+
+      catAll = frame {
+        height: 32px,
+        layout: {stack: {align-items: .center}},
+        fill: {
+          linear-gradient: {
+            angle: 180deg,
+            stops: [
+              stop(0%, rgb(17.2549%, 17.2549%, 18.0392%)),
+              stop(100%, rgb(12.1569%, 12.1569%, 12.9412%))
+            ]
+          }
+        },
+        border: rgb(100%, 100%, 100%, 7%),
+        shadow: {
+          drop-shadow: {
+            color: rgb(0%, 0%, 0%, 50%),
+            offset: point(0px, 1px),
+            blur-radius: 2px
+          }
+        },
+        corner-radius: 8px,
+        padding: [0px, 12px],
+        children: catAllText,
+
+        catAllText = text {
+          fill: .white,
+          contents: "Todos (48)",
+          font-size: 14
+        }
+      }
+
+      catGrocery = frame {
+        height: 32px,
+        layout: {stack: {align-items: .center}},
+        padding: [0px, 12px],
+        children: catGroceryText,
+
+        catGroceryText = text {
+          fill: rgb(63.9216%, 63.9216%, 63.9216%),
+          contents: "Almacén (21)",
+          font-size: 14
+        }
+      }
+
+      catDrinks = frame {
+        height: 32px,
+        layout: {stack: {align-items: .center}},
+        padding: [0px, 12px],
+        children: catDrinksText,
+
+        catDrinksText = text {
+          fill: rgb(63.9216%, 63.9216%, 63.9216%),
+          contents: "Bebidas (9)",
+          font-size: 14
+        }
+      }
+
+      catCleaning = frame {
+        height: 32px,
+        layout: {stack: {align-items: .center}},
+        padding: [0px, 12px],
+        children: catCleaningText,
+
+        catCleaningText = text {
+          fill: rgb(63.9216%, 63.9216%, 63.9216%),
+          contents: "Limpieza (12)",
+          font-size: 14
+        }
+      }
+
+      catToiletries = frame {
+        height: 32px,
+        layout: {stack: {align-items: .center}},
+        padding: [0px, 12px],
+        children: catToiletriesText,
+
+        catToiletriesText = text {
+          fill: rgb(63.9216%, 63.9216%, 63.9216%),
+          contents: "Perfumería (6)",
+          font-size: 14
+        }
+      }
+    }
+  }
+
+  productGrid = frame {
+    width: 100%,
+    layout: {
+      grid: {
+        columns: [1fr, 1fr],
+        column-gap: 12px,
+        row-gap: 12px,
+        justify-items: .stretch
+      }
+    },
+    padding: [16px, 16px, 112px],
+    children: [yerba, oil, rice, bleach, soda, toiletPaper],
+
+    yerba = frame : card.BuyerProductCardPreview {
+      props: {
+        currency: "ARS",
+        inCart: 2,
+        name: "Yerba mate Playadito 1 kg",
+        priceCents: 458000,
+        stockStatus: "in_stock",
+        tiers: "Unidad · Bulto x10 · Bulto x30"
+      }
+    }
+
+    oil = frame : card.BuyerProductCardPreview {
+      props: {
+        currency: "ARS",
+        inCart: 0,
+        name: "Aceite de girasol Natura 1,5 L",
+        priceCents: 329000,
+        stockStatus: "in_stock",
+        tiers: "Unidad · Caja x12"
+      }
+    }
+
+    rice = frame : card.BuyerProductCardPreview {
+      props: {
+        currency: "ARS",
+        inCart: 1,
+        name: "Arroz largo fino Gallo Oro 1 kg",
+        priceCents: 164000,
+        stockStatus: "in_stock",
+        tiers: "Bolsón x10"
+      }
+    }
+
+    bleach = frame : card.BuyerProductCardPreview {
+      props: {
+        currency: "ARS",
+        inCart: 0,
+        name: "Lavandina Ayudín Original 2 L",
+        priceCents: 118000,
+        stockStatus: "low_stock",
+        tiers: "Unidad · Caja x8"
+      }
+    }
+
+    soda = frame : card.BuyerProductCardPreview {
+      props: {
+        currency: "ARS",
+        inCart: 3,
+        name: "Gaseosa Coca-Cola 2,25 L",
+        priceCents: 299000,
+        stockStatus: "low_stock",
+        tiers: "Pack x6"
+      }
+    }
+
+    toiletPaper = frame : card.BuyerProductCardPreview {
+      props: {
+        currency: "ARS",
+        inCart: 0,
+        name: "Papel higiénico Higienol x4 rollos",
+        priceCents: 215000,
+        stockStatus: "out_of_stock",
+        tiers: "Bulto x12"
+      }
+    }
+  }
+
+  orderBar = frame {
+    left: 16px,
+    right: 16px,
+    bottom: 24px,
+    height: 56px,
+    ignore-stack: .true,
+    layout: {
+      stack: {
+        justify-content: .space-between,
+        align-items: .center,
+        item-gap: 12px
+      }
+    },
+    fill: {
+      linear-gradient: {
+        angle: 180deg,
+        stops: [stop(0%, .white), stop(100%, .gainsboro)]
+      }
+    },
+    border: {color: rgb(0%, 0%, 0%, 60%), position: .outside},
+    shadow: [
+      {
+        drop-shadow: {
+          color: rgb(0%, 0%, 0%, 50%),
+          offset: point(0px, 1px),
+          blur-radius: 3px
+        }
+      },
+      {inner-shadow: {color: .white, offset: point(0px, 1px)}}
+    ],
+    corner-radius: 12px,
+    padding: [0px, 16px],
+    children: [orderSummary, orderTotal],
+
+    orderSummary = frame {
+      layout: {stack: {align-items: .center, item-gap: 10px}},
+      children: [orderCount, orderText],
+
+      orderCount = frame {
+        height: 24px,
+        min-width: 24px,
+        layout: {stack: {justify-content: .center, align-items: .center}},
+        fill: rgb(3.9216%, 3.9216%, 3.9216%),
+        corner-radius: 6px,
+        padding: [0px, 6px],
+        children: orderCountText,
+
+        orderCountText = text {
+          fill: .white,
+          contents: "3",
+          font-size: 12
+        }
+      }
+
+      orderText = text {
+        fill: rgb(3.9216%, 3.9216%, 3.9216%),
+        contents: "Ver pedido · 48 u.",
+        font-size: 14,
+        font-style: "Medium"
+      }
+    }
+
+    orderTotal = text {
+      fill: rgb(3.9216%, 3.9216%, 3.9216%),
+      contents: "$ 167.220,00",
+      font-size: 16,
+      font-style: "SemiBold"
+    }
+  }
+}
+
+// A product sheet open over the catalog: pack options with their prices and the pack stepper.
+export buyerCatalogProduct = frame {
+  doc: "The yerba product sheet opened from the grid. The order already has 2 cases of 10; the case of 30 has a minimum of 2.",
+  meta: {code: "resources/js/pages/Catalog/Show.tsx#Show"},
+  left: 700px,
+  top: 0px,
+  width: 375px,
+  height: 812px,
+  overflow: .clip,
+  children: [backdrop, scrim, sheet],
+
+  backdrop = frame : buyerCatalog {
+    left: 0px,
+    top: 0px
+  }
+
+  scrim = frame {
+    left: 0px,
+    top: 0px,
+    width: 100%,
+    height: 100%,
+    fill: rgb(0%, 0%, 0%, 60%)
+  }
+
+  sheet = frame {
+    left: 0px,
+    bottom: 0px,
+    width: 100%,
+    layout: {stack: {direction: .column}},
+    fill: rgb(9.0196%, 9.0196%, 9.0196%),
+    shadow: [
+      {
+        drop-shadow: {
+          color: rgb(0%, 0%, 0%, 40%),
+          offset: point(0px, -12px),
+          blur-radius: 40px
+        }
+      },
+      {
+        inner-shadow: {
+          color: rgb(100%, 100%, 100%, 8%),
+          offset: point(0px, 1px)
+        }
+      }
+    ],
+    corner-radius: [16px, 16px, 0px, 0px],
+    padding-bottom: 34px,
+    children: [handle, content],
+
+    handle = frame {
+      width: 100%,
+      layout: {stack: {justify-content: .center}},
+      padding: [8px, 0px, 6px],
+      children: handleBar,
+
+      handleBar = frame {
+        width: 40px,
+        height: 4px,
+        fill: rgb(32.1569%, 32.1569%, 32.1569%, 50%),
+        corner-radius: 2px
+      }
+    }
+
+    content = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: 16px}},
+      padding: [12px, 20px, 20px],
+      children: [header, packOptions, done],
+
+      header = frame {
+        width: 100%,
+        layout: {stack: {item-gap: 16px}},
+        children: [photo, details, close],
+
+        photo = frame : catalog.ProductImage {
+          props: {className: "size-24 rounded-xl", placeholderLabel: ""},
+          width: 96px,
+          height: 96px
+        }
+
+        details = frame {
+          width: 100%,
+          layout: {stack: {direction: .column}},
+          padding-top: 4px,
+          children: [sku, productName, description, stock],
+
+          sku = text {
+            fill: rgb(45.098%, 45.098%, 45.098%),
+            contents: "YER-PLA-1K",
+            font-size: 11,
+            font-family: "Menlo"
+          }
+
+          productName = text {
+            width: 100%,
+            fill: .white,
+            contents: "Yerba mate Playadito 1 kg",
+            font-size: 18,
+            font-style: "SemiBold",
+            line-height: 1.33
+          }
+
+          description = text {
+            width: 100%,
+            fill: rgb(63.9216%, 63.9216%, 63.9216%),
+            contents: "Con palo, suave y de larga duración. Paquete de 1 kg.",
+            font-size: 14,
+            line-height: 1.43
+          }
+
+          stock = frame {
+            layout: {stack: {}},
+            padding-top: 8px,
+            children: stockTag,
+
+            stockTag = frame : catalog.StockTag {
+              props: {status: "in_stock"},
+              width: 64px,
+              height: 16px
+            }
+          }
+        }
+
+        close = frame : catalog.CloseButton {
+          width: 32px,
+          height: 32px
+        }
+      }
+
+      packOptions = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: 8px}},
+        children: [unit, case10, case30],
+
+        unit = frame {
+          width: 100%,
+          layout: {stack: {align-items: .center, item-gap: 12px}},
+          fill: {
+            linear-gradient: {
+              angle: 180deg,
+              stops: [
+                stop(0%, rgb(100%, 100%, 100%, 5.5%)),
+                stop(100%, rgb(100%, 100%, 100%, 1.5%))
+              ]
+            }
+          },
+          border: rgb(100%, 100%, 100%, 6%),
+          corner-radius: 12px,
+          padding: 12px,
+          children: [unitInfo, unitPacks],
+
+          unitInfo = frame {
+            width: 100%,
+            layout: {stack: {direction: .column, item-gap: 2px}},
+            children: [unitTitle, unitPrice],
+
+            unitTitle = text {
+              fill: .white,
+              contents: "Unidad",
+              font-size: 14,
+              font-style: "Medium"
+            }
+
+            unitPrice = text {
+              width: 100%,
+              fill: rgb(45.098%, 45.098%, 45.098%),
+              subrange: {
+                range: [0, 10],
+                font-style: "Medium",
+                fill: rgb(89.8039%, 89.8039%, 89.8039%)
+              },
+              contents: "$ 5.390,00 c/u · 1 u.",
+              font-size: 12
+            }
+          }
+
+          unitPacks = frame : catalog.PackStepper {
+            props: {label: "Unidad", min: 1, packs: 0, size: "md"}
+          }
+        }
+
+        case10 = frame {
+          width: 100%,
+          layout: {stack: {align-items: .center, item-gap: 12px}},
+          fill: {
+            linear-gradient: {
+              angle: 180deg,
+              stops: [
+                stop(0%, rgb(100%, 100%, 100%, 5.5%)),
+                stop(100%, rgb(100%, 100%, 100%, 1.5%))
+              ]
+            }
+          },
+          border: rgb(100%, 100%, 100%, 6%),
+          corner-radius: 12px,
+          padding: 12px,
+          children: [case10Info, case10Packs],
+
+          case10Info = frame {
+            width: 100%,
+            layout: {stack: {direction: .column, item-gap: 2px}},
+            children: [case10Title, case10Price],
+
+            case10Title = frame {
+              layout: {stack: {align-items: .center, item-gap: 8px}},
+              children: [case10Name, case10Saving],
+
+              case10Name = text {
+                fill: .white,
+                contents: "Bulto x10",
+                font-size: 14,
+                font-style: "Medium"
+              }
+
+              case10Saving = frame {
+                layout: {stack: {}},
+                fill: rgb(20.3922%, 82.7451%, 60%, 15%),
+                corner-radius: 4px,
+                padding: [2px, 6px],
+                children: case10SavingText,
+
+                case10SavingText = text {
+                  fill: rgb(20.3922%, 82.7451%, 60%),
+                  contents: "−10%",
+                  font-size: 11,
+                  font-style: "Medium"
+                }
+              }
+            }
+
+            case10Price = text {
+              width: 100%,
+              fill: rgb(45.098%, 45.098%, 45.098%),
+              subrange: {
+                range: [0, 10],
+                font-style: "Medium",
+                fill: rgb(89.8039%, 89.8039%, 89.8039%)
+              },
+              contents: "$ 4.850,00 c/u · pack $ 48.500,00 · 10 u.",
+              font-size: 12
+            }
+          }
+
+          case10Packs = frame : catalog.PackStepper {
+            props: {label: "Bulto x10", min: 1, packs: 2, size: "md"}
+          }
+        }
+
+        case30 = frame {
+          width: 100%,
+          layout: {stack: {align-items: .center, item-gap: 12px}},
+          fill: {
+            linear-gradient: {
+              angle: 180deg,
+              stops: [
+                stop(0%, rgb(100%, 100%, 100%, 5.5%)),
+                stop(100%, rgb(100%, 100%, 100%, 1.5%))
+              ]
+            }
+          },
+          border: rgb(100%, 100%, 100%, 6%),
+          corner-radius: 12px,
+          padding: 12px,
+          children: [case30Info, case30Packs],
+
+          case30Info = frame {
+            width: 100%,
+            layout: {stack: {direction: .column, item-gap: 2px}},
+            children: [case30Title, case30Price],
+
+            case30Title = frame {
+              layout: {stack: {align-items: .center, item-gap: 8px}},
+              children: [case30Name, case30Saving],
+
+              case30Name = text {
+                fill: .white,
+                contents: "Bulto x30",
+                font-size: 14,
+                font-style: "Medium"
+              }
+
+              case30Saving = frame {
+                layout: {stack: {}},
+                fill: rgb(20.3922%, 82.7451%, 60%, 15%),
+                corner-radius: 4px,
+                padding: [2px, 6px],
+                children: case30SavingText,
+
+                case30SavingText = text {
+                  fill: rgb(20.3922%, 82.7451%, 60%),
+                  contents: "−15%",
+                  font-size: 11,
+                  font-style: "Medium"
+                }
+              }
+            }
+
+            case30Price = text {
+              width: 100%,
+              fill: rgb(45.098%, 45.098%, 45.098%),
+              subrange: {
+                range: [0, 10],
+                font-style: "Medium",
+                fill: rgb(89.8039%, 89.8039%, 89.8039%)
+              },
+              contents: "$ 4.580,00 c/u · pack $ 137.400,00 · 30 u. · mín. 2",
+              font-size: 12
+            }
+          }
+
+          case30Packs = frame : catalog.PackStepper {
+            props: {label: "Bulto x30", min: 2, packs: 0, size: "md"}
+          }
+        }
+      }
+
+      done = frame {
+        width: 100%,
+        height: 44px,
+        layout: {stack: {justify-content: .center, align-items: .center}},
+        fill: {
+          linear-gradient: {
+            angle: 180deg,
+            stops: [
+              stop(0%, rgb(17.2549%, 17.2549%, 18.0392%)),
+              stop(100%, rgb(12.1569%, 12.1569%, 12.9412%))
+            ]
+          }
+        },
+        border: rgb(100%, 100%, 100%, 7%),
+        shadow: {
+          drop-shadow: {
+            color: rgb(0%, 0%, 0%, 50%),
+            offset: point(0px, 1px),
+            blur-radius: 2px
+          }
+        },
+        corner-radius: 12px,
+        children: doneText,
+
+        doneText = text {
+          fill: .white,
+          contents: "Listo",
+          font-size: 14,
+          font-style: "Medium"
+        }
+      }
+    }
+  }
+}

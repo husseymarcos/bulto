@@ -255,7 +255,9 @@ func TestPricesBulkResolutionBeyondScanThreshold(t *testing.T) {
 	insert("packaging_tiers",
 		"id, workspace_id, product_id, label, units_per_pack, min_packs, sort_order, created_at, updated_at",
 		"(?,?,?,?,?,1,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
-		func(i int) []any { return []any{int64(i), s.workspace.ID, product.ID, fmt.Sprintf("Pack %d", i), int64(1), int64(i)} })
+		func(i int) []any {
+			return []any{int64(i), s.workspace.ID, product.ID, fmt.Sprintf("Pack %d", i), int64(1), int64(i)}
+		})
 	insert("price_list_items",
 		"id, workspace_id, price_list_id, packaging_tier_id, unit_price_cents, created_at, updated_at",
 		"(?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
@@ -271,7 +273,9 @@ func TestPricesBulkResolutionBeyondScanThreshold(t *testing.T) {
 
 	tierIDs := make([]int64, 0, tierCount+1)
 	for i := 1; i <= tierCount; i++ {
-		tierIDs = append(tierIDs, int64(i))
+		if i != 2 { // priced in both lists but not requested
+			tierIDs = append(tierIDs, int64(i))
+		}
 	}
 	tierIDs = append(tierIDs, 999_999) // requested but unpriced anywhere
 
@@ -279,8 +283,8 @@ func TestPricesBulkResolutionBeyondScanThreshold(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(prices) != tierCount {
-		t.Fatalf("bulk prices = %d entries, want %d", len(prices), tierCount)
+	if len(prices) != tierCount-1 {
+		t.Fatalf("bulk prices = %d entries, want %d", len(prices), tierCount-1)
 	}
 	if prices[1] != 1001 || prices[int64(tierCount)] != 1000+tierCount {
 		t.Fatalf("bulk prices endpoints = %d, %d, want 1001, %d",
@@ -294,8 +298,8 @@ func TestPricesBulkResolutionBeyondScanThreshold(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(other) != 10 || other[10] != 1015 {
-		t.Fatalf("other list bulk prices = %d entries (tier 10 = %d), want 10 entries at +5",
+	if len(other) != 9 || other[10] != 1015 {
+		t.Fatalf("other list bulk prices = %d entries (tier 10 = %d), want 9 entries at +5",
 			len(other), other[10])
 	}
 }

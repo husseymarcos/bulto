@@ -1,8 +1,10 @@
 package feature_test
 
 import (
+	"cmp"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -348,6 +350,62 @@ func TestAdminProductIndexCarriesFirstThumbnail(t *testing.T) {
 		AssertProp("products.data.0.thumb_url", nil).
 		AssertProp("products.data.1.thumb_url", thumbURL).
 		AssertProp("products.data.2.thumb_url", onlyURL)
+}
+
+// The index paginates by (name, id) within the workspace. Seeding names
+// out of insertion order, with duplicates, pins the page-boundary order
+// the (workspace_id, name, id) index serves: every page must continue
+// the same deterministic sequence, and other workspaces stay invisible.
+func TestAdminProductIndexPaginatesInNameOrderAcrossPages(t *testing.T) {
+	client, workspace, base := adminCatalog(t)
+	ctx := client.Context()
+
+	makeProduct := func(wsID int64, sku, name string) models.Product {
+		t.Helper()
+		product := models.Product{
+			WorkspaceID: wsID, SKU: sku, Name: name,
+			StockStatus: models.InStock, Active: true,
+		}
+		if err := model.Create(ctx, &product); err != nil {
+			t.Fatal(err)
+		}
+		return product
+	}
+
+	// 65 products inserted in reverse name order; names repeat in pairs
+	// (i/2) so the id tiebreak decides within each pair.
+	var want []models.Product
+	for i := 64; i >= 0; i-- {
+		name := fmt.Sprintf("Producto %02d", i/2)
+		want = append(want, makeProduct(workspace.ID, fmt.Sprintf("SKU-%02d", i), name))
+	}
+	slices.SortStableFunc(want, func(a, b models.Product) int {
+		if a.Name != b.Name {
+			return strings.Compare(a.Name, b.Name)
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+	other := client.Create(factories.Workspace)
+	makeProduct(other.ID, "AJENO-00", "Producto 00")
+	makeProduct(other.ID, "AJENO-01", "Producto 99")
+
+	pageSize := 30
+	for offset := 0; offset < len(want); offset += pageSize {
+		page := offset/pageSize + 1
+		res := client.Get(fmt.Sprintf("%s/products?page=%d", base, page)).
+			AssertInertia("Admin/Products")
+		end := min(offset+pageSize, len(want))
+		for i := offset; i < end; i++ {
+			row := i - offset
+			if got := res.Prop[int64](fmt.Sprintf("products.data.%d.id", row)); got != want[i].ID {
+				t.Fatalf("page %d row %d: id = %d, want %d (%s)", page, row, got, want[i].ID, want[i].Name)
+			}
+			if got := res.Prop[string](fmt.Sprintf("products.data.%d.name", row)); got != want[i].Name {
+				t.Fatalf("page %d row %d: name = %q, want %q", page, row, got, want[i].Name)
+			}
+		}
+		res.AssertPropMissing(fmt.Sprintf("products.data.%d", end-offset))
+	}
 }
 
 func TestAdminCreatesProductWithOptionalImage(t *testing.T) {

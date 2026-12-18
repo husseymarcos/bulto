@@ -1,4 +1,4 @@
-package jobs
+package productimages
 
 import (
 	"bytes"
@@ -20,21 +20,24 @@ import (
 	_ "image/png"
 
 	"app/models"
-	"app/productimages"
 )
 
-// OptimizeProductImage generates WebP variants for one uploaded product photo
-// on the public disk: an 800px variant recorded as thumb_path and a 320px
-// variant stored next to it as {id}-small.webp for catalog grids. Originals
-// stay untouched, so re-running the job is safe and idempotent.
+// OptimizeProductImage generates the 800px WebP thumbnail for one
+// uploaded product photo on the public disk, recorded as the photo's
+// thumb_path. The original stays untouched, so re-running the job is
+// safe and idempotent. Attach dispatches it after the surrounding
+// transaction commits; jobs.All registers it for the worker.
 type OptimizeProductImage struct {
 	WorkspaceID    int64
 	ProductImageID int64
 }
 
+// JobName keeps the queue name the job was stored under before it moved
+// here from package jobs, so jobs already queued at deploy still run.
+func (OptimizeProductImage) JobName() string { return "app/jobs.OptimizeProductImage" }
+
 const (
 	thumbWidth  = 800
-	smallWidth  = 320
 	webpQuality = 80
 )
 
@@ -56,17 +59,8 @@ func (j OptimizeProductImage) Handle(ctx context.Context) error {
 		// fail the job permanently instead of bouncing back to the queue.
 		return queue.Fail(fmt.Errorf("decode original: %w", err))
 	}
-	thumbPath := productimages.ThumbPath(row)
-	smallPath := productimages.SmallPath(row)
-	// Derive the small variant from the already-reduced thumb image instead
-	// of scaling the full original twice. When the original fits within
-	// thumbWidth, resizeToWidth returns it unchanged and the small variant
-	// is scaled from the original exactly as before.
-	thumb := resizeToWidth(img, thumbWidth)
-	if err := storeVariant(ctx, thumbPath, thumb); err != nil {
-		return err
-	}
-	if err := storeVariant(ctx, smallPath, resizeToWidth(thumb, smallWidth)); err != nil {
+	thumbPath := ThumbPath(row)
+	if err := storeVariant(ctx, thumbPath, resizeToWidth(img, thumbWidth)); err != nil {
 		return err
 	}
 	var updated int64
@@ -80,11 +74,9 @@ func (j OptimizeProductImage) Handle(ctx context.Context) error {
 		return err
 	}
 	if updated == 0 {
-		// The photo was deleted while variants were generated;
-		// do not resurrect its files.
-		disk := storage.Use("public")
-		_ = disk.Delete(ctx, thumbPath)
-		_ = disk.Delete(ctx, smallPath)
+		// The photo was deleted while the variant was generated;
+		// do not resurrect its file.
+		_ = storage.Use("public").Delete(ctx, thumbPath)
 	}
 	return nil
 }

@@ -1,46 +1,61 @@
-// Package productimages owns the product photo lifecycle: storing an
-// upload and recording it on a product, the WebP variant paths the
-// optimize job writes, removing rows and files, and resolving the
+// Package productimages owns the whole product photo lifecycle: storing
+// an upload and recording it on a product, generating its WebP thumbnail
+// (see OptimizeProductImage), removing rows and files, and resolving the
 // public URLs buyers and editors see. Everything is scoped to one
 // workspace.
 //
-// Like catalogwrite, a Service never opens a transaction itself:
-// callers run its writes inside the transaction that already
-// serializes workspace writes (admin handlers inside admin.Write).
-// Steps that must wait for commit stay with the caller: DeleteFiles
-// is the after-commit companion to Delete and to product deletion
-// (snapshot rows inside the transaction, delete files once it has
-// committed), and callers dispatch the optimize job after their
-// transaction returns so a queue failure still reaches the user
-// instead of being reported silently after commit.
+// Callers never handle the after-commit protocol themselves. Attach
+// participates in the caller's transaction (its own writes run in a
+// savepoint when one is already open): the photo row is recorded
+// inside the transaction, and the uploaded bytes are read up front but
+// written to disk and the optimize job dispatched only once the
+// outermost transaction commits (db.AfterCommit). A rollback therefore
+// leaves no file and dispatches nothing — the file is never written at
+// all. If writing the file or dispatching the job fails after the
+// commit, the callback compensates by deleting the row (and file), and
+// the framework reports the failure as an *db.AfterCommitError; the
+// transaction itself still returns success because the data committed.
 //
-// The variant path contract lives here because both sides need it:
-// jobs.OptimizeProductImage writes ThumbPath and SmallPath, and
-// DeleteFiles removes them. Decoding, resizing, and WebP encoding
-// stay in the job (docs/ARCHITECTURE.md principle 4). Dispatching
-// that job also stays with callers: productimages cannot import
-// jobs while jobs imports productimages for the paths.
+// Remove and RemoveProduct are the mirror image: rows are deleted
+// inside the caller's transaction, and the files are purged from an
+// AfterCommit callback, so a rollback keeps both the rows and their
+// files. File deletion is best-effort, as a missing file must not fail
+// an otherwise committed removal.
 package productimages
 
 import (
 	"context"
 	"fmt"
+	"io"
+	"os"
 	"path"
 	"strconv"
 
 	"go.laravel.com/db"
 	"go.laravel.com/model"
+	"go.laravel.com/queue"
 	"go.laravel.com/storage"
+	"go.laravel.com/str"
 	"go.laravel.com/web"
 
 	"app/models"
 )
 
-// Upload is the part of web.Upload that Attach needs. *web.Upload
-// satisfies it; tests substitute a fake that writes to the test disk.
+// Upload is the part of web.Upload that Attach needs: a readable temp
+// file and its detected extension. *web.Upload satisfies it; tests
+// substitute a fake backed by an OS pipe.
 type Upload interface {
-	Store(ctx context.Context, disk *storage.Disk, directory string) (string, error)
+	Open() (*os.File, error)
+	Extension() string
 }
+
+// compile-time check that the framework upload fits the seam.
+var _ Upload = (*web.Upload)(nil)
+
+// maxUploadBytes bounds how much of an upload Attach buffers in memory
+// while waiting for the commit. Handlers validate a tighter 10MB cap;
+// this is the module-level guard.
+const maxUploadBytes = 32 << 20
 
 // Service is the photo lifecycle for one workspace. The zero value is
 // not usable; build one with New.
@@ -59,51 +74,85 @@ func (s Service) scoped() *model.Builder[models.ProductImage] {
 // ThumbPath is where the optimize job stores the 800px WebP variant
 // of image, next to its original.
 func ThumbPath(image models.ProductImage) string {
-	return variantPath(image, "-thumb.webp")
+	return path.Dir(image.StoragePath) + "/" + strconv.FormatInt(image.ID, 10) + "-thumb.webp"
 }
 
-// SmallPath is where the optimize job stores the 320px WebP variant
-// of image, next to its original.
-func SmallPath(image models.ProductImage) string {
-	return variantPath(image, "-small.webp")
-}
-
-func variantPath(image models.ProductImage, suffix string) string {
-	return path.Dir(image.StoragePath) + "/" + strconv.FormatInt(image.ID, 10) + suffix
-}
-
-// Attach stores one uploaded photo under products/{productID},
-// records it after the product's current photos (one past the
-// highest existing sort order), and returns the row. The caller
-// dispatches jobs.OptimizeProductImage for the returned row after
-// its transaction commits, and removes the stored file with
-// DeleteFiles if that transaction fails instead.
+// Attach records one uploaded photo on a product, after its current
+// photos (one past the highest existing sort order), and returns the
+// row. The upload bytes are buffered now but reach the public disk —
+// and OptimizeProductImage is dispatched — only once the surrounding
+// transaction commits, so a rolled-back transaction leaves neither a
+// file nor a queued job behind. See the package doc for what happens
+// when the post-commit work itself fails.
 func (s Service) Attach(ctx context.Context, product models.Product, upload Upload) (models.ProductImage, error) {
-	storagePath, err := upload.Store(ctx, storage.Use("public"), fmt.Sprintf("products/%d", product.ID))
+	data, err := readUpload(upload)
 	if err != nil {
 		return models.ProductImage{}, err
 	}
+	name := str.Random(40)
+	if extension := upload.Extension(); extension != "" {
+		name += "." + extension
+	}
+	storagePath := fmt.Sprintf("products/%d/%s", product.ID, name)
 	disk := storage.Use("public")
-	last, err := s.scoped().WhereEq("product_id", product.ID).
-		OrderByDesc("sort_order").OrderByDesc("id").First(ctx)
-	sortOrder := int64(0)
-	switch {
-	case err == nil:
-		sortOrder = last.SortOrder + 1
-	case db.IsNotFound(err):
-	default:
-		_ = disk.Delete(ctx, storagePath)
-		return models.ProductImage{}, err
+	workspaceID := s.workspaceID
+	return db.TransactionValue(ctx, func(tx context.Context) (models.ProductImage, error) {
+		last, err := s.scoped().WhereEq("product_id", product.ID).
+			OrderByDesc("sort_order").OrderByDesc("id").First(tx)
+		sortOrder := int64(0)
+		switch {
+		case err == nil:
+			sortOrder = last.SortOrder + 1
+		case db.IsNotFound(err):
+		default:
+			return models.ProductImage{}, err
+		}
+		image := models.ProductImage{
+			WorkspaceID: s.workspaceID, ProductID: product.ID,
+			StoragePath: storagePath, SortOrder: sortOrder,
+		}
+		if err := model.Create(tx, &image); err != nil {
+			return models.ProductImage{}, err
+		}
+		imageID := image.ID
+		compensate := func(ctx context.Context) {
+			_, _ = s.scoped().WhereEq("id", imageID).Delete(ctx)
+		}
+		err = db.AfterCommit(tx, func(ctx context.Context) error {
+			if err := disk.Put(ctx, storagePath, data); err != nil {
+				compensate(ctx)
+				return fmt.Errorf("store product image %d: %w", imageID, err)
+			}
+			if _, err := queue.Dispatch(ctx, OptimizeProductImage{
+				WorkspaceID: workspaceID, ProductImageID: imageID,
+			}); err != nil {
+				compensate(ctx)
+				_ = disk.Delete(ctx, storagePath)
+				return fmt.Errorf("dispatch optimize product image %d: %w", imageID, err)
+			}
+			return nil
+		})
+		if err != nil {
+			return models.ProductImage{}, err
+		}
+		return image, nil
+	})
+}
+
+func readUpload(upload Upload) ([]byte, error) {
+	file, err := upload.Open()
+	if err != nil {
+		return nil, err
 	}
-	image := models.ProductImage{
-		WorkspaceID: s.workspaceID, ProductID: product.ID,
-		StoragePath: storagePath, SortOrder: sortOrder,
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxUploadBytes+1))
+	if err != nil {
+		return nil, err
 	}
-	if err := model.Create(ctx, &image); err != nil {
-		_ = disk.Delete(ctx, storagePath)
-		return models.ProductImage{}, err
+	if len(data) > maxUploadBytes {
+		return nil, fmt.Errorf("product image upload exceeds %d bytes", maxUploadBytes)
 	}
-	return image, nil
+	return data, nil
 }
 
 // Images lists one product's photo rows in display order.
@@ -112,23 +161,44 @@ func (s Service) Images(ctx context.Context, productID int64) ([]models.ProductI
 		OrderBy("sort_order").OrderBy("id").Get(ctx)
 }
 
-// Delete removes one photo row inside the caller's transaction.
-// DeleteFiles removes its files once the transaction commits.
-func (s Service) Delete(ctx context.Context, image models.ProductImage) error {
-	_, err := s.scoped().WhereEq("id", image.ID).Delete(ctx)
-	return err
+// Remove deletes one photo row inside the caller's transaction and
+// purges its files once that transaction commits. A rollback discards
+// the purge, leaving the row and its files in place.
+func (s Service) Remove(ctx context.Context, image models.ProductImage) error {
+	if _, err := s.scoped().WhereEq("id", image.ID).Delete(ctx); err != nil {
+		return err
+	}
+	return db.AfterCommit(ctx, func(ctx context.Context) error {
+		s.deleteFiles(ctx, []models.ProductImage{image})
+		return nil
+	})
 }
 
-// DeleteFiles best-effort removes every stored file of the given
-// photos: the original, the recorded thumbnail, and both WebP
-// variants the optimize job derives from the original's directory
-// (including a thumbnail it wrote before recording thumb_path).
-// Rows from another workspace are skipped. Call it after the
-// transaction that deleted the rows committed; product deletion
-// snapshots rows with Images inside its transaction and calls this
-// afterwards, since the rows themselves cascade away with the
-// product.
-func (s Service) DeleteFiles(ctx context.Context, images []models.ProductImage) {
+// RemoveProduct deletes a product inside the caller's transaction and
+// purges its photos' files once that transaction commits. The photo
+// rows themselves cascade away with the product, so they are
+// snapshotted here, inside the transaction, as the input to the
+// post-commit purge.
+func (s Service) RemoveProduct(ctx context.Context, product models.Product) error {
+	images, err := s.Images(ctx, product.ID)
+	if err != nil {
+		return err
+	}
+	if err := model.Delete(ctx, &product); err != nil {
+		return err
+	}
+	return db.AfterCommit(ctx, func(ctx context.Context) error {
+		s.deleteFiles(ctx, images)
+		return nil
+	})
+}
+
+// deleteFiles best-effort removes every stored file of the given
+// photos: the original, the recorded thumbnail, and the WebP variant
+// the optimize job derives from the original's directory (including a
+// thumbnail it wrote before recording thumb_path). Rows from another
+// workspace are skipped.
+func (s Service) deleteFiles(ctx context.Context, images []models.ProductImage) {
 	disk := storage.Use("public")
 	seen := make(map[string]bool)
 	remove := func(p string) {
@@ -147,7 +217,6 @@ func (s Service) DeleteFiles(ctx context.Context, images []models.ProductImage) 
 			remove(*image.ThumbPath)
 		}
 		remove(ThumbPath(image))
-		remove(SmallPath(image))
 	}
 }
 
@@ -213,6 +282,3 @@ func (s Service) Views(ctx context.Context, product models.Product) ([]View, err
 	}
 	return views, nil
 }
-
-// compile-time check that the framework upload fits the seam.
-var _ Upload = (*web.Upload)(nil)

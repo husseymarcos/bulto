@@ -320,7 +320,6 @@ func TestProductDestroyRemovesStoredImageFiles(t *testing.T) {
 	paths := []string{
 		image.StoragePath,
 		productimages.ThumbPath(image),
-		productimages.SmallPath(image),
 	}
 	for _, p := range paths {
 		if err := storage.Use("public").Put(ctx, p, []byte("bytes")); err != nil {

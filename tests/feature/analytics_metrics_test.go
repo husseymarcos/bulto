@@ -1,18 +1,20 @@
 package feature_test
 
 import (
-	"reflect"
 	"testing"
 	"time"
+
+	"go.laravel.com/model"
 
 	"app/database/factories"
 	"app/intent"
 	"app/models"
 )
 
-// The analytics page reads counts and per-link opens from one grouped scan;
-// the combined result must match the two separate reads it replaces.
-func TestCountsAndOpensByLinkMatchesSeparateReads(t *testing.T) {
+// The analytics report folds one grouped event scan into the headline
+// totals, per-link opens, and per-rep activity, with quotes counted
+// from the quote rows alongside.
+func TestAnalyticsReportTotalsLinksAndReps(t *testing.T) {
 	s := newLinksSetup(t)
 	ctx := s.client.Context()
 	repLink := s.createLink(t, func(link *models.CatalogLink) { link.Token = "combined-rep-link" })
@@ -33,51 +35,63 @@ func TestCountsAndOpensByLinkMatchesSeparateReads(t *testing.T) {
 	seedIntentEvent(t, s, repLink, nil, models.EventSearch, "s1", at)
 	seedIntentEvent(t, s, repLink, nil, models.EventLinkOpen, "old", rng.Start.Add(-time.Hour))
 
+	quoteOn := func(link models.CatalogLink, product models.Product) {
+		s.client.Create(factories.QuoteRequest.For("catalog_link", link), func(q *models.QuoteRequest) {
+			q.CreatedAt = at
+			q.Items.V = []models.QuoteItem{{ProductID: product.ID}}
+		})
+	}
+	quoteOn(repLink, s.products[0])
+	quoteOn(otherLink, s.products[1])
+
 	metrics := intent.NewMetrics(s.workspace.ID, []int64{repLink.ID, otherLink.ID}, visibleQuotes(s.admin))
-	counts, opensByLink, err := metrics.CountsAndOpensByLink(ctx, rng)
+	report, err := metrics.Analytics(ctx, rng, []models.CatalogLink{repLink, otherLink}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantCounts, err := metrics.Counts(ctx, rng)
+	wantTotals := intent.Totals{Opens: 3, ProductViews: 1, Searches: 1, Quotes: 2, Sessions: 4}
+	if report.Totals != wantTotals {
+		t.Fatalf("totals = %+v, want %+v", report.Totals, wantTotals)
+	}
+	if len(report.ByLink) != 2 {
+		t.Fatalf("by_link rows = %d, want 2", len(report.ByLink))
+	}
+	if report.ByLink[0].LinkID != repLink.ID || report.ByLink[0].Opens != 2 || report.ByLink[0].Quotes != 1 {
+		t.Fatalf("by_link[0] = %+v, want the rep link first with 2 opens and 1 quote", report.ByLink[0])
+	}
+	if report.ByLink[1].LinkID != otherLink.ID || report.ByLink[1].Opens != 1 || report.ByLink[1].Quotes != 1 {
+		t.Fatalf("by_link[1] = %+v, want the other link with 1 open and 1 quote", report.ByLink[1])
+	}
+	repUser, err := model.Find[models.User](ctx, s.rep.UserID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantOpens, err := metrics.OpensByLink(ctx, rng)
-	if err != nil {
-		t.Fatal(err)
+	if report.ByLink[0].RepName != repUser.Name || report.ByLink[0].RepMemberID != s.rep.ID {
+		t.Fatalf("by_link[0] rep = %q/%d, want %q/%d", report.ByLink[0].RepName, report.ByLink[0].RepMemberID, repUser.Name, s.rep.ID)
 	}
-	if counts != wantCounts {
-		t.Fatalf("combined counts = %+v, separate counts = %+v", counts, wantCounts)
-	}
-	if !reflect.DeepEqual(opensByLink, wantOpens) {
-		t.Fatalf("combined opens by link = %v, separate = %v", opensByLink, wantOpens)
-	}
-	if counts.Opens != 3 || counts.ProductViews != 1 || counts.Searches != 1 || counts.Sessions != 4 {
-		t.Fatalf("counts = %+v, want 3 opens, 1 view, 1 search, 4 sessions", counts)
+	if len(report.ByRep) != 2 || report.ByRep[0].MemberID != s.rep.ID || report.ByRep[0].Opens != 2 || report.ByRep[0].Quotes != 1 ||
+		report.ByRep[1].MemberID != s.otherRep.ID || report.ByRep[1].Opens != 1 || report.ByRep[1].Quotes != 1 {
+		t.Fatalf("by_rep = %+v, want rep (2 opens, 1 quote) ahead of the other rep (1, 1)", report.ByRep)
 	}
 
 	empty := intent.NewMetrics(s.workspace.ID, []int64{}, visibleQuotes(s.admin))
-	zeroCounts, zeroOpens, err := empty.CountsAndOpensByLink(ctx, rng)
+	zero, err := empty.Analytics(ctx, rng, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if zeroCounts != (intent.Counts{}) || len(zeroOpens) != 0 {
-		t.Fatalf("empty link set = %+v, %v, want zero counts and no opens", zeroCounts, zeroOpens)
+	if zero.Totals != (intent.Totals{}) || len(zero.ByLink) != 0 || len(zero.ByRep) != 0 {
+		t.Fatalf("empty link set report = %+v, want zero totals and no breakdowns", zero)
 	}
-	zeroStats, err := empty.Quotes(ctx, rng)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if zeroStats.Total != 0 || zeroStats.ByLink == nil || zeroStats.ByRep == nil || zeroStats.ByProduct == nil {
-		t.Fatalf("empty link set quote stats = %+v, want zero total with initialized maps", zeroStats)
+	if len(zero.Series) != 8 || zero.Series[3] != (intent.DailyPoint{Date: zero.Series[3].Date}) {
+		t.Fatalf("empty link set series = %+v, want eight zero-filled days", zero.Series)
 	}
 }
 
-// Quote tallies now run in SQL; they must keep the Go tally's rules: a
-// product counts once per quote even when repeated in the snapshot, reps
-// only tally their own quotes, and a quote with no item snapshot still
-// counts toward the totals without inventing a product.
-func TestQuotesTalliesRespectScopeDedupAndNullItems(t *testing.T) {
+// Quote tallies must keep their rules through the report: a product
+// counts once per quote even when repeated in the snapshot, reps only
+// tally quotes on their own links, and a quote with no item snapshot
+// still counts toward the totals without inventing a product.
+func TestAnalyticsReportQuoteTalliesRespectScopeDedupAndNullItems(t *testing.T) {
 	s := newLinksSetup(t)
 	ctx := s.client.Context()
 	repLink := s.createLink(t, func(link *models.CatalogLink) { link.Token = "tally-rep-link" })
@@ -105,46 +119,73 @@ func TestQuotesTalliesRespectScopeDedupAndNullItems(t *testing.T) {
 	quote(repLink, s.otherRep.ID, []models.QuoteItem{item(s.products[1]), item(s.products[2])})
 	quote(otherLink, s.otherRep.ID, []models.QuoteItem{item(s.products[2])})
 	quote(repLink, s.rep.ID, nil)
+	// One view per quoted product, so the admin product signals surface
+	// the per-product quote tallies.
+	for i := range s.products[:3] {
+		seedIntentEvent(t, s, repLink, &s.products[i], models.EventProductView, "view-"+s.products[i].SKU, at)
+	}
 
 	admin := intent.NewMetrics(s.workspace.ID, []int64{repLink.ID, otherLink.ID}, visibleQuotes(s.admin))
-	stats, err := admin.Quotes(ctx, rng)
+	report, err := admin.Analytics(ctx, rng, []models.CatalogLink{repLink, otherLink}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stats.Total != 4 || stats.ByLink[repLink.ID] != 3 || stats.ByLink[otherLink.ID] != 1 ||
-		stats.ByRep[s.rep.ID] != 2 || stats.ByRep[s.otherRep.ID] != 2 {
-		t.Fatalf("admin quote stats = %+v, want total 4 split 3/1 by link and 2/2 by rep", stats)
+	if report.Totals.Quotes != 4 {
+		t.Fatalf("admin totals.quotes = %d, want 4", report.Totals.Quotes)
+	}
+	quotesByLink := map[int64]int64{}
+	for _, row := range report.ByLink {
+		quotesByLink[row.LinkID] = row.Quotes
+	}
+	if quotesByLink[repLink.ID] != 3 || quotesByLink[otherLink.ID] != 1 {
+		t.Fatalf("admin quotes by link = %v, want 3 on the rep link and 1 on the other", quotesByLink)
+	}
+	quotesByRep := map[int64]int64{}
+	for _, row := range report.ByRep {
+		quotesByRep[row.MemberID] = row.Quotes
+	}
+	if quotesByRep[s.rep.ID] != 2 || quotesByRep[s.otherRep.ID] != 2 {
+		t.Fatalf("admin quotes by rep = %v, want 2 and 2", quotesByRep)
+	}
+	quotesByProduct := map[int64]int64{}
+	for _, row := range report.TopProducts {
+		quotesByProduct[row.ProductID] = row.Quotes
+		if row.Views != 1 {
+			t.Fatalf("top product %+v views = %d, want the one seeded view", row, row.Views)
+		}
 	}
 	wantProducts := map[int64]int64{
 		s.products[0].ID: 1,
 		s.products[1].ID: 2,
 		s.products[2].ID: 2,
 	}
-	if !reflect.DeepEqual(stats.ByProduct, wantProducts) {
-		t.Fatalf("admin quotes by product = %v, want %v", stats.ByProduct, wantProducts)
+	if len(quotesByProduct) != len(wantProducts) {
+		t.Fatalf("admin quotes by product = %v, want %v", quotesByProduct, wantProducts)
+	}
+	for id, want := range wantProducts {
+		if quotesByProduct[id] != want {
+			t.Fatalf("admin quotes by product = %v, want %v", quotesByProduct, wantProducts)
+		}
 	}
 
 	rep := intent.NewMetrics(s.workspace.ID, []int64{repLink.ID}, visibleQuotes(s.rep))
-	repStats, err := rep.Quotes(ctx, rng)
+	repReport, err := rep.Analytics(ctx, rng, []models.CatalogLink{repLink}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if repStats.Total != 2 || repStats.ByRep[s.rep.ID] != 2 || len(repStats.ByRep) != 1 {
-		t.Fatalf("rep quote stats = %+v, want only the rep's 2 quotes on the rep link", repStats)
+	if repReport.Totals.Quotes != 2 || len(repReport.ByLink) != 1 || repReport.ByLink[0].Quotes != 2 ||
+		repReport.ByLink[0].RepMemberID != s.rep.ID {
+		t.Fatalf("rep report = %+v / %+v, want only the rep's 2 quotes on the rep link", repReport.Totals, repReport.ByLink)
 	}
-	wantRepProducts := map[int64]int64{
-		s.products[0].ID: 1,
-		s.products[1].ID: 1,
-	}
-	if !reflect.DeepEqual(repStats.ByProduct, wantRepProducts) {
-		t.Fatalf("rep quotes by product = %v, want %v", repStats.ByProduct, wantRepProducts)
+	if repReport.ByRep != nil || repReport.TopProducts != nil || repReport.ZeroQuoteProducts != nil {
+		t.Fatalf("rep report admin sections = %+v, want nil for non-admins", repReport)
 	}
 }
 
 // The trend series buckets events and quotes by Argentina calendar day
 // (a 23:30 ART view is already tomorrow in UTC), zero-fills quiet days,
 // and stays inside the caller's link set.
-func TestDailySeriesBucketsArgentinaDaysAndScopesLinks(t *testing.T) {
+func TestAnalyticsDailySeriesBucketsArgentinaDaysAndScopesLinks(t *testing.T) {
 	s := newLinksSetup(t)
 	ctx := s.client.Context()
 	repLink := s.createLink(t, func(link *models.CatalogLink) { link.Token = "series-rep-link" })
@@ -179,10 +220,11 @@ func TestDailySeriesBucketsArgentinaDaysAndScopesLinks(t *testing.T) {
 	quoteOn(otherLink, earlyToday)
 
 	admin := intent.NewMetrics(s.workspace.ID, []int64{repLink.ID, otherLink.ID}, visibleQuotes(s.admin))
-	series, err := admin.DailySeries(ctx, rng)
+	report, err := admin.Analytics(ctx, rng, []models.CatalogLink{repLink, otherLink}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	series := report.Series
 	if len(series) != 3 {
 		t.Fatalf("series points = %d, want one per day in range", len(series))
 	}
@@ -196,31 +238,27 @@ func TestDailySeriesBucketsArgentinaDaysAndScopesLinks(t *testing.T) {
 			t.Fatalf("series[%d] = %+v, want %+v", i, series[i], want[i])
 		}
 	}
-
-	counts, err := admin.Counts(ctx, rng)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if counts.Opens != 2 || counts.ProductViews != 1 || counts.AddToCart != 1 || counts.Searches != 1 {
-		t.Fatalf("counts = %+v, want 2 opens, 1 view, 1 cart add, 1 search", counts)
+	if report.Totals.Opens != 2 || report.Totals.ProductViews != 1 || report.Totals.AddToCart != 1 || report.Totals.Searches != 1 {
+		t.Fatalf("totals = %+v, want 2 opens, 1 view, 1 cart add, 1 search", report.Totals)
 	}
 
 	rep := intent.NewMetrics(s.workspace.ID, []int64{repLink.ID}, visibleQuotes(s.rep))
-	repSeries, err := rep.DailySeries(ctx, rng)
+	repReport, err := rep.Analytics(ctx, rng, []models.CatalogLink{repLink}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
+	repSeries := repReport.Series
 	if repSeries[2].Opens != 0 || repSeries[2].Searches != 0 || repSeries[2].Quotes != 0 ||
 		repSeries[2].AddToCart != 1 || repSeries[1].ProductViews != 1 {
 		t.Fatalf("rep series = %+v, want only the rep link's own activity", repSeries)
 	}
 
 	empty := intent.NewMetrics(s.workspace.ID, []int64{}, visibleQuotes(s.admin))
-	zeroSeries, err := empty.DailySeries(ctx, rng)
+	zeroReport, err := empty.Analytics(ctx, rng, nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(zeroSeries) != 3 || zeroSeries[1] != (intent.DailyPoint{Date: day2.Format(time.DateOnly)}) {
-		t.Fatalf("empty link set series = %+v, want three zero-filled days", zeroSeries)
+	if len(zeroReport.Series) != 3 || zeroReport.Series[1] != (intent.DailyPoint{Date: day2.Format(time.DateOnly)}) {
+		t.Fatalf("empty link set series = %+v, want three zero-filled days", zeroReport.Series)
 	}
 }

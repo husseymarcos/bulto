@@ -4,9 +4,10 @@
 //
 // Import rows have exactly one writer: Batch.ApplyRows, which owns the
 // per-row savepoint isolation. The single-row operations
-// (EnsureCategory, UpsertProduct, UpsertTier, SetPrice) are thin
-// wrappers over the same writeProduct/writeTier/writePrice rules, so a
-// row lands identically however it arrived. The editor's full-replace
+// (EnsureCategory, UpsertProduct, UpsertTier) are thin wrappers over
+// the same writeProduct/writeTier rules, and SetPrice and writePrice
+// share the price-list module's limits, so a row lands identically
+// however it arrived. The editor's full-replace
 // operations (SaveProduct, SaveCategory, SetTiers) are separate by
 // design — they replace every field, including clearing with nil — but
 // they share validation and the deterministic tier-matching rule.
@@ -36,6 +37,7 @@ var (
 	ErrPriceListNotFound = errors.New("catalogwrite: price list not found in this workspace")
 	ErrTierNotFound      = errors.New("catalogwrite: packaging tier not found in this workspace")
 	ErrNegativePrice     = errors.New("catalogwrite: price must not be negative")
+	ErrPriceTooLarge     = errors.New("catalogwrite: price over maximum")
 	ErrTierNotOnProduct  = errors.New("catalogwrite: tier does not belong to this product")
 )
 

@@ -16,8 +16,9 @@ import (
 // workspace's categories, products, tiers, and prices for every row.
 //
 // It is the single writer of import rows: ApplyRows applies each row
-// through the same writeProduct/writeTier/writePrice rules the
-// single-row operations (UpsertProduct, UpsertTier, SetPrice) use, so
+// through the same writeProduct/writeTier rules the single-row
+// operations (UpsertProduct, UpsertTier) use, and the same price limits
+// as SetPrice, so
 // there is no second row pipeline to keep in sync. The caller validates
 // that priceListID belongs to the workspace before building the batch;
 // the batch never re-checks it.

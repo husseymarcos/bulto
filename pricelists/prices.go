@@ -1,0 +1,161 @@
+package pricelists
+
+import (
+	"context"
+	"strconv"
+
+	"go.laravel.com/db"
+	"go.laravel.com/model"
+
+	"app/models"
+)
+
+// Default returns this workspace's default price list, or the model's
+// not-found error when it has none yet. The onboarding wizard turns
+// that into EnsureDefault; the prices page only reads lists by ID.
+func (s Service) Default(ctx context.Context) (models.PriceList, error) {
+	return s.scoped().WhereEq("is_default", true).First(ctx)
+}
+
+// EnsureDefault returns the workspace's default price list, creating
+// the general one ("Lista general", prices shown, in the given
+// currency) when it has none yet. It is the onboarding wizard's first
+// product step that needs a list before the admin ever sees the
+// price-list screens, so creation goes through the same Create rule
+// as every other list.
+func (s Service) EnsureDefault(ctx context.Context, currency models.Currency) (models.PriceList, error) {
+	list, err := s.Default(ctx)
+	if err == nil {
+		return list, nil
+	}
+	if !db.IsNotFound(err) {
+		return models.PriceList{}, err
+	}
+	return s.Create(ctx, Input{
+		Name: "Lista general", Currency: currency, ShowPrices: true, IsDefault: true,
+	})
+}
+
+// Prices is the one projection of "the price of a tier in a list":
+// the stored unit cents for each requested tier that has a price in
+// the list, in a single workspace-scoped query. Tiers without a price
+// and tiers of other lists or workspaces are absent from the result.
+// An empty request answers an empty map without querying.
+func (s Service) Prices(ctx context.Context, listID int64, tierIDs []int64) (map[int64]int64, error) {
+	prices := make(map[int64]int64, len(tierIDs))
+	if len(tierIDs) == 0 {
+		return prices, nil
+	}
+	items, err := s.scopedItems().WhereEq("price_list_id", listID).
+		WhereIn("packaging_tier_id", tierIDs).Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range items {
+		prices[item.PackagingTierID] = item.UnitPriceCents
+	}
+	return prices, nil
+}
+
+// DefaultPrices is Prices for the workspace's default list. A
+// workspace with no default yet (the wizard before its first product
+// is saved) reads as no prices, not an error.
+func (s Service) DefaultPrices(ctx context.Context, tierIDs []int64) (map[int64]int64, error) {
+	list, err := s.Default(ctx)
+	if db.IsNotFound(err) {
+		return map[int64]int64{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.Prices(ctx, list.ID, tierIDs)
+}
+
+// TierPrice is one packaging tier as the price editor shows it, with
+// its stored price as a decimal string (nil when the list has no
+// price for the tier).
+type TierPrice struct {
+	ID             int64   `json:"id"`
+	Label          string  `json:"label"`
+	UnitsPerPack   int64   `json:"units_per_pack"`
+	UnitPriceCents *string `json:"unit_price_cents"`
+}
+
+// ProductPrices groups one page of products' tiers by product, each
+// priced from the list: the tiers query plus the Prices projection.
+// Products without tiers are absent from the result.
+func (s Service) ProductPrices(ctx context.Context, listID int64, productIDs []int64) (map[int64][]TierPrice, error) {
+	out := make(map[int64][]TierPrice, len(productIDs))
+	if len(productIDs) == 0 {
+		return out, nil
+	}
+	tiers, err := model.Query[models.PackagingTier]().
+		WhereEq("workspace_id", s.workspaceID).WhereIn("product_id", productIDs).
+		OrderBy("sort_order").OrderBy("id").Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	tierIDs := make([]int64, 0, len(tiers))
+	for _, tier := range tiers {
+		tierIDs = append(tierIDs, tier.ID)
+	}
+	prices, err := s.Prices(ctx, listID, tierIDs)
+	if err != nil {
+		return nil, err
+	}
+	for _, tier := range tiers {
+		row := TierPrice{ID: tier.ID, Label: tier.Label, UnitsPerPack: tier.UnitsPerPack}
+		if cents, ok := prices[tier.ID]; ok {
+			text := strconv.FormatInt(cents, 10)
+			row.UnitPriceCents = &text
+		}
+		out[tier.ProductID] = append(out[tier.ProductID], row)
+	}
+	return out, nil
+}
+
+// SetPrice stores one tier's price in one list, in minor units. A nil
+// price clears the tier's price in the list (deleting its item, or
+// doing nothing when there is none), which is how both the price
+// editor's empty field and a price-less import read. Amounts must
+// pass ValidateCents; the list and the tier must belong to this
+// workspace.
+func (s Service) SetPrice(ctx context.Context, listID, tierID int64, cents *int64) error {
+	if cents != nil {
+		if err := ValidateCents(*cents); err != nil {
+			return err
+		}
+	}
+	if _, err := s.scoped().WhereEq("id", listID).First(ctx); err != nil {
+		if db.IsNotFound(err) {
+			return ErrListNotFound
+		}
+		return err
+	}
+	if _, err := model.Query[models.PackagingTier]().
+		WhereEq("workspace_id", s.workspaceID).WhereEq("id", tierID).First(ctx); err != nil {
+		if db.IsNotFound(err) {
+			return ErrTierNotFound
+		}
+		return err
+	}
+	item, err := s.scopedItems().
+		WhereEq("price_list_id", listID).WhereEq("packaging_tier_id", tierID).First(ctx)
+	if err == nil {
+		if cents == nil {
+			return model.Delete(ctx, &item)
+		}
+		return model.Update(ctx, &item, db.Values{"unit_price_cents": *cents})
+	}
+	if !db.IsNotFound(err) {
+		return err
+	}
+	if cents == nil {
+		return nil
+	}
+	item = models.PriceListItem{
+		WorkspaceID: s.workspaceID, PriceListID: listID,
+		PackagingTierID: tierID, UnitPriceCents: *cents,
+	}
+	return model.Create(ctx, &item)
+}

@@ -2,61 +2,47 @@ package catalogwrite
 
 import (
 	"context"
+	"errors"
 
 	"go.laravel.com/date"
 	"go.laravel.com/db"
-	"go.laravel.com/model"
 
 	"app/models"
+	"app/pricelists"
 )
 
 // SetPrice stores one tier's price in one list, in minor units. A nil
 // price clears the tier's price in the list (deleting its item, or
 // doing nothing when there is none), which is how both the price
-// editor's empty field and a price-less import read. Setting a
-// non-nil price goes through the same writePrice rule
-// Batch.applyRow uses per row.
+// editor's empty field and a price-less import read. The price-list
+// module owns the write (including the shared maximum); this wrapper
+// only translates its rule failures onto this package's sentinels so
+// existing callers keep matching the errors they already handle.
 func (w Writer) SetPrice(ctx context.Context, priceListID, tierID int64, cents *int64) error {
-	if cents != nil && *cents < 0 {
+	return priceError(pricelists.New(w.workspaceID).SetPrice(ctx, priceListID, tierID, cents))
+}
+
+func priceError(err error) error {
+	switch {
+	case errors.Is(err, pricelists.ErrNegativePrice):
 		return ErrNegativePrice
+	case errors.Is(err, pricelists.ErrPriceTooLarge):
+		return ErrPriceTooLarge
+	case errors.Is(err, pricelists.ErrListNotFound):
+		return ErrPriceListNotFound
+	case errors.Is(err, pricelists.ErrTierNotFound):
+		return ErrTierNotFound
 	}
-	if _, err := scoped[models.PriceList](w.workspaceID).WhereEq("id", priceListID).First(ctx); err != nil {
-		if db.IsNotFound(err) {
-			return ErrPriceListNotFound
-		}
-		return err
-	}
-	if _, err := scoped[models.PackagingTier](w.workspaceID).WhereEq("id", tierID).First(ctx); err != nil {
-		if db.IsNotFound(err) {
-			return ErrTierNotFound
-		}
-		return err
-	}
-	item, err := scoped[models.PriceListItem](w.workspaceID).
-		WhereEq("price_list_id", priceListID).WhereEq("packaging_tier_id", tierID).First(ctx)
-	if err == nil {
-		if cents == nil {
-			return model.Delete(ctx, &item)
-		}
-		_, err := w.writePrice(ctx, priceListID, &item, tierID, *cents)
-		return err
-	}
-	if !db.IsNotFound(err) {
-		return err
-	}
-	if cents == nil {
-		return nil
-	}
-	_, err = w.writePrice(ctx, priceListID, nil, tierID, *cents)
 	return err
 }
 
-// writePrice sets cents on the tier's item in priceListID (creating it
-// when existing is nil) and returns the stored row. An unchanged price
-// writes nothing.
+// writePrice is Batch.applyRow's per-row price write: it sets cents on
+// the tier's item in priceListID (creating it when existing is nil) and
+// returns the stored row, under the same limits SetPrice enforces
+// (pricelists.ValidateCents). An unchanged price writes nothing.
 func (w Writer) writePrice(ctx context.Context, priceListID int64, existing *models.PriceListItem, tierID int64, cents int64) (models.PriceListItem, error) {
-	if cents < 0 {
-		return models.PriceListItem{}, ErrNegativePrice
+	if err := pricelists.ValidateCents(cents); err != nil {
+		return models.PriceListItem{}, priceError(err)
 	}
 	if existing != nil {
 		staged := *existing

@@ -44,7 +44,9 @@ type ProductInput struct {
 // TierInput is one packaging tier to store. ID names an existing tier
 // when the caller knows it (the product editor); zero matches an
 // existing tier by label instead, which is how the importer, whose
-// spreadsheets have no IDs, finds its tiers.
+// spreadsheets have no IDs, finds its tiers. When a product holds
+// several tiers with the same label, the first by (sort_order, id)
+// matches — see matchTier.
 type TierInput struct {
 	ID           int64
 	Label        string
@@ -54,56 +56,96 @@ type TierInput struct {
 
 // UpsertProduct creates the product with the patch's SKU, or patches the
 // existing one in place so its ID — and every curated link pick pointing
-// at it — survives a re-import.
+// at it — survives a re-import. It is the single-row face of the same
+// writeProduct rule Batch.applyRow uses per row.
 func (w Writer) UpsertProduct(ctx context.Context, in ProductPatch) (models.Product, error) {
-	if in.StockStatus != nil && !validStockStatus(*in.StockStatus) {
-		return models.Product{}, fmt.Errorf("catalogwrite: stock status %q must be in_stock, low_stock or out_of_stock", *in.StockStatus)
-	}
 	product, err := scoped[models.Product](w.workspaceID).WhereEq("sku", in.SKU).First(ctx)
+	if err != nil && !db.IsNotFound(err) {
+		return models.Product{}, err
+	}
+	var existing *models.Product
 	if err == nil {
+		existing = &product
+	}
+	return w.writeProduct(ctx, existing, in.CategoryID, in)
+}
+
+// writeProduct applies one ProductPatch to an existing product (nil
+// when the SKU is new) and returns the stored row. Only fields whose
+// stored value would change are written, so an unchanged patch writes
+// nothing at all. categoryID is the effective category (nil leaves an
+// existing product's category alone; a new product starts
+// uncategorized); Batch passes the category ensured from the row's
+// category name, UpsertProduct passes the patch's CategoryID.
+//
+// Writes go straight through db.Table instead of
+// model.Create/model.Update: these models have no hooks and no event
+// listeners, so the model layer only adds reflection, RETURNING scans,
+// and event bookkeeping around the same SQL. An update whose row has
+// vanished still fails with NotFoundError, as model.Update would.
+func (w Writer) writeProduct(ctx context.Context, existing *models.Product, categoryID *int64, patch ProductPatch) (models.Product, error) {
+	if patch.StockStatus != nil && !validStockStatus(*patch.StockStatus) {
+		return models.Product{}, fmt.Errorf("catalogwrite: stock status %q must be in_stock, low_stock or out_of_stock", *patch.StockStatus)
+	}
+	if existing != nil {
+		staged := *existing
 		values := db.Values{}
-		if in.Name != "" {
-			values["name"] = in.Name
+		if patch.Name != "" && patch.Name != staged.Name {
+			values["name"] = patch.Name
+			staged.Name = patch.Name
 		}
-		if in.Description != nil {
-			values["description"] = in.Description
+		if patch.Description != nil && !ptrEqual(patch.Description, staged.Description) {
+			values["description"] = patch.Description
+			staged.Description = patch.Description
 		}
-		if in.CategoryID != nil {
-			values["category_id"] = in.CategoryID
+		if categoryID != nil && !ptrEqual(categoryID, staged.CategoryID) {
+			values["category_id"] = categoryID
+			staged.CategoryID = categoryID
 		}
-		if in.StockStatus != nil {
-			values["stock_status"] = *in.StockStatus
+		if patch.StockStatus != nil && *patch.StockStatus != staged.StockStatus {
+			values["stock_status"] = *patch.StockStatus
+			staged.StockStatus = *patch.StockStatus
 		}
-		if in.Active != nil {
-			values["active"] = in.Active
+		if patch.Active != nil && *patch.Active != staged.Active {
+			values["active"] = patch.Active
+			staged.Active = *patch.Active
 		}
 		if len(values) > 0 {
-			if err := model.Update(ctx, &product, values); err != nil {
+			now := date.Now(ctx)
+			values["updated_at"] = now
+			if err := updateRow(ctx, "products", w.workspaceID, staged.ID, values); err != nil {
 				return models.Product{}, err
 			}
+			staged.UpdatedAt = now
 		}
-		return model.Find[models.Product](ctx, product.ID)
+		return staged, nil
 	}
-	if !db.IsNotFound(err) {
-		return models.Product{}, err
-	}
-	if in.SKU == "" || in.Name == "" {
+	if patch.SKU == "" || patch.Name == "" {
 		return models.Product{}, fmt.Errorf("catalogwrite: sku and name are required to create a product")
 	}
-	product = models.Product{
-		WorkspaceID: w.workspaceID, CategoryID: in.CategoryID, SKU: in.SKU, Name: in.Name,
-		Description: in.Description, StockStatus: models.InStock, Active: true,
+	staged := models.Product{
+		WorkspaceID: w.workspaceID, CategoryID: categoryID, SKU: patch.SKU, Name: patch.Name,
+		Description: patch.Description, StockStatus: models.InStock, Active: true,
 	}
-	if in.StockStatus != nil {
-		product.StockStatus = *in.StockStatus
+	if patch.StockStatus != nil {
+		staged.StockStatus = *patch.StockStatus
 	}
-	if in.Active != nil {
-		product.Active = *in.Active
+	if patch.Active != nil {
+		staged.Active = *patch.Active
 	}
-	if err := model.Create(ctx, &product); err != nil {
+	now := date.Now(ctx)
+	staged.CreatedAt, staged.UpdatedAt = now, now
+	id, err := db.Table("products").InsertGetID(ctx, db.Values{
+		"workspace_id": staged.WorkspaceID, "category_id": staged.CategoryID,
+		"sku": staged.SKU, "name": staged.Name, "description": staged.Description,
+		"stock_status": staged.StockStatus, "active": staged.Active,
+		"sort_order": staged.SortOrder, "created_at": now, "updated_at": now,
+	})
+	if err != nil {
 		return models.Product{}, err
 	}
-	return product, nil
+	staged.ID = id
+	return staged, nil
 }
 
 // SaveProduct stores a full product record from the editor. A zero-ID
@@ -282,57 +324,114 @@ func (w Writer) updateTiers(ctx context.Context, product models.Product, changes
 
 // UpsertTier stores one tier on a product without disturbing its
 // siblings: a matched tier (by ID, else by label) keeps its ID and sort
-// order, a new one is appended after the last tier. The importer writes
-// one spreadsheet row at a time through here.
+// order, a new one is appended after the last tier. It is the
+// single-row face of the same writeTier rule Batch.applyRow uses per
+// row, with the same deterministic label matching (see matchTier).
 func (w Writer) UpsertTier(ctx context.Context, product models.Product, in TierInput) (models.PackagingTier, error) {
-	if err := pricingTier(in).Validate(); err != nil {
-		return models.PackagingTier{}, err
-	}
-	query := scoped[models.PackagingTier](w.workspaceID).WhereEq("product_id", product.ID)
-	if in.ID != 0 {
-		query = query.WhereEq("id", in.ID)
-	} else {
-		query = query.WhereEq("label", in.Label)
-	}
-	tier, err := query.First(ctx)
-	if err == nil {
-		if err := model.Update(ctx, &tier, db.Values{
-			"label": in.Label, "units_per_pack": in.UnitsPerPack, "min_packs": in.MinPacks,
-		}); err != nil {
-			return models.PackagingTier{}, err
-		}
-		tier.Label, tier.UnitsPerPack, tier.MinPacks = in.Label, in.UnitsPerPack, in.MinPacks
-		return tier, nil
-	}
-	if !db.IsNotFound(err) {
-		return models.PackagingTier{}, err
-	}
-	if in.ID != 0 {
-		return models.PackagingTier{}, ErrTierNotOnProduct
-	}
 	siblings, err := w.productTiers(ctx, product.ID)
 	if err != nil {
 		return models.PackagingTier{}, err
 	}
+	return w.writeTier(ctx, product.ID, siblings, in)
+}
+
+// writeTier validates in, then updates the matched sibling tier (by ID,
+// else the deterministic label match) or appends a new one after the
+// last sibling. An unchanged match writes nothing. siblings are the
+// product's tiers in any order; matching never depends on their order.
+func (w Writer) writeTier(ctx context.Context, productID int64, siblings []models.PackagingTier, in TierInput) (models.PackagingTier, error) {
+	if err := pricingTier(in).Validate(); err != nil {
+		return models.PackagingTier{}, err
+	}
+	if stored, ok := matchTier(siblings, in); ok {
+		staged := stored
+		if in.Label != staged.Label || in.UnitsPerPack != staged.UnitsPerPack || in.MinPacks != staged.MinPacks {
+			now := date.Now(ctx)
+			if err := updateRow(ctx, "packaging_tiers", w.workspaceID, staged.ID, db.Values{
+				"label": in.Label, "units_per_pack": in.UnitsPerPack, "min_packs": in.MinPacks,
+				"updated_at": now,
+			}); err != nil {
+				return models.PackagingTier{}, err
+			}
+			staged.Label, staged.UnitsPerPack, staged.MinPacks = in.Label, in.UnitsPerPack, in.MinPacks
+			staged.UpdatedAt = now
+		}
+		return staged, nil
+	}
+	if in.ID != 0 {
+		return models.PackagingTier{}, ErrTierNotOnProduct
+	}
+	staged := models.PackagingTier{
+		WorkspaceID: w.workspaceID, ProductID: productID, Label: in.Label,
+		UnitsPerPack: in.UnitsPerPack, MinPacks: in.MinPacks,
+		SortOrder: nextTierSortOrder(siblings),
+	}
+	now := date.Now(ctx)
+	staged.CreatedAt, staged.UpdatedAt = now, now
+	id, err := db.Table("packaging_tiers").InsertGetID(ctx, db.Values{
+		"workspace_id": staged.WorkspaceID, "product_id": staged.ProductID,
+		"label": staged.Label, "units_per_pack": staged.UnitsPerPack,
+		"min_packs": staged.MinPacks, "sort_order": staged.SortOrder,
+		"created_at": now, "updated_at": now,
+	})
+	if err != nil {
+		return models.PackagingTier{}, err
+	}
+	staged.ID = id
+	return staged, nil
+}
+
+// matchTier finds the stored tier an input refers to: by ID when the
+// input carries one, otherwise by label. Label matching is
+// deterministic when a product holds several tiers with the same label:
+// the first by (sort_order, id) wins, in every writer. There is
+// deliberately no unique (product_id, label) index to make the label
+// unambiguous instead: workspaces may already hold duplicate labels
+// (the product editor allowed creating them), so the index migration
+// would fail or force a lossy merge of the duplicates' prices. First
+// match keeps imports stable (the earliest presentation keeps taking
+// the row's values) without a data migration; SetTiers' claimTier
+// applies the same first-in-stored-order rule to unclaimed tiers.
+func matchTier(siblings []models.PackagingTier, in TierInput) (models.PackagingTier, bool) {
+	if in.ID != 0 {
+		for _, tier := range siblings {
+			if tier.ID == in.ID {
+				return tier, true
+			}
+		}
+		return models.PackagingTier{}, false
+	}
+	var best models.PackagingTier
+	found := false
+	for _, tier := range siblings {
+		if tier.Label != in.Label {
+			continue
+		}
+		if !found || tier.SortOrder < best.SortOrder ||
+			(tier.SortOrder == best.SortOrder && tier.ID < best.ID) {
+			best, found = tier, true
+		}
+	}
+	return best, found
+}
+
+// nextTierSortOrder is one past the largest sibling sort order, or
+// zero for a product's first tier.
+func nextTierSortOrder(siblings []models.PackagingTier) int64 {
 	sortOrder := int64(0)
 	for _, sibling := range siblings {
 		if sibling.SortOrder >= sortOrder {
 			sortOrder = sibling.SortOrder + 1
 		}
 	}
-	tier = models.PackagingTier{
-		WorkspaceID: w.workspaceID, ProductID: product.ID, Label: in.Label,
-		UnitsPerPack: in.UnitsPerPack, MinPacks: in.MinPacks, SortOrder: sortOrder,
-	}
-	if err := model.Create(ctx, &tier); err != nil {
-		return models.PackagingTier{}, err
-	}
-	return tier, nil
+	return sortOrder
 }
 
 // claimTier finds the stored tier an input refers to: by ID when the
 // input carries one, otherwise the first unclaimed tier in stored
-// order with the input's label. Claiming is recorded by the caller.
+// order with the input's label — the same first-by-(sort_order, id)
+// rule matchTier applies, so duplicate labels resolve the same way in
+// every writer. Claiming is recorded by the caller.
 func (w Writer) claimTier(remaining []models.PackagingTier, byID map[int64]models.PackagingTier, claimed map[int64]bool, in TierInput) (models.PackagingTier, bool) {
 	if in.ID != 0 {
 		tier, found := byID[in.ID]

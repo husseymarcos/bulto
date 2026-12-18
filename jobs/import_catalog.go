@@ -30,8 +30,9 @@ const importChunkSize = 250
 // ImportCatalog reads one stored spreadsheet (CSV or XLSX) and applies it to
 // the catalog. Existing SKUs update in place, so shared catalog links keep
 // pointing at the same products. Rows run in bounded chunks: one
-// transaction per chunk, with a nested transaction (savepoint) per row,
-// so a bad row is recorded on the import and never aborts the valid rows.
+// transaction per chunk, and catalogwrite.Batch.ApplyRows isolates each
+// row in a nested transaction (savepoint), so a bad row is recorded on
+// the import and never aborts the valid rows.
 type ImportCatalog struct {
 	ImportID int64
 }
@@ -49,14 +50,11 @@ func (j ImportCatalog) Handle(ctx context.Context) error {
 		})
 		return nil
 	}
-	member, err := model.Query[models.WorkspaceMember]().
-		WhereEq("id", imp.ImportedByMemberID).WhereEq("workspace_id", imp.WorkspaceID).
-		WhereEq("active", true).First(ctx)
-	if err != nil {
-		return fail("the importer is no longer an active member of this workspace")
-	}
-	if !member.IsAdmin() {
-		return fail("the importer is no longer an admin of this workspace")
+	if _, err := models.RequireActiveAdminByMemberID(ctx, imp.ImportedByMemberID, imp.WorkspaceID); err != nil {
+		if errors.Is(err, models.ErrMemberNotActive) || errors.Is(err, models.ErrMemberNotAdmin) {
+			return fail("the importer is no longer an active admin of this workspace")
+		}
+		return err
 	}
 	list, err := model.Query[models.PriceList]().
 		WhereEq("id", imp.PriceListID).WhereEq("workspace_id", imp.WorkspaceID).First(ctx)
@@ -85,10 +83,7 @@ func (j ImportCatalog) Handle(ctx context.Context) error {
 			return fail("the importer is no longer an active admin of this workspace")
 		}
 		if err != nil {
-			count, chunkErrs, err = applyImportRowsOneByOne(ctx, imp.WorkspaceID, list.ID, imp.ImportedByMemberID, rows[start:end])
-			if errors.Is(err, errImporterNotAdmin) {
-				return fail("the importer is no longer an active admin of this workspace")
-			}
+			return err
 		}
 		imported += count
 		errs = append(errs, chunkErrs...)
@@ -159,26 +154,17 @@ func spreadsheetRows(data []byte) ([][]string, error) {
 
 // applyImportChunk applies one bounded chunk of rows in a single
 // transaction. The transaction takes the workspace row lock and
-// re-checks the importer is still an active admin, like applyImportRow
-// does per row, then preloads the chunk's categories, products, tiers,
-// and prices through catalogwrite.Batch. Each row runs in a nested
-// transaction, so a failing row rolls back to its savepoint and is
-// reported without losing the chunk's good rows. A chunk whose price
-// list has left the workspace reports every row with the same error
-// SetPrice would, without writing any of them.
+// re-checks the importer is still an active admin, then preloads the
+// chunk's categories, products, tiers, and prices through
+// catalogwrite.Batch and writes the rows through Batch.ApplyRows — the
+// one row writer, which isolates each row's failure itself. The price
+// list's workspace membership was already verified once by Handle;
+// chunks trust it. A fatal error (such as a canceled context) is
+// returned so Handle surfaces it instead of recording row errors.
 func applyImportChunk(ctx context.Context, workspaceID, priceListID, importedByMemberID int64, rows []catalog.ImportRow) (int64, []catalog.RowError, error) {
 	var imported int64
 	var errs []catalog.RowError
 	err := models.WithWorkspaceAdminByMemberID(ctx, importedByMemberID, workspaceID, func(tx context.Context, _ models.WorkspaceMember) error {
-		exists, err := model.Query[models.PriceList]().
-			WhereEq("id", priceListID).WhereEq("workspace_id", workspaceID).Exists(tx)
-		if err != nil {
-			return err
-		}
-		if !exists {
-			return catalogwrite.ErrPriceListNotFound
-		}
-
 		categoryNames := make([]string, 0, len(rows))
 		skus := make([]string, 0, len(rows))
 		for _, row := range rows {
@@ -191,97 +177,38 @@ func applyImportChunk(ctx context.Context, workspaceID, priceListID, importedByM
 		if err != nil {
 			return err
 		}
+		wrows := make([]catalogwrite.Row, 0, len(rows))
 		for _, row := range rows {
-			patch := catalogwrite.ProductPatch{
-				SKU: row.SKU, Name: row.Name, Description: row.Description,
-				StockStatus: stockStatusPtr(row.StockStatus), Active: row.Active,
-			}
-			tier := catalogwrite.TierInput{
-				Label: row.TierLabel, UnitsPerPack: row.UnitsPerPack, MinPacks: row.MinPacks,
-			}
-			if err := db.Transaction(tx, func(rowTx context.Context) error {
-				return batch.ApplyRow(rowTx, row.Category, patch, tier, row.PriceCents)
-			}); err != nil {
-				errs = append(errs, catalog.RowError{Row: row.Row, SKU: row.SKU, Message: err.Error()})
-				continue
-			}
-			imported++
+			wrows = append(wrows, catalogwrite.Row{
+				Category: row.Category,
+				Patch: catalogwrite.ProductPatch{
+					SKU: row.SKU, Name: row.Name, Description: row.Description,
+					StockStatus: stockStatusPtr(row.StockStatus), Active: row.Active,
+				},
+				Tier: catalogwrite.TierInput{
+					Label: row.TierLabel, UnitsPerPack: row.UnitsPerPack, MinPacks: row.MinPacks,
+				},
+				PriceCents: row.PriceCents,
+			})
+		}
+		applied, rowErrs, err := batch.ApplyRows(tx, wrows)
+		if err != nil {
+			return err
+		}
+		imported = int64(applied)
+		for _, rowErr := range rowErrs {
+			row := rows[rowErr.Index]
+			errs = append(errs, catalog.RowError{Row: row.Row, SKU: row.SKU, Message: rowErr.Err.Error()})
 		}
 		return nil
 	})
 	if errors.Is(err, models.ErrMemberNotActive) || errors.Is(err, models.ErrMemberNotAdmin) {
 		return 0, nil, errImporterNotAdmin
 	}
-	if errors.Is(err, catalogwrite.ErrPriceListNotFound) {
-		errs = make([]catalog.RowError, 0, len(rows))
-		for _, row := range rows {
-			errs = append(errs, catalog.RowError{Row: row.Row, SKU: row.SKU, Message: catalogwrite.ErrPriceListNotFound.Error()})
-		}
-		return 0, errs, nil
-	}
 	if err != nil {
 		return 0, nil, err
 	}
 	return imported, errs, nil
-}
-
-// applyImportRowsOneByOne is the fallback for a chunk that failed
-// before its row loop: it applies the chunk through applyImportRow,
-// one transaction per row, exactly as the job did before chunking.
-func applyImportRowsOneByOne(ctx context.Context, workspaceID, priceListID, importedByMemberID int64, rows []catalog.ImportRow) (int64, []catalog.RowError, error) {
-	var imported int64
-	var errs []catalog.RowError
-	for _, row := range rows {
-		if err := applyImportRow(ctx, workspaceID, priceListID, importedByMemberID, row); err != nil {
-			if errors.Is(err, errImporterNotAdmin) {
-				return imported, errs, errImporterNotAdmin
-			}
-			errs = append(errs, catalog.RowError{Row: row.Row, SKU: row.SKU, Message: err.Error()})
-			continue
-		}
-		imported++
-	}
-	return imported, errs, nil
-}
-
-// applyImportRow writes one spreadsheet row in its own transaction. The
-// transaction takes the same workspace row lock admin writes take, then
-// re-checks the importer is still an active admin inside it, so a
-// demotion that landed after the import was queued refuses the row —
-// and, via errImporterNotAdmin, the whole import.
-func applyImportRow(ctx context.Context, workspaceID, priceListID, importedByMemberID int64, row catalog.ImportRow) error {
-	err := models.WithWorkspaceAdminByMemberID(ctx, importedByMemberID, workspaceID, func(tx context.Context, _ models.WorkspaceMember) error {
-		writes := catalogwrite.New(workspaceID)
-		var categoryID *int64
-		if row.Category != nil {
-			category, err := writes.EnsureCategory(tx, *row.Category)
-			if err != nil {
-				return err
-			}
-			categoryID = &category.ID
-		}
-		product, err := writes.UpsertProduct(tx, catalogwrite.ProductPatch{
-			SKU: row.SKU, Name: row.Name, CategoryID: categoryID,
-			Description: row.Description, StockStatus: stockStatusPtr(row.StockStatus), Active: row.Active,
-		})
-		if err != nil {
-			return err
-		}
-		tier, err := writes.UpsertTier(tx, product, catalogwrite.TierInput{
-			Label: row.TierLabel, UnitsPerPack: row.UnitsPerPack, MinPacks: row.MinPacks,
-		})
-		if err != nil {
-			return err
-		}
-		if row.PriceCents == nil {
-			return nil
-		}
-		return writes.SetPrice(tx, priceListID, tier.ID, row.PriceCents)
-	})
-	if errors.Is(err, models.ErrMemberNotActive) || errors.Is(err, models.ErrMemberNotAdmin) {
-		return errImporterNotAdmin
-	}
-	return err
 }
 
 func stockStatusPtr(status *string) *models.StockStatus {

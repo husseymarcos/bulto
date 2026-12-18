@@ -1,11 +1,9 @@
 package catalogwrite_test
 
 import (
-	"context"
 	"errors"
 	"testing"
 
-	"go.laravel.com/db"
 	"go.laravel.com/model"
 
 	"app/catalogwrite"
@@ -13,76 +11,70 @@ import (
 	"app/models"
 )
 
-// A row rolled back by the caller's savepoint must not leak into the
-// batch: the next row for the same SKU and category starts clean, and
-// tier sort orders follow the one-row-at-a-time writer.
-func TestBatchFailedRowDoesNotPoisonBatch(t *testing.T) {
+// ApplyRows owns per-row isolation: the bad first row (invalid tier,
+// failing after the category and product steps) reports a RowError and
+// writes nothing, while the good rows around it — including a later row
+// for the same SKU and category — still land.
+func TestBatchApplyRowsIsolatesBadRow(t *testing.T) {
 	s := newWriteSetup(t)
 	ctx := s.client.Context()
 	category := "Bazar"
 	patch := catalogwrite.ProductPatch{SKU: "TAZA-12", Name: "Taza"}
+	row := func(label string, units, price int64) catalogwrite.Row {
+		return catalogwrite.Row{
+			Category:   &category,
+			Patch:      patch,
+			Tier:       catalogwrite.TierInput{Label: label, UnitsPerPack: units, MinPacks: 1},
+			PriceCents: cents(price),
+		}
+	}
 
 	batch, err := s.writes.NewBatch(ctx, s.list.ID, []string{category}, []string{"TAZA-12"})
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	// The tier is invalid, so the row fails after the category and
-	// product steps; the caller's transaction rolls all of it back.
-	rowErr := db.Transaction(ctx, func(tx context.Context) error {
-		return batch.ApplyRow(tx, &category, patch, catalogwrite.TierInput{
-			Label: "Rota", UnitsPerPack: 0, MinPacks: 1,
-		}, cents(100))
+	bad := row("Rota", 0, 100)
+	applied, errs, err := batch.ApplyRows(ctx, []catalogwrite.Row{
+		bad,
+		row("Unidad", 1, 100),
+		row("Caja x12", 12, 200),
+		row("Unidad", 1, 300),
 	})
-	if !errors.Is(rowErr, pricing.ErrInvalidTier) {
-		t.Fatalf("invalid tier row err = %v, want ErrInvalidTier", rowErr)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if n, err := model.Query[models.Product]().WhereEq("workspace_id", s.workspace.ID).Count(ctx); err != nil || n != 0 {
-		t.Fatalf("products after rolled-back row = %d, err %v, want 0", n, err)
+	if applied != 3 {
+		t.Fatalf("applied = %d, want 3", applied)
 	}
-	if n, err := model.Query[models.Category]().WhereEq("workspace_id", s.workspace.ID).Count(ctx); err != nil || n != 0 {
-		t.Fatalf("categories after rolled-back row = %d, err %v, want 0", n, err)
+	if len(errs) != 1 || errs[0].Index != 0 || errs[0].SKU != "TAZA-12" ||
+		!errors.Is(errs[0].Err, pricing.ErrInvalidTier) {
+		t.Fatalf("row errors = %+v, want only row 0 with ErrInvalidTier", errs)
 	}
-
-	apply := func(label string, units, price int64) models.PackagingTier {
-		t.Helper()
-		var tier models.PackagingTier
-		err := db.Transaction(ctx, func(tx context.Context) error {
-			if err := batch.ApplyRow(tx, &category, patch, catalogwrite.TierInput{
-				Label: label, UnitsPerPack: units, MinPacks: 1,
-			}, &price); err != nil {
-				return err
-			}
-			product, err := model.Query[models.Product]().
-				WhereEq("workspace_id", s.workspace.ID).WhereEq("sku", "TAZA-12").Sole(tx)
-			if err != nil {
-				return err
-			}
-			tier, err = model.Query[models.PackagingTier]().
-				WhereEq("product_id", product.ID).WhereEq("label", label).Sole(tx)
-			return err
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return tier
+	if n, err := model.Query[models.Product]().WhereEq("workspace_id", s.workspace.ID).Count(ctx); err != nil || n != 1 {
+		t.Fatalf("products = %d, err %v, want 1 (bad row wrote none)", n, err)
+	}
+	if n, err := model.Query[models.Category]().WhereEq("workspace_id", s.workspace.ID).Count(ctx); err != nil || n != 1 {
+		t.Fatalf("categories = %d, err %v, want 1", n, err)
 	}
 
-	unidad := apply("Unidad", 1, 100)
-	if unidad.SortOrder != 0 {
-		t.Fatalf("first tier sort_order = %d, want 0", unidad.SortOrder)
+	product, err := model.Query[models.Product]().
+		WhereEq("workspace_id", s.workspace.ID).WhereEq("sku", "TAZA-12").Sole(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
-	caja := apply("Caja x12", 12, 200)
-	if caja.SortOrder != 1 {
-		t.Fatalf("second tier sort_order = %d, want 1", caja.SortOrder)
+	tiers := s.tiers(t, product.ID)
+	if len(tiers) != 2 {
+		t.Fatalf("tiers = %+v, want 2 (bad row's tier rolled back)", tiers)
 	}
-	// Re-applying Unidad updates the same tier and its price.
-	again := apply("Unidad", 1, 300)
-	if again.ID != unidad.ID {
-		t.Fatalf("re-applied tier ID = %d, want %d", again.ID, unidad.ID)
+	unidad, caja := tiers[0], tiers[1]
+	if unidad.Label != "Unidad" || unidad.SortOrder != 0 {
+		t.Fatalf("first tier = %+v, want Unidad at sort_order 0", unidad)
+	}
+	if caja.Label != "Caja x12" || caja.SortOrder != 1 {
+		t.Fatalf("second tier = %+v, want Caja x12 at sort_order 1", caja)
 	}
 	if got := s.price(t, unidad.ID); got == nil || *got != 300 {
-		t.Fatalf("price after batch update = %v, want 300", got)
+		t.Fatalf("price after re-applied row = %v, want 300", got)
 	}
 	if got := s.price(t, caja.ID); got == nil || *got != 200 {
 		t.Fatalf("caja price = %v, want 200", got)
@@ -105,13 +97,17 @@ func TestBatchUnchangedRowWritesNothing(t *testing.T) {
 	}
 	apply := func(cat string, p catalogwrite.ProductPatch, price int64) {
 		t.Helper()
-		err := db.Transaction(ctx, func(tx context.Context) error {
-			return batch.ApplyRow(tx, &cat, p, catalogwrite.TierInput{
-				Label: "Unidad", UnitsPerPack: 1, MinPacks: 1,
-			}, &price)
-		})
+		applied, errs, err := batch.ApplyRows(ctx, []catalogwrite.Row{{
+			Category:   &cat,
+			Patch:      p,
+			Tier:       catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1},
+			PriceCents: cents(price),
+		}})
 		if err != nil {
 			t.Fatal(err)
+		}
+		if applied != 1 || len(errs) != 0 {
+			t.Fatalf("applied = %d, errs = %+v, want 1 applied and no errors", applied, errs)
 		}
 	}
 	stored := func() (models.Product, models.PackagingTier, models.PriceListItem) {
@@ -164,4 +160,88 @@ func TestBatchUnchangedRowWritesNothing(t *testing.T) {
 		t.Fatalf("changed row = product %+v, tier %+v, price %+v, want same rows renamed and repriced",
 			changedProduct, changedTier, changedItem)
 	}
+}
+
+// A product can hold several tiers with one label (nothing prevents it
+// in storage). Both writers must resolve that label to the same tier:
+// the first by (sort_order, id) — not the first inserted, and not an
+// arbitrary database row. Inserted out of order here so ID order and
+// sort order disagree.
+func TestDuplicateTierLabelMatchesFirstBySortOrder(t *testing.T) {
+	s := newWriteSetup(t)
+	ctx := s.client.Context()
+	product, err := s.writes.UpsertProduct(ctx, catalogwrite.ProductPatch{SKU: "TAZA-12", Name: "Taza"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mk := func(units, sortOrder int64) models.PackagingTier {
+		t.Helper()
+		tier := models.PackagingTier{
+			WorkspaceID: s.workspace.ID, ProductID: product.ID,
+			Label: "Unidad", UnitsPerPack: units, MinPacks: 1, SortOrder: sortOrder,
+		}
+		if err := model.Create(ctx, &tier); err != nil {
+			t.Fatal(err)
+		}
+		return tier
+	}
+	lastBySort := mk(10, 5) // smallest ID, largest sort_order
+	winner := mk(20, 2)     // first by (sort_order, id)
+	tieLoser := mk(30, 2)   // same sort_order as winner, larger ID
+	if !(lastBySort.ID < winner.ID && winner.ID < tieLoser.ID) {
+		t.Fatalf("fixture IDs = %d, %d, %d, want insertion order", lastBySort.ID, winner.ID, tieLoser.ID)
+	}
+
+	assert := func(wantWinnerUnits int64) {
+		t.Helper()
+		stored := s.tiers(t, product.ID) // ordered by (sort_order, id)
+		if len(stored) != 3 {
+			t.Fatalf("tiers = %+v, want the original 3 duplicates, no new tier", stored)
+		}
+		if stored[0].ID != winner.ID || stored[0].UnitsPerPack != wantWinnerUnits {
+			t.Fatalf("winner tier = %+v, want ID %d with units %d", stored[0], winner.ID, wantWinnerUnits)
+		}
+		if stored[1].ID != tieLoser.ID || stored[1].UnitsPerPack != 30 {
+			t.Fatalf("tie loser = %+v, want untouched units 30", stored[1])
+		}
+		if stored[2].ID != lastBySort.ID || stored[2].UnitsPerPack != 10 {
+			t.Fatalf("late tier = %+v, want untouched units 10", stored[2])
+		}
+	}
+
+	// Through the batch importer path.
+	batch, err := s.writes.NewBatch(ctx, s.list.ID, nil, []string{"TAZA-12"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	applied, errs, err := batch.ApplyRows(ctx, []catalogwrite.Row{{
+		Patch:      catalogwrite.ProductPatch{SKU: "TAZA-12", Name: "Taza"},
+		Tier:       catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 99, MinPacks: 1},
+		PriceCents: cents(500),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if applied != 1 || len(errs) != 0 {
+		t.Fatalf("applied = %d, errs = %+v, want the row applied", applied, errs)
+	}
+	assert(99)
+	if got := s.price(t, winner.ID); got == nil || *got != 500 {
+		t.Fatalf("winner price = %v, want 500 on the matched tier", got)
+	}
+	if got := s.price(t, tieLoser.ID); got != nil {
+		t.Fatalf("tie loser price = %v, want none", *got)
+	}
+
+	// Through the single-row writer: same tier, same rule.
+	got, err := s.writes.UpsertTier(ctx, product, catalogwrite.TierInput{
+		Label: "Unidad", UnitsPerPack: 55, MinPacks: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != winner.ID {
+		t.Fatalf("UpsertTier matched tier %d, want winner %d", got.ID, winner.ID)
+	}
+	assert(55)
 }

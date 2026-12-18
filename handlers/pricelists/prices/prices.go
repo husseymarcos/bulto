@@ -2,7 +2,6 @@ package prices
 
 import (
 	"errors"
-	"strconv"
 
 	"go.laravel.com/auth"
 	"go.laravel.com/inertia"
@@ -10,11 +9,10 @@ import (
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
-	"app/catalogwrite"
 	"app/handlers/admin"
 	"app/httperr"
-	pricing "app/internal/catalog"
 	"app/models"
+	"app/pricelists"
 	"app/productimages"
 )
 
@@ -28,13 +26,6 @@ type priceForm struct {
 
 func (f *priceForm) Rules() validation.Rules {
 	return validation.For(f, rule.Field(&f.UnitPriceCents, rule.Min(0)))
-}
-
-type tierPrice struct {
-	ID             int64   `json:"id"`
-	Label          string  `json:"label"`
-	UnitsPerPack   int64   `json:"units_per_pack"`
-	UnitPriceCents *string `json:"unit_price_cents"`
 }
 
 func Index(r *web.Request) *web.Response {
@@ -55,30 +46,9 @@ func Index(r *web.Request) *web.Response {
 	for _, product := range products.Items() {
 		productIDs = append(productIDs, product.ID)
 	}
-	var tiers []models.PackagingTier
-	if len(productIDs) > 0 {
-		tiers, err = admin.Scoped[models.PackagingTier](access).WhereIn("product_id", productIDs).
-			OrderBy("sort_order").OrderBy("id").Get(r)
-		if err != nil {
-			return web.Fail(err)
-		}
-	}
-	tierIDs := make([]int64, 0, len(tiers))
-	for _, tier := range tiers {
-		tierIDs = append(tierIDs, tier.ID)
-	}
-	var items []models.PriceListItem
-	if len(tierIDs) > 0 {
-		items, err = admin.Scoped[models.PriceListItem](access).WhereEq("price_list_id", list.ID).
-			WhereIn("packaging_tier_id", tierIDs).Get(r)
-		if err != nil {
-			return web.Fail(err)
-		}
-	}
-	amounts := make(map[int64]*string, len(items))
-	for _, item := range items {
-		cents := strconv.FormatInt(item.UnitPriceCents, 10)
-		amounts[item.PackagingTierID] = &cents
+	prices, err := pricelists.New(workspace.ID).ProductPrices(r, list.ID, productIDs)
+	if err != nil {
+		return web.Fail(err)
 	}
 	thumbs, err := productimages.New(access.Workspace.ID).FirstThumbs(r, productIDs)
 	if err != nil {
@@ -87,12 +57,6 @@ func Index(r *web.Request) *web.Response {
 	photos := make(map[int64]string, len(thumbs))
 	for productID, url := range thumbs {
 		photos[productID] = *url
-	}
-	prices := make(map[int64][]tierPrice)
-	for _, tier := range tiers {
-		prices[tier.ProductID] = append(prices[tier.ProductID], tierPrice{
-			ID: tier.ID, Label: tier.Label, UnitsPerPack: tier.UnitsPerPack, UnitPriceCents: amounts[tier.ID],
-		})
 	}
 	return inertia.Render("Admin/Prices", inertia.Props{
 		"workspace": workspace, "list": list, "products": products, "prices": prices, "photos": photos,
@@ -118,25 +82,12 @@ func Update(r *web.Request) *web.Response {
 		if err != nil {
 			return err
 		}
-		var cents *int64
-		if typed, present := form.UnitPrice.Get(); present {
-			// An explicit empty/null price clears the tier price.
-			if typed != nil {
-				parsed, hasPrice, err := pricing.ParsePriceText(*typed)
-				if err != nil {
-					return httperr.Invalid("unit_price", "Ingresá un precio válido, por ejemplo 1.234,56.")
-				}
-				if hasPrice {
-					cents = &parsed
-				}
-			}
-		} else if legacy, present := form.UnitPriceCents.Get(); present {
-			cents = legacy
-		} else {
-			return httperr.Invalid("unit_price", "Ingresá un precio o dejá el campo vacío para quitarlo.")
+		cents, err := form.cents()
+		if err != nil {
+			return err
 		}
-		if err := catalogwrite.New(workspace.ID).SetPrice(r, list.ID, tier.ID, cents); err != nil {
-			if errors.Is(err, catalogwrite.ErrPriceListNotFound) || errors.Is(err, catalogwrite.ErrTierNotFound) {
+		if err := pricelists.New(workspace.ID).SetPrice(r, list.ID, tier.ID, cents); err != nil {
+			if errors.Is(err, pricelists.ErrListNotFound) || errors.Is(err, pricelists.ErrTierNotFound) {
 				return auth.DenyAsNotFound()
 			}
 			return err
@@ -147,4 +98,34 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	return web.Back().With("status", "Precio guardado.")
+}
+
+// cents resolves the submitted price to exact minor units, or nil to
+// clear the tier's price. Typed major-unit text goes through
+// pricelists.ParsePrice (which also enforces the shared maximum);
+// legacy exact cents are validated against the same rules. An
+// explicit empty/null typed price clears the tier price.
+func (f priceForm) cents() (*int64, error) {
+	if typed, present := f.UnitPrice.Get(); present {
+		if typed == nil {
+			return nil, nil
+		}
+		parsed, hasPrice, err := pricelists.ParsePrice(*typed)
+		if err != nil {
+			return nil, httperr.Invalid("unit_price", "Ingresá un precio válido, por ejemplo 1.234,56.")
+		}
+		if !hasPrice {
+			return nil, nil
+		}
+		return &parsed, nil
+	}
+	if legacy, present := f.UnitPriceCents.Get(); present {
+		if legacy != nil {
+			if err := pricelists.ValidateCents(*legacy); err != nil {
+				return nil, httperr.Invalid("unit_price_cents", "Ingresá un precio válido, por ejemplo 1.234,56.")
+			}
+		}
+		return legacy, nil
+	}
+	return nil, httperr.Invalid("unit_price", "Ingresá un precio o dejá el campo vacío para quitarlo.")
 }

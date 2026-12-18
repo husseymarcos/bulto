@@ -21,6 +21,7 @@ import (
 	"app/database/factories"
 	"app/jobs"
 	"app/models"
+	"app/productimages"
 	"app/tests"
 )
 
@@ -192,12 +193,12 @@ func TestProductImageUploadGeneratesWebPVariants(t *testing.T) {
 		webtest.FakeImage("image", "foto.png", 1200, 900)).
 		AssertRedirect(fmt.Sprintf("%s/products/%d/edit", base, product.ID))
 
-	pushed := queued.Pushed[jobs.OptimizeProductImage]()
+	pushed := queued.Pushed[productimages.OptimizeProductImage]()
 	if len(pushed) != 1 {
 		t.Fatalf("pushed %d optimize jobs, want 1", len(pushed))
 	}
 	ctx := client.Context()
-	client.Attempt(jobs.OptimizeProductImage{
+	client.Attempt(productimages.OptimizeProductImage{
 		WorkspaceID: workspace.ID, ProductImageID: pushed[0].Job.ProductImageID,
 	}).AssertSucceeded()
 	row, err := model.Find[models.ProductImage](ctx, pushed[0].Job.ProductImageID)
@@ -322,7 +323,7 @@ func TestOptimizeProductImageCorruptBytesFailPermanently(t *testing.T) {
 	if err := storage.Use("public").Put(ctx, "products/corrupt.jpg", []byte("this is not an image at all")); err != nil {
 		t.Fatal(err)
 	}
-	result := client.Attempt(jobs.OptimizeProductImage{WorkspaceID: workspace.ID, ProductImageID: row.ID})
+	result := client.Attempt(productimages.OptimizeProductImage{WorkspaceID: workspace.ID, ProductImageID: row.ID})
 	if result.Outcome != queue.Failed {
 		t.Fatalf("outcome = %v, want failed (err %v)", result.Outcome, result.Err)
 	}

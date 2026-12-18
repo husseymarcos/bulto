@@ -7,14 +7,14 @@
 // resolves a visitor's session hash and PIN-unlock state, on page
 // routes and on the session-free beacon alike.
 //
-// Reading: Metrics answers counts, sessions, per-link and per-product
-// breakdowns, daily and weekly activity, and the home dashboard
-// rollup over a link set and a date range in the dashboard timezone.
+// Reading: Metrics answers the analytics page rollup and the home
+// dashboard rollup over a link set in the dashboard timezone. Both
+// entry points own their bucketing, joins, and concurrency, so
+// handlers only resolve access and map the report to props.
 package intent
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -29,6 +29,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/models"
+	"app/tokens"
 )
 
 // buyerCookieName holds the random buyer session token. It is a browser
@@ -83,7 +84,7 @@ func EnsureSessionCookie(r *web.Request, resp *web.Response) *web.Response {
 	if sessionHashFromCookie(r) != "" {
 		return resp
 	}
-	token, err := newBuyerToken()
+	token, err := tokens.New()
 	if err != nil {
 		return resp
 	}
@@ -247,14 +248,6 @@ func validSuppliedSession(value string) bool {
 func hashSession(raw string) string {
 	sum := sha256.Sum256([]byte(raw))
 	return hex.EncodeToString(sum[:])
-}
-
-func newBuyerToken() (string, error) {
-	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(buf), nil
 }
 
 func normalizeQuery(query string) string {

@@ -11,7 +11,7 @@ import (
 	"go.laravel.com/model"
 
 	"app/database/factories"
-	pricing "app/internal/catalog"
+	"app/internal/phone"
 	"app/models"
 )
 
@@ -69,9 +69,9 @@ func soleQuote(t *testing.T, s quoteSetup) models.QuoteRequest {
 	return quote
 }
 
-func waURL(t *testing.T, phone, message string) string {
+func waURL(t *testing.T, number, message string) string {
 	t.Helper()
-	url, err := pricing.WhatsAppURL(phone, message)
+	url, err := phone.WhatsAppURL(number, message)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestBuyerQuoteIsPricedOnServerAttributedToLinkOwnerAndOpensWhatsApp(t *test
 	if quote.Status != models.QuoteNew || quote.Currency != models.ARS || quote.TotalCents != 11160 {
 		t.Fatalf("quote = status %s, %s %d", quote.Status, quote.Currency, quote.TotalCents)
 	}
-	if quote.BuyerName != "Ferretería Sur" || quote.BuyerPhone != "+54 11 5555-0000" ||
+	if quote.BuyerName != "Ferretería Sur" || quote.BuyerPhone != "5491155550000" ||
 		quote.BuyerNote == nil || *quote.BuyerNote != "Entregar el martes" {
 		t.Fatalf("buyer = %+v", quote)
 	}
@@ -247,7 +247,7 @@ func TestQuoteFallsBackToWorkspaceWhatsAppWhenOwnerCannotTakeIt(t *testing.T) {
 	guest := s.client.NewBrowser()
 	submitted := guest.PostJSON("/c/quote-link/quotes", s.order(line(s.bulto, 1))).
 		AssertRedirect("/c/quote-link")
-	// The workspace number is stored as typed; WhatsAppURL canonicalizes
+	// The workspace number is stored as typed; phone.WhatsAppURL canonicalizes
 	// it, so the fallback link carries the 549 mobile form.
 	if whatsappURL := submitted.Flash[string]("quote.whatsapp_url"); !strings.HasPrefix(whatsappURL, "https://wa.me/5491140000000?text=") {
 		t.Fatalf("whatsapp_url = %q, want the workspace number fallback", whatsappURL)
@@ -267,6 +267,31 @@ func TestQuoteFallsBackToWorkspaceWhatsAppWhenOwnerCannotTakeIt(t *testing.T) {
 	if quotes != 2 {
 		t.Fatalf("quotes attributed to the link owner = %d, want 2", quotes)
 	}
+}
+
+func TestBuyerQuotePhoneIsCanonicalizedForAdminWhatsAppLink(t *testing.T) {
+	s := newQuoteSetup(t)
+	guest := s.client.NewBrowser()
+
+	order := s.order(line(s.bulto, 1))
+	order["buyer_phone"] = "11 5555-0142"
+	guest.PostJSON("/c/quote-link/quotes", order).AssertRedirect("/c/quote-link")
+
+	quote := soleQuote(t, s)
+	if quote.BuyerPhone != "5491155550142" {
+		t.Fatalf("stored buyer_phone = %q, want 5491155550142", quote.BuyerPhone)
+	}
+
+	s.client.ActingAs(s.admin.User).Get(s.base+"/quotes").AssertInertia("Admin/Quotes").
+		AssertProp("quotes.data.0.buyer_phone", "5491155550142").
+		AssertProp("quotes.data.0.buyer_whatsapp_url", "https://wa.me/5491155550142").
+		AssertProp("quotes.data.0.buyer_phone_display", "+54 9 11 5555 0142")
+
+	bad := s.order(line(s.bulto, 1))
+	bad["buyer_phone"] = "llamarme"
+	guest.PostJSON("/c/quote-link/quotes", bad).
+		AssertUnprocessable().AssertInvalid("buyer_phone")
+	s.client.AssertDatabaseCount("quote_requests", 1)
 }
 
 func TestQuoteInboxScopesRepsUpdatesStatusAndFilters(t *testing.T) {

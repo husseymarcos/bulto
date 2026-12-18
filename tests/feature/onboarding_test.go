@@ -120,6 +120,9 @@ func TestGoingBackInTheWizardEditsWhatItMade(t *testing.T) {
 			"name": workspace.Name, "whatsapp": typed, "default_currency": "USD",
 		}).AssertRedirect("/bienvenida/producto")
 		client.AssertDatabaseHas("workspaces", db.Values{"id": workspace.ID, "whatsapp_default": "5491155550142"})
+		// The page gets the national form from the server, no TS inverse rule.
+		client.Get("/bienvenida/empresa").AssertInertia("Onboarding/Company").
+			AssertProp("whatsapp_local", "11 5555 0142")
 	}
 	// Prices already entered in pesos must not turn into dollars behind the shared link.
 	list, err := model.Query[models.PriceList]().WhereEq("workspace_id", workspace.ID).First(ctx)

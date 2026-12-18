@@ -1,13 +1,11 @@
 package images
 
 import (
-	"go.laravel.com/queue"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
 	"app/handlers/admin"
-	"app/jobs"
 	"app/models"
 	"app/productimages"
 )
@@ -35,21 +33,11 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	svc := productimages.New(workspace.ID)
-	var image models.ProductImage
 	err = access.Write(r, func(r *web.Request) error {
-		var err error
-		image, err = svc.Attach(r, product, form.Image)
+		_, err := svc.Attach(r, product, form.Image)
 		return err
 	})
 	if err != nil {
-		// The transaction rolled back any row Attach recorded; do
-		// not leave its stored file behind.
-		svc.DeleteFiles(r, []models.ProductImage{image})
-		return web.Fail(err)
-	}
-	if _, err := queue.Dispatch(r, jobs.OptimizeProductImage{
-		WorkspaceID: workspace.ID, ProductImageID: image.ID,
-	}); err != nil {
 		return web.Fail(err)
 	}
 	return web.RedirectRoute("admin.products.edit", "workspace", workspace.ID, "product", product.ID).
@@ -74,12 +62,11 @@ func Destroy(r *web.Request) *web.Response {
 			return err
 		}
 		image = row
-		return svc.Delete(r, row)
+		return svc.Remove(r, row)
 	})
 	if err != nil {
 		return web.Fail(err)
 	}
-	svc.DeleteFiles(r, []models.ProductImage{image})
 	return web.RedirectRoute("admin.products.edit", "workspace", workspace.ID, "product", image.ProductID).
 		With("status", "Foto eliminada.")
 }

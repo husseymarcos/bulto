@@ -2,6 +2,7 @@ package catalogwrite_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"go.laravel.com/model"
@@ -210,5 +211,240 @@ func TestTierLabelsAreUniquePerProduct(t *testing.T) {
 	stored := s.tiers(t, product.ID)
 	if len(renamed) != 1 || len(stored) != 1 || stored[0].ID != unidad.ID || stored[0].Label != "Unidad" {
 		t.Fatalf("stored = %+v, want only the kept tier, relabeled Unidad", stored)
+	}
+}
+
+// A mixed batch: every row-level failure kind interleaved with creates,
+// in-batch duplicate SKUs, updates of preloaded rows, and accent-variant
+// categories. Rejected rows stage nothing (no category, product, tier, or
+// price leaks), successful rows land exactly as the per-row writer would
+// have written them, and a category the preload missed is reused rather
+// than duplicated.
+func TestBatchApplyRowsMixedValidAndInvalidRows(t *testing.T) {
+	s := newWriteSetup(t)
+	ctx := s.client.Context()
+	strptr := func(v string) *string { return &v }
+
+	bazar, err := s.writes.EnsureCategory(ctx, "Bazar")
+	if err != nil {
+		t.Fatal(err)
+	}
+	taller, err := s.writes.EnsureCategory(ctx, "Taller")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exist, err := s.writes.UpsertProduct(ctx, catalogwrite.ProductPatch{
+		SKU: "EXIST-1", Name: "Existente", CategoryID: &bazar.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	existTier, err := s.writes.UpsertTier(ctx, exist, catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.writes.SetPrice(ctx, s.list.ID, existTier.ID, cents(500)); err != nil {
+		t.Fatal(err)
+	}
+	existCaja, err := s.writes.UpsertTier(ctx, exist, catalogwrite.TierInput{Label: "Caja x12", UnitsPerPack: 12, MinPacks: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.writes.SetPrice(ctx, s.list.ID, existCaja.ID, cents(1200)); err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.writes.UpsertProduct(ctx, catalogwrite.ProductPatch{SKU: "OTHER-1", Name: "Otra"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherTier, err := s.writes.UpsertTier(ctx, other, catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 2, MinPacks: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.writes.SetPrice(ctx, s.list.ID, otherTier.ID, cents(900)); err != nil {
+		t.Fatal(err)
+	}
+
+	badStock := models.StockStatus("broken")
+	// "Taller" is deliberately missing from the preload list: the batch
+	// must find the stored category instead of inserting a duplicate.
+	batch, err := s.writes.NewBatch(ctx, s.list.ID,
+		[]string{"Bazar", "CocinaNueva", "Lámpara LED"},
+		[]string{"EXIST-1", "OTHER-1", "NEW-1", "NEW-2", "NEW-3", "NEW-4"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := []catalogwrite.Row{
+		// 0: unusable category name.
+		{Category: strptr("!!!"), Patch: catalogwrite.ProductPatch{SKU: "BADCAT-1", Name: "Mala"},
+			Tier: catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, PriceCents: cents(10)},
+		// 1: invalid stock status (its category spelling must not leak:
+		// the stored name comes from row 7, the first successful row).
+		{Category: strptr("COCINANUEVA"), Patch: catalogwrite.ProductPatch{SKU: "BADSTOCK-1", Name: "Mala", StockStatus: &badStock},
+			Tier: catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, PriceCents: cents(10)},
+		// 2: create without a SKU.
+		{Patch: catalogwrite.ProductPatch{Name: "Sin SKU"},
+			Tier: catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}},
+		// 3: invalid tier.
+		{Category: strptr("CocinaNueva"), Patch: catalogwrite.ProductPatch{SKU: "BADTIER-1", Name: "Mala"},
+			Tier: catalogwrite.TierInput{Label: "Rota", UnitsPerPack: 0, MinPacks: 1}, PriceCents: cents(10)},
+		// 4: negative price.
+		{Patch: catalogwrite.ProductPatch{SKU: "BADPRICE-1", Name: "Mala"},
+			Tier: catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, PriceCents: cents(-5)},
+		// 5: tier ID that is not on the product.
+		{Patch: catalogwrite.ProductPatch{SKU: "EXIST-1", Name: "Existente"},
+			Tier: catalogwrite.TierInput{ID: 999999, Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}},
+		// 6: renaming the Unidad tier onto the Caja label it already holds.
+		{Patch: catalogwrite.ProductPatch{SKU: "EXIST-1", Name: "Existente"},
+			Tier: catalogwrite.TierInput{ID: existTier.ID, Label: "Caja x12", UnitsPerPack: 1, MinPacks: 1}},
+		// 7: create NEW-1 in the category row 1 failed to create; the
+		// stored category name comes from this first successful row.
+		{Category: strptr("Cocinanueva"), Patch: catalogwrite.ProductPatch{SKU: "NEW-1", Name: "Nueva uno"},
+			Tier: catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, PriceCents: cents(100)},
+		// 8: second tier for the product row 7 created in this batch.
+		{Patch: catalogwrite.ProductPatch{SKU: "NEW-1", Name: "Nueva uno"},
+			Tier: catalogwrite.TierInput{Label: "Caja x12", UnitsPerPack: 12, MinPacks: 2}, PriceCents: cents(200)},
+		// 9: update the preloaded product in place (same IDs, new price).
+		{Patch: catalogwrite.ProductPatch{SKU: "EXIST-1", Name: "Existente grande"},
+			Tier: catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, PriceCents: cents(750)},
+		// 10+11: accent-variant categories land on one category.
+		{Category: strptr("Lámpara LED"), Patch: catalogwrite.ProductPatch{SKU: "NEW-2", Name: "Lámpara", Description: strptr("LED 9W")},
+			Tier: catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, PriceCents: cents(300)},
+		{Category: strptr("Lampara LED"), Patch: catalogwrite.ProductPatch{SKU: "NEW-3", Name: "Lámpara chica"},
+			Tier: catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, PriceCents: cents(150)},
+		// 12: category missing from the preload reuses the stored row.
+		{Category: strptr("Taller"), Patch: catalogwrite.ProductPatch{SKU: "NEW-4", Name: "Torno"},
+			Tier: catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, PriceCents: cents(400)},
+		// 13+14: a product created and then changed within the batch
+		// lands once, with the later row's values.
+		{Patch: catalogwrite.ProductPatch{SKU: "NEW-5", Name: "Cinco"},
+			Tier: catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, PriceCents: cents(500)},
+		{Patch: catalogwrite.ProductPatch{SKU: "NEW-5", Name: "Cinco grande"},
+			Tier: catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 3, MinPacks: 1}, PriceCents: cents(550)},
+	}
+
+	applied, errs, err := batch.ApplyRows(ctx, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if applied != 8 {
+		t.Fatalf("applied = %d, want 8 (rows 7-14)", applied)
+	}
+	if len(errs) != 7 {
+		t.Fatalf("errs = %+v, want 7 row errors (rows 0-6)", errs)
+	}
+	wantSKU := []string{"BADCAT-1", "BADSTOCK-1", "", "BADTIER-1", "BADPRICE-1", "EXIST-1", "EXIST-1"}
+	for i, rowErr := range errs {
+		if rowErr.Index != i || rowErr.SKU != wantSKU[i] {
+			t.Fatalf("errs[%d] = %+v, want index %d SKU %q", i, rowErr, i, wantSKU[i])
+		}
+	}
+	if !strings.Contains(errs[0].Err.Error(), "has no usable name") ||
+		!strings.Contains(errs[1].Err.Error(), "stock status") ||
+		!strings.Contains(errs[2].Err.Error(), "sku and name are required") ||
+		!errors.Is(errs[3].Err, pricing.ErrInvalidTier) ||
+		!errors.Is(errs[4].Err, catalogwrite.ErrNegativePrice) ||
+		!errors.Is(errs[5].Err, catalogwrite.ErrTierNotOnProduct) ||
+		!errors.Is(errs[6].Err, catalogwrite.ErrDuplicateTierLabel) {
+		t.Fatalf("row errors = %+v, want category/stock/create/tier/price/tier-ID/duplicate-label failures in order", errs)
+	}
+
+	productBySKU := func(sku string) models.Product {
+		t.Helper()
+		p, err := model.Query[models.Product]().
+			WhereEq("workspace_id", s.workspace.ID).WhereEq("sku", sku).Sole(ctx)
+		if err != nil {
+			t.Fatalf("product %s: %v", sku, err)
+		}
+		return p
+	}
+	categoryBySlug := func(slug string) models.Category {
+		t.Helper()
+		c, err := model.Query[models.Category]().
+			WhereEq("workspace_id", s.workspace.ID).WhereEq("slug", slug).Sole(ctx)
+		if err != nil {
+			t.Fatalf("category %s: %v", slug, err)
+		}
+		return c
+	}
+
+	// Rejected rows wrote nothing: 2 seeded + 5 created products, and
+	// the category only the successful row 7 created.
+	if n, err := model.Query[models.Product]().WhereEq("workspace_id", s.workspace.ID).Count(ctx); err != nil || n != 7 {
+		t.Fatalf("products = %d, err %v, want 7", n, err)
+	}
+	cocina := categoryBySlug("cocinanueva")
+	if cocina.Name != "Cocinanueva" {
+		t.Fatalf("cocinanueva category name = %q, want the first successful row's %q", cocina.Name, "Cocinanueva")
+	}
+	lampara := categoryBySlug("lampara-led")
+
+	new1 := productBySKU("NEW-1")
+	if new1.CategoryID == nil || *new1.CategoryID != cocina.ID {
+		t.Fatalf("NEW-1 category = %v, want cocina %d", new1.CategoryID, cocina.ID)
+	}
+	tiers := s.tiers(t, new1.ID)
+	if len(tiers) != 2 || tiers[0].Label != "Unidad" || tiers[0].SortOrder != 0 ||
+		tiers[1].Label != "Caja x12" || tiers[1].SortOrder != 1 {
+		t.Fatalf("NEW-1 tiers = %+v, want Unidad then Caja x12", tiers)
+	}
+	if got := s.price(t, tiers[0].ID); got == nil || *got != 100 {
+		t.Fatalf("NEW-1 Unidad price = %v, want 100", got)
+	}
+	if got := s.price(t, tiers[1].ID); got == nil || *got != 200 {
+		t.Fatalf("NEW-1 Caja price = %v, want 200", got)
+	}
+
+	updated := productBySKU("EXIST-1")
+	if updated.ID != exist.ID || updated.Name != "Existente grande" {
+		t.Fatalf("EXIST-1 after batch = %+v, want same ID renamed", updated)
+	}
+	if updated.CategoryID == nil || *updated.CategoryID != bazar.ID {
+		t.Fatalf("EXIST-1 category = %v, want untouched Bazar %d", updated.CategoryID, bazar.ID)
+	}
+	if got := s.price(t, existTier.ID); got == nil || *got != 750 {
+		t.Fatalf("EXIST-1 price = %v, want 750 on the same tier", got)
+	}
+	if got := s.price(t, existCaja.ID); got == nil || *got != 1200 {
+		t.Fatalf("EXIST-1 Caja price = %v, want 1200 (duplicate-label row wrote nothing)", got)
+	}
+
+	// The product the batch never touched keeps its stored values.
+	untouched := s.tiers(t, other.ID)
+	if len(untouched) != 1 || untouched[0].ID != otherTier.ID {
+		t.Fatalf("OTHER-1 tiers = %+v, want the seeded tier", untouched)
+	}
+	if got := s.price(t, otherTier.ID); got == nil || *got != 900 {
+		t.Fatalf("OTHER-1 price = %v, want 900", got)
+	}
+
+	new2 := productBySKU("NEW-2")
+	if new2.CategoryID == nil || *new2.CategoryID != lampara.ID ||
+		new2.Description == nil || *new2.Description != "LED 9W" {
+		t.Fatalf("NEW-2 = %+v, want lampara category with description", new2)
+	}
+	new3 := productBySKU("NEW-3")
+	if new3.CategoryID == nil || *new3.CategoryID != lampara.ID {
+		t.Fatalf("NEW-3 category = %v, want the accent-variant lampara %d", new3.CategoryID, lampara.ID)
+	}
+
+	new4 := productBySKU("NEW-4")
+	if new4.CategoryID == nil || *new4.CategoryID != taller.ID {
+		t.Fatalf("NEW-4 category = %v, want the pre-existing Taller %d", new4.CategoryID, taller.ID)
+	}
+	if n, err := model.Query[models.Category]().WhereEq("workspace_id", s.workspace.ID).WhereEq("slug", "taller").Count(ctx); err != nil || n != 1 {
+		t.Fatalf("taller categories = %d, err %v, want 1", n, err)
+	}
+
+	new5 := productBySKU("NEW-5")
+	if new5.Name != "Cinco grande" {
+		t.Fatalf("NEW-5 name = %q, want the later row's %q", new5.Name, "Cinco grande")
+	}
+	new5Tiers := s.tiers(t, new5.ID)
+	if len(new5Tiers) != 1 || new5Tiers[0].UnitsPerPack != 3 {
+		t.Fatalf("NEW-5 tiers = %+v, want one tier with the later row's units", new5Tiers)
+	}
+	if got := s.price(t, new5Tiers[0].ID); got == nil || *got != 550 {
+		t.Fatalf("NEW-5 price = %v, want 550", got)
 	}
 }

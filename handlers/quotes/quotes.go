@@ -1,8 +1,7 @@
 package quotes
 
 import (
-	"cmp"
-	"slices"
+	"time"
 
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
@@ -127,37 +126,65 @@ func Update(r *web.Request) *web.Response {
 // whole workspace by created_at in SQL cannot use the
 // (workspace_id, status, created_at) index — status is not pinned — so
 // the database sorts every quote row before applying the page limit.
-// Pinning one status at a time lets that index walk newest-first and
-// stop after offset+page+1 rows however many quotes the workspace
-// holds; merging the three streams in Go restores the exact
-// created_at/id order a single query would produce. Filtered and rep
-// listings keep the single-query path: the status filter pins the same
-// index, and a rep's scope pins (workspace_id, rep_member_id,
-// created_at) instead.
+// Instead one UNION ALL statement walks each status through that index
+// newest-first, stopping each walk after offset+page+1 rows, and the
+// outer order and limit apply the page. Sharing one statement gives the
+// walks one snapshot on SQLite and PostgreSQL alike, so a quote that
+// changes status while the page loads can neither appear twice nor
+// vanish, exactly as with the single query this replaces. The page's
+// ids then eager-load with their relations and restore the statement's
+// order. Filtered and rep listings keep the single-query path: the
+// status filter pins the same index, and a rep's scope pins
+// (workspace_id, rep_member_id, created_at) instead.
 func adminPage(r *web.Request, access admin.Access, page pagination.Page) (*pagination.SimplePaginator[models.QuoteRequest], error) {
-	limit := page.Offset() + max(page.Size, 1) + 1
-	merged := []models.QuoteRequest{}
-	for _, status := range statuses {
-		rows, err := access.Quotes().WhereEq("status", status).
-			With("catalog_link", "rep_member.user").
-			OrderByDesc("created_at").OrderByDesc("id").Limit(limit).Get(r)
-		if err != nil {
-			return nil, err
-		}
-		merged = append(merged, rows...)
-	}
-	slices.SortFunc(merged, func(a, b models.QuoteRequest) int {
-		if c := b.CreatedAt.Compare(a.CreatedAt); c != 0 {
-			return c
-		}
-		return cmp.Compare(b.ID, a.ID)
-	})
-	if offset := page.Offset(); offset > 0 {
-		if offset >= len(merged) {
-			merged = []models.QuoteRequest{}
+	size := max(page.Size, 1)
+	bound := page.Offset() + size + 1
+	var walks *db.Query
+	for i, status := range statuses {
+		branch := db.TableSub(
+			db.Table("quote_requests").
+				Select("id", "created_at").
+				WhereEq("workspace_id", access.Workspace.ID).
+				WhereEq("status", status).
+				OrderByDesc("created_at").OrderByDesc("id").
+				Limit(bound),
+			"status_walk")
+		if i == 0 {
+			walks = branch
 		} else {
-			merged = merged[offset:]
+			walks = walks.UnionAll(branch)
 		}
 	}
-	return pagination.NewSimple(merged, page), nil
+	type pageRow struct {
+		ID        int64     `db:"id"`
+		CreatedAt time.Time `db:"created_at"`
+	}
+	keys, err := walks.OrderByDesc("created_at").OrderByDesc("id").
+		Limit(size + 1).Offset(page.Offset()).Get[pageRow](r)
+	if err != nil {
+		return nil, err
+	}
+	if len(keys) == 0 {
+		return pagination.NewSimple([]models.QuoteRequest{}, page), nil
+	}
+	ids := make([]int64, len(keys))
+	for i, key := range keys {
+		ids[i] = key.ID
+	}
+	rows, err := access.Quotes().WhereIn("id", ids).
+		With("catalog_link", "rep_member.user").Get(r)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[int64]models.QuoteRequest, len(rows))
+	for _, row := range rows {
+		byID[row.ID] = row
+	}
+	ordered := make([]models.QuoteRequest, 0, len(ids))
+	for _, id := range ids {
+		if row, ok := byID[id]; ok {
+			ordered = append(ordered, row)
+		}
+	}
+	return pagination.NewSimple(ordered, page), nil
 }

@@ -15,8 +15,6 @@ package sharelinks
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
@@ -26,6 +24,7 @@ import (
 	"go.laravel.com/model"
 
 	"app/models"
+	"app/tokens"
 )
 
 var (
@@ -298,7 +297,7 @@ func pinHashFor(ctx context.Context, in Input, creating bool, current *string) (
 // createWithToken saves a new link under a fresh random token, retrying
 // on the rare unique-token collision.
 func (s Service) createWithToken(ctx context.Context, link *models.CatalogLink) error {
-	_, err := insertWithToken(newToken,
+	_, err := insertWithToken(tokens.New,
 		func(token string) error {
 			link.Token = token
 			return model.Create(ctx, link)
@@ -329,14 +328,6 @@ func insertWithToken(generate func() (string, error), create func(token string) 
 		return token, nil
 	}
 	return "", ErrTokenCollision
-}
-
-func newToken() (string, error) {
-	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(buf), nil
 }
 
 // Resolved is a public token's link with the workspace it belongs to and

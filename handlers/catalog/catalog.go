@@ -1,22 +1,18 @@
 package catalog
 
 import (
+	"errors"
 	"fmt"
-	"net/http"
 
-	"go.laravel.com/db"
-	"go.laravel.com/hash"
 	"go.laravel.com/head"
 	"go.laravel.com/inertia"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/buyervisit"
 	"app/httperr"
-	"app/intent"
 	"app/models"
-	"app/offers"
-	"app/sharelinks"
 )
 
 type unlockForm struct {
@@ -32,69 +28,50 @@ func (f *unlockForm) Rules() validation.Rules {
 // prompt until the visitor submits the PIN; products and prices never
 // reach the page before that.
 func Show(r *web.Request) *web.Response {
-	resolved, ok, err := resolve(r)
+	visit, err := buyervisit.Resolve(r, r.PathValue("token"))
 	if err != nil {
-		return web.Fail(err)
+		return buyervisit.Fail(err)
 	}
-	if !ok {
-		return web.Abort(http.StatusNotFound)
+	page, err := visit.Page(r)
+	if err != nil {
+		return buyervisit.Fail(err)
 	}
-	link, workspace, priceList := resolved.Link, resolved.Workspace, resolved.PriceList
-	buyer := intent.BuyerFromRequest(r, link)
-	locked := link.PinHash != nil && !buyer.Unlocked
 	props := inertia.Props{
-		"workspace":   workspace,
-		"link":        buyerLinkView(link),
-		"price_list":  priceList,
-		"locked":      locked,
-		"currency":    string(priceList.Currency),
-		"show_prices": priceList.ShowPrices,
+		"workspace":   visit.Workspace,
+		"link":        buyerLinkView(visit.Link),
+		"price_list":  visit.PriceList,
+		"locked":      page.Locked,
+		"currency":    string(visit.PriceList.Currency),
+		"show_prices": visit.PriceList.ShowPrices,
 	}
-	var image string
-	if !locked {
-		products, err := offers.New(link, priceList).Products(r)
-		if err != nil {
-			return web.Fail(err)
-		}
-		props["products"] = products
-		categories, err := buyerCategories(r, link, products)
-		if err != nil {
-			return web.Fail(err)
-		}
-		props["categories"] = categories
-		for _, product := range products {
-			if product.ThumbURL != nil {
-				image = *product.ThumbURL
-				break
-			}
-		}
+	if !page.Locked {
+		props["products"] = page.Products
+		props["categories"] = page.Categories
 	}
-	mergeHead(r, link, workspace, image, !locked)
+	mergeHead(r, visit.Link, visit.Workspace, page.CoverImage, !page.Locked)
 	resp := inertia.Render("Catalog/Show", props)
-	resp = buyer.EnsureUnlockCookie(resp, link)
-	return intent.EnsureSessionCookie(r, resp)
+	return visit.EnsureCookies(r, resp)
 }
 
 func Unlock(r *web.Request) *web.Response {
-	resolved, ok, err := resolve(r)
+	visit, err := buyervisit.Resolve(r, r.PathValue("token"))
 	if err != nil {
-		return web.Fail(err)
+		return buyervisit.Fail(err)
 	}
-	if !ok {
-		return web.Abort(http.StatusNotFound)
-	}
-	link := resolved.Link
-	if link.PinHash == nil {
-		return web.RedirectRoute("catalog.show", "token", link.Token)
+	if !visit.HasPIN() {
+		return web.RedirectRoute("catalog.show", "token", visit.Link.Token)
 	}
 	form, err := r.Validate[unlockForm]()
 	if err != nil {
 		return web.Fail(err)
 	}
-	if !hash.Check(form.Pin, *link.PinHash) {
-		return web.Fail(httperr.Invalid("pin", "PIN incorrecto."))
+	if err := visit.CheckPIN(form.Pin); err != nil {
+		if errors.Is(err, buyervisit.ErrWrongPIN) {
+			return web.Fail(httperr.Invalid("pin", "PIN incorrecto."))
+		}
+		return web.Fail(err)
 	}
-	return intent.GrantUnlock(r, link, web.RedirectRoute("catalog.show", "token", link.Token))
+	return visit.GrantUnlock(r, web.RedirectRoute("catalog.show", "token", visit.Link.Token))
 }
 
 // buyerLink is the only link shape buyers receive: the internal
@@ -107,12 +84,6 @@ type buyerLink struct {
 
 func buyerLinkView(link models.CatalogLink) buyerLink {
 	return buyerLink{Token: link.Token, Title: link.Title, Scope: link.Scope}
-}
-
-// resolve loads the route token's link through the sharelinks module and
-// reports whether buyers may open it right now.
-func resolve(r *web.Request) (sharelinks.Resolved, bool, error) {
-	return sharelinks.ResolveAvailable(r, r.PathValue("token"))
 }
 
 func mergeHead(r *web.Request, link models.CatalogLink, workspace models.Workspace, productImage string, open bool) {
@@ -136,37 +107,4 @@ func mergeHead(r *web.Request, link models.CatalogLink, workspace models.Workspa
 	}
 	merged.Images = []head.Image{{URL: image, Alt: workspace.Name}}
 	head.Merge(r, merged)
-}
-
-type buyerCategory struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
-}
-
-// buyerCategories lists only the categories that have a product on this
-// link, so buyers never see empty filters.
-func buyerCategories(r *web.Request, link models.CatalogLink, products []offers.Product) ([]buyerCategory, error) {
-	seen := map[int64]bool{}
-	ids := []int64{}
-	for _, product := range products {
-		if product.CategoryID != nil && !seen[*product.CategoryID] {
-			seen[*product.CategoryID] = true
-			ids = append(ids, *product.CategoryID)
-		}
-	}
-	if len(ids) == 0 {
-		return []buyerCategory{}, nil
-	}
-	rows, err := db.Table("categories").Select("id", "name").
-		WhereEq("workspace_id", link.WorkspaceID).
-		WhereIn("id", ids).OrderBy("sort_order").OrderBy("name").OrderBy("id").
-		Get[models.Category](r)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]buyerCategory, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, buyerCategory{ID: row.ID, Name: row.Name})
-	}
-	return out, nil
 }

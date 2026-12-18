@@ -24,6 +24,7 @@ import (
 	pricing "app/internal/catalog"
 	"app/models"
 	"app/productimages"
+	"app/sharelinks"
 )
 
 // Offer is what one share link offers: its workspace catalog scope priced
@@ -204,24 +205,25 @@ func (o Offer) offeredProducts(ctx context.Context) ([]models.Product, error) {
 	return ordered, nil
 }
 
-// picks returns the link's curated product IDs in pick order. When only
-// is non-empty, picks outside it are dropped.
+// picks returns the link's curated product IDs in pick order, through
+// the sharelinks module's one picks query. When only is non-empty,
+// picks outside it are dropped.
 func (o Offer) picks(ctx context.Context, only []int64) ([]int64, error) {
-	query := db.Table("catalog_link_products").Select("product_id").
-		WhereEq("workspace_id", o.link.WorkspaceID).WhereEq("catalog_link_id", o.link.ID).
-		OrderBy("sort_order").OrderBy("id")
-	if len(only) > 0 {
-		query = query.WhereIn("product_id", only)
+	ids, err := sharelinks.New(o.link.WorkspaceID).Picks(ctx, o.link.ID)
+	if err != nil || len(only) == 0 {
+		return ids, err
 	}
-	rows, err := query.Get[models.CatalogLinkProduct](ctx)
-	if err != nil {
-		return nil, err
+	keep := make(map[int64]bool, len(only))
+	for _, id := range only {
+		keep[id] = true
 	}
-	ids := make([]int64, 0, len(rows))
-	for _, row := range rows {
-		ids = append(ids, row.ProductID)
+	filtered := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if keep[id] {
+			filtered = append(filtered, id)
+		}
 	}
-	return ids, nil
+	return filtered, nil
 }
 
 func (o Offer) firstThumbs(ctx context.Context, productIDs []int64) (map[int64]*string, error) {

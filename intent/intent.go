@@ -15,7 +15,6 @@ package intent
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -30,6 +29,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/models"
+	"app/tokens"
 )
 
 // buyerCookieName holds the random buyer session token. It is a browser
@@ -84,7 +84,7 @@ func EnsureSessionCookie(r *web.Request, resp *web.Response) *web.Response {
 	if sessionHashFromCookie(r) != "" {
 		return resp
 	}
-	token, err := newBuyerToken()
+	token, err := tokens.New()
 	if err != nil {
 		return resp
 	}
@@ -248,14 +248,6 @@ func validSuppliedSession(value string) bool {
 func hashSession(raw string) string {
 	sum := sha256.Sum256([]byte(raw))
 	return hex.EncodeToString(sum[:])
-}
-
-func newBuyerToken() (string, error) {
-	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(buf), nil
 }
 
 func normalizeQuery(query string) string {

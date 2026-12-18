@@ -88,6 +88,9 @@ describe('deriveCart', () => {
             [80, 2],
             [10, 1],
         ]);
+        // productPacks key order follows catalog order too, so beacons
+        // fire in catalog order rather than tier-key order.
+        expect([...derived.productPacks.keys()]).toEqual([1, 2]);
     });
 
     it('counts hidden tiers in units but not in cents, and null prices add no cents', () => {

@@ -39,7 +39,7 @@ export type CartDerivation<Product, Tier> = {
     lines: CartLine<Product, Tier>[];
     units: number;
     cents: bigint;
-    /** Packs per product, sparse: only products with at least one pack appear. */
+    /** Packs per product in catalog order, sparse: only products with at least one pack appear. */
     productPacks: Map<number, number>;
 };
 
@@ -67,7 +67,8 @@ export function buildTierIndex<Product extends ProductLike<TierLike>>(
 
 /**
  * Lines (catalog order), total units (hidden tiers included), total cents
- * (hidden tiers excluded) and packs per product, in one pass over the cart.
+ * (hidden tiers excluded) and packs per product (catalog order), in one pass
+ * over the cart.
  * Entries for unknown tiers or non-positive packs are skipped.
  */
 export function deriveCart<Product extends ProductLike<TierLike>>(
@@ -76,7 +77,6 @@ export function deriveCart<Product extends ProductLike<TierLike>>(
 ): CartDerivation<Product, Product['tiers'][number]> {
     const lines: CartLine<Product, Product['tiers'][number]>[] = [];
     const seqs: number[] = [];
-    const productPacks = new Map<number, number>();
     let units = 0;
     let totalCents = 0n;
     // Cart keys iterate in ascending id order, which is catalog order
@@ -95,13 +95,20 @@ export function deriveCart<Product extends ProductLike<TierLike>>(
         lastSeq = entry.seq;
         units += packs * entry.tier.units_per_pack;
         if (!entry.tier.hidden) totalCents += entry.packCents * BigInt(packs);
-        const productID = entry.product.id;
-        productPacks.set(productID, (productPacks.get(productID) ?? 0) + packs);
     }
+    let orderedLines = lines;
     if (!ordered) {
         const decorated = lines.map((line, i) => ({ seq: seqs[i], line }));
         decorated.sort((a, b) => a.seq - b.seq);
-        return { lines: decorated.map(({ line }) => line), units, cents: totalCents, productPacks };
+        orderedLines = decorated.map(({ line }) => line);
     }
-    return { lines, units, cents: totalCents, productPacks };
+    // Packs per product in catalog order: the add_to_cart effect iterates
+    // this map, so its beacon order matches the old full-catalog scan even
+    // when a restored cart's tier keys iterate in a different order.
+    const productPacks = new Map<number, number>();
+    for (const line of orderedLines) {
+        const productID = line.product.id;
+        productPacks.set(productID, (productPacks.get(productID) ?? 0) + line.packs);
+    }
+    return { lines: orderedLines, units, cents: totalCents, productPacks };
 }

@@ -16,15 +16,16 @@ package offers
 
 import (
 	"context"
+	"database/sql"
 	"strconv"
+	"strings"
 
 	"go.laravel.com/db"
 	"go.laravel.com/model"
+	"go.laravel.com/storage"
 
 	pricing "app/internal/catalog"
 	"app/models"
-	"app/productimages"
-	"app/sharelinks"
 )
 
 // Offer is what one share link offers: its workspace catalog scope priced
@@ -65,91 +66,301 @@ type Product struct {
 
 // Products returns the buyer view of this link: offered products in link
 // order, each with its shown tiers priced from the link's price list.
+//
+// It loads the page in narrow scans grouped in Go: the offered products
+// with each one's first image, and the tiers with their prices in one
+// joined scan (a single snapshot, so a pack-size and price change
+// committed together can never appear half-changed). Joining tiers
+// into the product scan repeats every product field on each tier row,
+// and binding every product id into list queries seeks per product; at
+// catalog scale both cost multiples of index scans whose rows map
+// straight into the page. Curated links pick at most twenty products,
+// so they keep the list-bound tier query instead of scanning the
+// workspace.
 func (o Offer) Products(ctx context.Context) ([]Product, error) {
-	products, err := o.offeredProducts(ctx)
+	rows, err := o.productRows(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if len(products) == 0 {
+	if len(rows) == 0 {
 		return []Product{}, nil
-	}
-	ids := make([]int64, 0, len(products))
-	for _, product := range products {
-		ids = append(ids, product.ID)
-	}
-	tiers, err := o.pricedTiers(ctx, ids)
-	if err != nil {
-		return nil, err
 	}
 	if _, err := pricing.ParseCurrency(string(o.priceList.Currency)); err != nil {
 		return nil, err
 	}
-	thumbs, err := o.firstThumbs(ctx, ids)
+	tiers, prices, err := o.tierRows(ctx, rows)
 	if err != nil {
 		return nil, err
 	}
-	tiersByProduct := make(map[int64][]Tier, len(products))
+	disk := storage.Use("public")
+	out := make([]Product, 0, len(rows))
+	index := make(map[int64]int, len(rows))
+	for _, row := range rows {
+		product := Product{
+			ID: row.ProductID, CategoryID: row.CategoryID, SKU: row.SKU, Name: row.Name,
+			Description: row.Description, StockStatus: row.StockStatus, Tiers: []Tier{},
+		}
+		if row.ImagePath != nil {
+			url, err := disk.URL(ctx, *row.ImagePath)
+			if err != nil {
+				return nil, err
+			}
+			product.ThumbURL = &url
+		}
+		index[row.ProductID] = len(out)
+		out = append(out, product)
+	}
 	for _, tier := range tiers {
+		pos, offered := index[tier.ProductID]
+		if !offered {
+			continue
+		}
 		row := Tier{
 			ID: tier.ID, Label: tier.Label, UnitsPerPack: tier.UnitsPerPack,
 			MinPacks: tier.MinPacks, Hidden: !o.priceList.ShowPrices,
 		}
 		if o.priceList.ShowPrices {
-			if tier.UnitPriceCents == nil || *tier.UnitPriceCents < 0 {
+			cents, priced := prices[tier.ID]
+			if !priced || cents < 0 {
 				continue
 			}
-			centsText := strconv.FormatInt(*tier.UnitPriceCents, 10)
+			centsText := strconv.FormatInt(cents, 10)
 			row.UnitPriceCents = &centsText
 		}
-		tiersByProduct[tier.ProductID] = append(tiersByProduct[tier.ProductID], row)
-	}
-	out := make([]Product, 0, len(products))
-	for _, product := range products {
-		row := Product{
-			ID: product.ID, CategoryID: product.CategoryID, SKU: product.SKU, Name: product.Name,
-			Description: product.Description, StockStatus: string(product.StockStatus),
-			ThumbURL: thumbs[product.ID], Tiers: tiersByProduct[product.ID],
-		}
-		if row.Tiers == nil {
-			row.Tiers = []Tier{}
-		}
-		out = append(out, row)
+		out[pos].Tiers = append(out[pos].Tiers, row)
 	}
 	return out, nil
 }
 
-// pricedTier is one packaging tier with its price from the link's price
-// list; UnitPriceCents is nil when the list has no item for the tier.
-type pricedTier struct {
-	ID             int64
-	ProductID      int64
-	Label          string
-	UnitsPerPack   int64
-	MinPacks       int64
-	UnitPriceCents *int64
+// The page scans below run as written SQL with manual row scanning
+// instead of the query builder's reflection scan: at catalog scale the
+// reflection (a fresh destination slice and boxed field pointers per
+// row) costs a double-digit share of the page load, measured against
+// the builder form. QueryContext does not rewrite ? placeholders, so
+// pageQuery rebinds them for PostgreSQL itself.
+
+// pageQuery runs one buyer-page scan on the request's connection.
+func pageQuery(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	conn := db.From(ctx)
+	return conn.QueryContext(ctx, rebindPlaceholders(conn.Dialect(), query), args...)
 }
 
-// pricedTiers loads the offered products' tiers in tier order. A list
-// that shows prices joins its items in the same scan; a hidden list
-// needs no price column.
-func (o Offer) pricedTiers(ctx context.Context, productIDs []int64) ([]pricedTier, error) {
-	query := db.Table("packaging_tiers").
-		WhereEq("packaging_tiers.workspace_id", o.link.WorkspaceID).
-		WhereIn("packaging_tiers.product_id", productIDs).
-		OrderBy("packaging_tiers.sort_order").OrderBy("packaging_tiers.id")
-	columns := []string{
-		"packaging_tiers.id", "packaging_tiers.product_id", "packaging_tiers.label",
-		"packaging_tiers.units_per_pack", "packaging_tiers.min_packs",
+// rebindPlaceholders rewrites ? placeholders to $1, $2, and so on for
+// PostgreSQL, leaving question marks inside quotes alone.
+func rebindPlaceholders(dialect db.Dialect, query string) string {
+	if dialect != db.Postgres || !strings.Contains(query, "?") {
+		return query
 	}
+	var out strings.Builder
+	n := 0
+	var quote byte
+	for i := 0; i < len(query); i++ {
+		c := query[i]
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '\'' || c == '"' || c == '`':
+			quote = c
+		case c == '?' && i+1 < len(query) && query[i+1] == '?':
+			out.WriteByte('?')
+			i++
+			continue
+		case c == '?':
+			n++
+			out.WriteByte('$')
+			out.WriteString(strconv.Itoa(n))
+			continue
+		}
+		out.WriteByte(c)
+	}
+	return out.String()
+}
+
+// productRow is one offered product with its first image's resolved
+// path (the generated thumbnail when it has one, else the original;
+// nil when the product has no image).
+type productRow struct {
+	ProductID   int64
+	CategoryID  *int64
+	SKU         string
+	Name        string
+	Description *string
+	StockStatus string
+	ImagePath   *string
+}
+
+// productRows loads the offered products with their first images, in
+// link order: by sort order for a full link, by pick order for a
+// curated one.
+func (o Offer) productRows(ctx context.Context) ([]productRow, error) {
+	query := `
+		select products.id, products.category_id, products.sku, products.name,
+			products.description, products.stock_status,
+			case when first_image.thumb_path is not null and first_image.thumb_path <> ''
+				then first_image.thumb_path else first_image.storage_path end
+		from products`
+	args := []any{}
+	order := " order by products.sort_order asc, products.id asc"
+	if o.link.Scope != models.ScopeFull {
+		query += `
+		join catalog_link_products as picks
+			on picks.product_id = products.id
+			and picks.workspace_id = products.workspace_id
+			and picks.catalog_link_id = ?`
+		args = append(args, o.link.ID)
+		order = " order by picks.sort_order asc, picks.id asc"
+	}
+	query += `
+		left join product_images as first_image on first_image.id = (
+			select id from product_images
+			where workspace_id = products.workspace_id and product_id = products.id
+			order by sort_order asc, id asc limit 1)
+		where products.workspace_id = ? and products.active = ?` + order
+	args = append(args, o.link.WorkspaceID, true)
+
+	rows, err := pageQuery(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []productRow{}
+	var id int64
+	var categoryID sql.NullInt64
+	var sku, name, stock string
+	var description, imagePath sql.NullString
+	for rows.Next() {
+		if err := rows.Scan(&id, &categoryID, &sku, &name, &description, &stock, &imagePath); err != nil {
+			return nil, err
+		}
+		row := productRow{ProductID: id, SKU: sku, Name: name, StockStatus: stock}
+		if categoryID.Valid {
+			v := categoryID.Int64
+			row.CategoryID = &v
+		}
+		if description.Valid {
+			v := description.String
+			row.Description = &v
+		}
+		if imagePath.Valid {
+			v := imagePath.String
+			row.ImagePath = &v
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// tierRow is one packaging tier of the workspace.
+type tierRow struct {
+	ID           int64
+	ProductID    int64
+	Label        string
+	UnitsPerPack int64
+	MinPacks     int64
+}
+
+// tierRows loads the offered products' tiers in tier order and, for a
+// shown list, their prices keyed by tier id (nil for a hidden list),
+// always in ONE joined statement so tiers and prices come from a
+// single snapshot. A full link scans the workspace's tiers — every
+// active product is offered, so the scan needs no product list — and
+// Products drops tiers of products it does not offer. A curated link
+// binds its few product ids instead.
+func (o Offer) tierRows(ctx context.Context, products []productRow) ([]tierRow, map[int64]int64, error) {
+	if o.link.Scope != models.ScopeFull {
+		return o.pickedTierRows(ctx, products)
+	}
+	if !o.priceList.ShowPrices {
+		return o.scanPricedTiers(ctx, `
+			select packaging_tiers.id, packaging_tiers.product_id, packaging_tiers.label,
+				packaging_tiers.units_per_pack, packaging_tiers.min_packs,
+				null as unit_price_cents
+			from packaging_tiers
+			where packaging_tiers.workspace_id = ?
+			order by packaging_tiers.product_id asc, packaging_tiers.sort_order asc, packaging_tiers.id asc`, o.link.WorkspaceID)
+	}
+	return o.scanPricedTiers(ctx, `
+		select packaging_tiers.id, packaging_tiers.product_id, packaging_tiers.label,
+			packaging_tiers.units_per_pack, packaging_tiers.min_packs,
+			price_list_items.unit_price_cents
+		from packaging_tiers
+		left join price_list_items
+			on price_list_items.packaging_tier_id = packaging_tiers.id
+			and price_list_items.workspace_id = ?
+			and price_list_items.price_list_id = ?
+		where packaging_tiers.workspace_id = ?
+		order by packaging_tiers.product_id asc, packaging_tiers.sort_order asc, packaging_tiers.id asc`,
+		o.priceList.WorkspaceID, o.priceList.ID, o.link.WorkspaceID)
+}
+
+// scanPricedTiers loads tiers in the order the given query returns
+// them, with each tier's price from the same statement (a NULL price
+// for hidden lists, whose queries skip the price join entirely).
+func (o Offer) scanPricedTiers(ctx context.Context, query string, args ...any) ([]tierRow, map[int64]int64, error) {
+	rows, err := pageQuery(ctx, query, args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	tiers := []tierRow{}
+	var prices map[int64]int64
 	if o.priceList.ShowPrices {
-		columns = append(columns, "price_list_items.unit_price_cents")
-		query = query.LeftJoinOn("price_list_items", func(q *db.Query) *db.Query {
-			return q.WhereColumn("price_list_items.packaging_tier_id", "=", "packaging_tiers.id").
-				WhereEq("price_list_items.workspace_id", o.priceList.WorkspaceID).
-				WhereEq("price_list_items.price_list_id", o.priceList.ID)
-		})
+		prices = map[int64]int64{}
 	}
-	return query.Select(columns...).Get[pricedTier](ctx)
+	var id, productID, units, min int64
+	var label string
+	var cents sql.NullInt64
+	for rows.Next() {
+		if err := rows.Scan(&id, &productID, &label, &units, &min, &cents); err != nil {
+			return nil, nil, err
+		}
+		tiers = append(tiers, tierRow{ID: id, ProductID: productID, Label: label, UnitsPerPack: units, MinPacks: min})
+		if prices != nil && cents.Valid {
+			prices[id] = cents.Int64
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	return tiers, prices, nil
+}
+
+// pickedTierRows is tierRows for a curated link: the picked products'
+// tiers in one list-bound joined query (no price join for a hidden
+// list).
+func (o Offer) pickedTierRows(ctx context.Context, products []productRow) ([]tierRow, map[int64]int64, error) {
+	placeholders := make([]string, len(products))
+	args := []any{}
+	priceColumn := "null as unit_price_cents"
+	join := ""
+	if o.priceList.ShowPrices {
+		args = append(args, o.priceList.WorkspaceID, o.priceList.ID)
+		priceColumn = "price_list_items.unit_price_cents"
+		join = `
+		left join price_list_items
+			on price_list_items.packaging_tier_id = packaging_tiers.id
+			and price_list_items.workspace_id = ?
+			and price_list_items.price_list_id = ?`
+	}
+	args = append(args, o.link.WorkspaceID)
+	for i, product := range products {
+		placeholders[i] = "?"
+		args = append(args, product.ProductID)
+	}
+	query := `
+		select packaging_tiers.id, packaging_tiers.product_id, packaging_tiers.label,
+			packaging_tiers.units_per_pack, packaging_tiers.min_packs,
+			` + priceColumn + `
+		from packaging_tiers` + join + `
+		where packaging_tiers.workspace_id = ?
+			and packaging_tiers.product_id in (` + strings.Join(placeholders, ", ") + `)
+		order by packaging_tiers.sort_order asc, packaging_tiers.id asc`
+	return o.scanPricedTiers(ctx, query, args...)
 }
 
 // Offers reports whether buyers of this link can see the product: an
@@ -168,63 +379,6 @@ func (o Offer) Offers(ctx context.Context, productID int64) (bool, error) {
 		WhereEq("catalog_link_id", o.link.ID).
 		WhereEq("product_id", productID).
 		Exists(ctx)
-}
-
-// offeredProducts lists the products this link shows, in link order: by
-// sort order for a full link, by pick order for a curated one.
-func (o Offer) offeredProducts(ctx context.Context) ([]models.Product, error) {
-	base := func() *db.Query {
-		return db.Table("products").
-			Select("id", "category_id", "sku", "name", "description", "stock_status").
-			WhereEq("workspace_id", o.link.WorkspaceID).WhereEq("active", true)
-	}
-	if o.link.Scope == models.ScopeFull {
-		return base().OrderBy("sort_order").OrderBy("id").Get[models.Product](ctx)
-	}
-	picks, err := o.picks(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	if len(picks) == 0 {
-		return []models.Product{}, nil
-	}
-	rows, err := base().WhereIn("id", picks).Get[models.Product](ctx)
-	if err != nil {
-		return nil, err
-	}
-	byID := make(map[int64]models.Product, len(rows))
-	for _, row := range rows {
-		byID[row.ID] = row
-	}
-	ordered := make([]models.Product, 0, len(picks))
-	for _, productID := range picks {
-		if product, found := byID[productID]; found {
-			ordered = append(ordered, product)
-		}
-	}
-	return ordered, nil
-}
-
-func (o Offer) picks(ctx context.Context, only []int64) ([]int64, error) {
-	ids, err := sharelinks.New(o.link.WorkspaceID).Picks(ctx, o.link.ID)
-	if err != nil || len(only) == 0 {
-		return ids, err
-	}
-	keep := make(map[int64]bool, len(only))
-	for _, id := range only {
-		keep[id] = true
-	}
-	filtered := make([]int64, 0, len(ids))
-	for _, id := range ids {
-		if keep[id] {
-			filtered = append(filtered, id)
-		}
-	}
-	return filtered, nil
-}
-
-func (o Offer) firstThumbs(ctx context.Context, productIDs []int64) (map[int64]*string, error) {
-	return productimages.New(o.link.WorkspaceID).FirstThumbs(ctx, productIDs)
 }
 
 func pricingTier(tier models.PackagingTier) pricing.Tier {

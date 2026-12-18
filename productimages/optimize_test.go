@@ -7,6 +7,7 @@ import (
 	stdraw "image/draw"
 	"testing"
 
+	"github.com/gen2brain/webp"
 	xdraw "golang.org/x/image/draw"
 )
 
@@ -180,6 +181,181 @@ func TestHalveImageAveragesBlocks(t *testing.T) {
 	// Block averages: (0+10+40+50)/4=25, (20+30+60+70)/4=45.
 	if got.Pix[0] != 25 || got.Pix[4] != 45 {
 		t.Fatalf("halved pixels = [%d %d], want [25 45]", got.Pix[0], got.Pix[4])
+	}
+}
+
+// patternedYCbCr builds a deterministic YCbCr image with the given
+// subsample ratio; pad widens every plane stride beyond its row width
+// (padding bytes hold junk the code must not read).
+func patternedYCbCr(w, h int, ratio image.YCbCrSubsampleRatio, pad int) *image.YCbCr {
+	var cw, ch int
+	switch ratio {
+	case image.YCbCrSubsampleRatio420:
+		cw, ch = (w+1)/2, (h+1)/2
+	case image.YCbCrSubsampleRatio444:
+		cw, ch = w, h
+	default:
+		panic("unsupported ratio in test helper")
+	}
+	img := &image.YCbCr{
+		Y:              make([]byte, (w+pad)*h),
+		Cb:             make([]byte, (cw+pad)*ch),
+		Cr:             make([]byte, (cw+pad)*ch),
+		YStride:        w + pad,
+		CStride:        cw + pad,
+		SubsampleRatio: ratio,
+		Rect:           image.Rect(0, 0, w, h),
+	}
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.Y[y*img.YStride+x] = uint8((x*3 + y*5) % 256)
+		}
+	}
+	for y := 0; y < ch; y++ {
+		for x := 0; x < cw; x++ {
+			i := y*img.CStride + x
+			img.Cb[i] = uint8((x*7 + y*11 + 40) % 256)
+			img.Cr[i] = uint8((x*13 + y*3 + 90) % 256)
+		}
+	}
+	return img
+}
+
+// The fused 420 halving must be byte-identical to converting all of
+// src to RGBA and halving that, for even and odd sizes and padded
+// strides alike.
+func TestHalveYCbCr420MatchesConvertThenHalve(t *testing.T) {
+	cases := []struct {
+		name string
+		w, h int
+		pad  int
+	}{
+		{"even", 64, 48, 0},
+		{"odd both", 65, 47, 0},
+		{"odd width", 63, 48, 0},
+		{"odd height", 64, 3, 0},
+		{"tiny", 3, 3, 0},
+		{"1x1", 1, 1, 0},
+		{"2x2", 2, 2, 0},
+		{"padded strides odd", 101, 67, 5},
+		{"padded strides even", 100, 60, 3},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			src := patternedYCbCr(tc.w, tc.h, image.YCbCrSubsampleRatio420, tc.pad)
+			want := halveImage(toRGBA(src))
+			got := halveYCbCr420(src)
+			if got.Bounds() != want.Bounds() {
+				t.Fatalf("bounds = %v, want %v", got.Bounds(), want.Bounds())
+			}
+			if !bytes.Equal(got.Pix, want.Pix) {
+				t.Fatalf("fused halving differs from convert-then-halve for %dx%d pad %d", tc.w, tc.h, tc.pad)
+			}
+		})
+	}
+}
+
+// resizeToWidth on a 420 photo that requires halving must produce
+// exactly the unfused pipeline's pixels (convert, halve, kernel scale).
+func TestResizeToWidth420HalvingMatchesReference(t *testing.T) {
+	reference := func(src image.Image, maxWidth int) *image.RGBA {
+		b := src.Bounds()
+		targetW := maxWidth
+		targetH := b.Dy() * maxWidth / b.Dx()
+		if targetH < 1 {
+			targetH = 1
+		}
+		rgba := toRGBA(src)
+		halved := false
+		for rgba.Bounds().Dx() > 2*targetW {
+			rgba = halveImage(rgba)
+			halved = true
+		}
+		dst := image.NewRGBA(image.Rect(0, 0, targetW, targetH))
+		if halved {
+			scaleRGBA(dst, rgba, catmullRomKernel)
+		} else {
+			scaleRGBA(dst, rgba, biLinearKernel)
+		}
+		return dst
+	}
+	cases := []struct {
+		name       string
+		w, h, maxW int
+	}{
+		{"two halvings even", 2000, 1500, 320},
+		{"two halvings odd", 2001, 1499, 320},
+		{"one halving odd", 1000, 999, 320},
+		{"barely halves", 641, 480, 320},
+		{"no halving", 600, 400, 320},
+		{"very wide", 3000, 41, 320},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			src := patternedYCbCr(tc.w, tc.h, image.YCbCrSubsampleRatio420, 0)
+			want := reference(src, tc.maxW)
+			got := resizeToWidth(src, tc.maxW)
+			rgba, ok := got.(*image.RGBA)
+			if !ok {
+				t.Fatalf("resized type = %T, want *image.RGBA", got)
+			}
+			if !bytes.Equal(rgba.Pix, want.Pix) {
+				t.Fatalf("resize %dx%d to %d differs from unfused reference", tc.w, tc.h, tc.maxW)
+			}
+		})
+	}
+}
+
+// Opaque sources (the photo case) must scale exactly like the library.
+func TestScaleRGBAOpaqueMatchesLibrary(t *testing.T) {
+	cases := []struct {
+		name    string
+		kernel  scaleKernel
+		library xdraw.Scaler
+		sw, sh  int
+		dw, dh  int
+	}{
+		{"catmullRom opaque", catmullRomKernel, xdraw.CatmullRom, 257, 193, 128, 96},
+		{"bilinear opaque", biLinearKernel, xdraw.BiLinear, 301, 201, 200, 134},
+		{"bilinear opaque mild", biLinearKernel, xdraw.BiLinear, 40, 30, 32, 24},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			src := patternedRGBA(tc.sw, tc.sh)
+			for i := 3; i < len(src.Pix); i += 4 {
+				src.Pix[i] = 255
+			}
+			got := image.NewRGBA(image.Rect(0, 0, tc.dw, tc.dh))
+			scaleRGBA(got, src, tc.kernel)
+			want := image.NewRGBA(image.Rect(0, 0, tc.dw, tc.dh))
+			tc.library.Scale(want, want.Bounds(), src, src.Bounds(), xdraw.Src, nil)
+			if !bytes.Equal(got.Pix, want.Pix) {
+				t.Fatalf("opaque scaleRGBA pixels differ from x/image/draw library output")
+			}
+		})
+	}
+}
+
+// storeVariant converts an unresized YCbCr source to RGBA before
+// encoding; the encoded WebP bytes must be unchanged by that
+// conversion (YCbCr is opaque, so both paths hand the encoder the
+// same pixels).
+func TestYCbCrToRGBAEncodeBytesEqual(t *testing.T) {
+	for _, ratio := range []image.YCbCrSubsampleRatio{
+		image.YCbCrSubsampleRatio420,
+		image.YCbCrSubsampleRatio444,
+	} {
+		src := patternedYCbCr(120, 90, ratio, 0)
+		var want, got bytes.Buffer
+		if err := webp.Encode(&want, src, webp.Options{Quality: webpQuality}); err != nil {
+			t.Fatal(err)
+		}
+		if err := webp.Encode(&got, toRGBA(src), webp.Options{Quality: webpQuality}); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(want.Bytes(), got.Bytes()) {
+			t.Fatalf("ratio %v: WebP bytes differ after YCbCr->RGBA conversion", ratio)
+		}
 	}
 }
 

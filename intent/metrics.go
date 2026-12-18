@@ -181,30 +181,47 @@ type Totals struct {
 	Sessions     int64 `json:"sessions"`
 }
 
-type eventTypeLinkCount struct {
+// localDayCaseExpr buckets a stored UTC timestamp by its calendar day
+// in Location (UTC-3 year-round) from substr slices of the text
+// timestamp, calling date() only for the pre-03:00 slice that belongs
+// to the previous local day. Applying date(occurred_at, '-3 hours') to
+// every row (localDayExpr) measured slower on the same scan.
+const localDayCaseExpr = "case when substr(occurred_at, 12, 2) < '03' then date(substr(occurred_at, 1, 10), '-1 day') else substr(occurred_at, 1, 10) end as day"
+
+// eventGroup is one grouped cell of the analytics event scan: events of
+// one type on one link on one calendar day in Location. Grouping by
+// local day keeps the cell count at types x links x days however many
+// events the range holds.
+type eventGroup struct {
 	EventType     string
 	CatalogLinkID int64
+	Day           string
 	Total         int64
 }
 
-// eventTypeLinkCounts counts open, view, cart-add, and search events per
-// type and link in one grouped scan, so a page that needs both the totals
-// and the per-link opens does not scan the event range twice.
-func (m Metrics) eventTypeLinkCounts(ctx context.Context, rng Range) ([]eventTypeLinkCount, error) {
+// eventGroups scans the event range once, grouped by link, type, and
+// local day, so the totals, per-link opens, and daily series all fold
+// from this one scan instead of rescanning the range per rollup.
+func (m Metrics) eventGroups(ctx context.Context, rng Range) ([]eventGroup, error) {
 	return db.Table("catalog_events").
-		Select("event_type").
 		Select("catalog_link_id").
+		Select("event_type").
+		SelectRaw(localDayCaseExpr).
 		SelectRaw("count(*) as total").
 		WhereEq("workspace_id", m.workspaceID).
 		WhereIn("catalog_link_id", m.linkIDs).
 		WhereIn("event_type", analyticsEventTypes).
 		WhereGe("occurred_at", rng.Start).
 		WhereLt("occurred_at", rng.End).
-		GroupBy("event_type", "catalog_link_id").
-		Get[eventTypeLinkCount](ctx)
+		GroupBy("catalog_link_id", "event_type", "day").
+		Get[eventGroup](ctx)
 }
 
-func tallyEventCounts(rows []eventTypeLinkCount) (counts, map[int64]int64) {
+// foldEventGroups folds one grouped event scan into the range totals,
+// the per-link opens, and the daily series event buckets in a single
+// pass over the shared buckets. Sessions is left zero: distinct
+// sessions cannot fold from grouped counts and run as their own scan.
+func foldEventGroups(rows []eventGroup, series []DailyPoint, index map[string]int) (counts, map[int64]int64) {
 	var byType [bucketCount]int64
 	opensByLink := map[int64]int64{}
 	for _, row := range rows {
@@ -216,6 +233,9 @@ func tallyEventCounts(rows []eventTypeLinkCount) (counts, map[int64]int64) {
 		if bucket == bucketOpens {
 			opensByLink[row.CatalogLinkID] += row.Total
 		}
+		if i, ok := index[row.Day]; ok {
+			series[i].addEvent(models.EventType(row.EventType), row.Total)
+		}
 	}
 	return counts{
 		Opens: byType[bucketOpens], ProductViews: byType[bucketProductViews],
@@ -223,19 +243,7 @@ func tallyEventCounts(rows []eventTypeLinkCount) (counts, map[int64]int64) {
 	}, opensByLink
 }
 
-func (m Metrics) countsAndOpensByLink(ctx context.Context, rng Range) (counts, map[int64]int64, error) {
-	rows, err := m.eventTypeLinkCounts(ctx, rng)
-	if err != nil {
-		return counts{}, nil, err
-	}
-	tallied, opensByLink := tallyEventCounts(rows)
-	tallied.Sessions, err = m.sessions(ctx, rng)
-	if err != nil {
-		return counts{}, nil, err
-	}
-	return tallied, opensByLink, nil
-}
-
+// sessions counts distinct buyer session hashes in a range.
 func (m Metrics) sessions(ctx context.Context, rng Range) (int64, error) {
 	n, err := m.events(rng).CountDistinct(ctx, "session_hash")
 	return int64(n), err
@@ -267,6 +275,9 @@ func (m Metrics) productViews(ctx context.Context, rng Range) (map[int64]int64, 
 	return out, nil
 }
 
+// productActivity joins per-product views (scanned independently, see
+// Analytics) with per-product quotes (counted once per quote, see
+// quoteTallies) and catalog rows, most viewed first.
 type ProductActivity struct {
 	ProductID   int64  `json:"product_id"`
 	SKU         string `json:"sku"`
@@ -276,11 +287,7 @@ type ProductActivity struct {
 	Quotes      int64  `json:"quotes"`
 }
 
-func (m Metrics) productActivity(ctx context.Context, rng Range, productQuotes map[int64]int64) ([]ProductActivity, error) {
-	views, err := m.productViews(ctx, rng)
-	if err != nil {
-		return nil, err
-	}
+func (m Metrics) productActivity(ctx context.Context, views, productQuotes map[int64]int64) ([]ProductActivity, error) {
 	ids := make([]int64, 0, len(views)+len(productQuotes))
 	seen := map[int64]bool{}
 	for id := range views {
@@ -349,6 +356,9 @@ type quoteStats struct {
 	ByLink    map[int64]int64
 	ByRep     map[int64]int64
 	ByProduct map[int64]int64
+	// ByDay counts quotes per calendar day in Location, bucketed while
+	// the rows are in hand so the daily series needs no second scan.
+	ByDay map[string]int64
 }
 
 func (m Metrics) quoteTallies(ctx context.Context, rng Range) (quoteStats, error) {
@@ -356,6 +366,7 @@ func (m Metrics) quoteTallies(ctx context.Context, rng Range) (quoteStats, error
 		ByLink:    map[int64]int64{},
 		ByRep:     map[int64]int64{},
 		ByProduct: map[int64]int64{},
+		ByDay:     map[string]int64{},
 	}
 	// Read only the columns the tallies need: full quote rows also carry
 	// buyer fields and timestamps the counts never look at. The scan
@@ -366,23 +377,26 @@ func (m Metrics) quoteTallies(ctx context.Context, rng Range) (quoteStats, error
 	type quoteRow struct {
 		CatalogLinkID int64
 		RepMemberID   int64
+		CreatedAt     time.Time
 		ItemsJSON     string `db:"items_json"`
 	}
 	type quoteItemRef struct {
 		ProductID int64 `json:"product_id"`
 	}
 	rows, err := m.quotesInRange(rng).
-		Select("catalog_link_id", "rep_member_id", "items_json").
+		Select("catalog_link_id", "rep_member_id", "created_at", "items_json").
 		Get[quoteRow](ctx)
 	if err != nil {
 		return quoteStats{}, err
 	}
+	loc := Location()
 	seen := map[int64]bool{}
 	var items []quoteItemRef
 	for _, row := range rows {
 		stats.Total++
 		stats.ByLink[row.CatalogLinkID]++
 		stats.ByRep[row.RepMemberID]++
+		stats.ByDay[row.CreatedAt.In(loc).Format(time.DateOnly)]++
 		if err := json.Unmarshal([]byte(row.ItemsJSON), &items); err != nil {
 			return quoteStats{}, err
 		}
@@ -490,7 +504,12 @@ func (p *DailyPoint) addEvent(eventType models.EventType, total int64) {
 	}
 }
 
-func (m Metrics) dailySeries(ctx context.Context, rng Range) ([]DailyPoint, error) {
+// dailySkeleton builds the chart's zero-filled per-day series for rng
+// plus the date-to-index map the grouped scans fold into. Event buckets
+// come from the one grouped event scan (foldEventGroups) and quote
+// buckets from the quote tallies' per-day counts, both already scoped
+// the same way as the page totals, so the series always matches them.
+func dailySkeleton(rng Range) ([]DailyPoint, map[string]int) {
 	loc := Location()
 	fromDay := DayStart(rng.Start)
 	if parsed, err := time.ParseInLocation(time.DateOnly, rng.From, loc); err == nil {
@@ -505,53 +524,7 @@ func (m Metrics) dailySeries(ctx context.Context, rng Range) ([]DailyPoint, erro
 		index[key] = len(out)
 		out = append(out, DailyPoint{Date: key})
 	}
-
-	type dayCount struct {
-		EventType string
-		Day       string
-		Total     int64
-	}
-	eventRows, err := db.Table("catalog_events").
-		Select("event_type").
-		SelectRaw(localDay("occurred_at")).
-		SelectRaw("count(*) as total").
-		WhereEq("workspace_id", m.workspaceID).
-		WhereIn("catalog_link_id", m.linkIDs).
-		WhereIn("event_type", analyticsEventTypes).
-		WhereGe("occurred_at", rng.Start).
-		WhereLt("occurred_at", rng.End).
-		GroupBy("event_type", "day").
-		Get[dayCount](ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, row := range eventRows {
-		if i, ok := index[row.Day]; ok {
-			out[i].addEvent(models.EventType(row.EventType), row.Total)
-		}
-	}
-
-	// Select converts the visible-to builder to a raw query keeping its
-	// scope; the projection is unused because grouping is by day/hour.
-	type quoteDayCount struct {
-		Day   string
-		Total int64
-	}
-	quoteRows, err := m.quotesInRange(rng).
-		Select("catalog_link_id").
-		SelectRaw(localDay("created_at")).
-		SelectRaw("count(*) as total").
-		GroupBy("day").
-		Get[quoteDayCount](ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, row := range quoteRows {
-		if i, ok := index[row.Day]; ok {
-			out[i].Quotes += row.Total
-		}
-	}
-	return out, nil
+	return out, index
 }
 
 const (
@@ -608,24 +581,38 @@ type AnalyticsReport struct {
 }
 
 // Analytics computes the analytics report for rng over the scoped links
-// (the same link set this Metrics was built with). Links with no opens
-// and no quotes never appear in ByLink.
+// (the same link set this Metrics was built with, loaded for their
+// titles and creators). The reads are independent aggregates over the
+// same range, so they run concurrently: one grouped event scan feeds
+// the totals, per-link opens, and series event buckets, distinct
+// sessions run beside it (grouped counts cannot fold them), and the
+// quote tallies bucket their own rows by day for the series. Errors
+// still surface in a fixed precedence (members, counts, quotes,
+// recent, products). Product activity needs the quote tallies'
+// per-product counts, so for admins its lookup starts as soon as those
+// land, with the per-product views already scanned in parallel. Links
+// with no opens and no quotes never appear in ByLink.
 func (m Metrics) Analytics(ctx context.Context, rng Range, links []models.CatalogLink, admin bool) (AnalyticsReport, error) {
+	series, seriesIndex := dailySkeleton(rng)
+
 	var wg sync.WaitGroup
 	var members []models.WorkspaceMember
 	var membersErr error
 	var tallied counts
 	var opensByLink map[int64]int64
-	var countsErr error
+	var scanErr error
+	var sessionCount int64
+	var sessionsErr error
 	var tallies quoteStats
 	var quotesErr error
-	var series []DailyPoint
-	var seriesErr error
 	var recentRows []models.CatalogEvent
 	var recentErr error
+	var views map[int64]int64
+	var viewsErr error
 	var activity []ProductActivity
 	var activityErr error
 	quotesDone := make(chan struct{})
+	viewsDone := make(chan struct{})
 
 	wg.Add(5)
 	go func() {
@@ -634,7 +621,16 @@ func (m Metrics) Analytics(ctx context.Context, rng Range, links []models.Catalo
 	}()
 	go func() {
 		defer wg.Done()
-		tallied, opensByLink, countsErr = m.countsAndOpensByLink(ctx, rng)
+		rows, err := m.eventGroups(ctx, rng)
+		if err != nil {
+			scanErr = err
+			return
+		}
+		tallied, opensByLink = foldEventGroups(rows, series, seriesIndex)
+	}()
+	go func() {
+		defer wg.Done()
+		sessionCount, sessionsErr = m.sessions(ctx, rng)
 	}()
 	go func() {
 		defer wg.Done()
@@ -643,26 +639,47 @@ func (m Metrics) Analytics(ctx context.Context, rng Range, links []models.Catalo
 	}()
 	go func() {
 		defer wg.Done()
-		series, seriesErr = m.dailySeries(ctx, rng)
-	}()
-	go func() {
-		defer wg.Done()
 		recentRows, recentErr = m.recent(ctx, rng, recentLimit)
 	}()
+	if admin {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			views, viewsErr = m.productViews(ctx, rng)
+			close(viewsDone)
+		}()
+	} else {
+		close(viewsDone)
+	}
 
 	<-quotesDone
 	if admin && quotesErr == nil {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			activity, activityErr = m.productActivity(ctx, rng, tallies.ByProduct)
+			<-viewsDone
+			if viewsErr != nil {
+				activityErr = viewsErr
+				return
+			}
+			activity, activityErr = m.productActivity(ctx, views, tallies.ByProduct)
 		}()
 	}
 	wg.Wait()
 
-	for _, err := range []error{membersErr, countsErr, quotesErr, seriesErr, recentErr, activityErr} {
+	countsErr := scanErr
+	if countsErr == nil {
+		countsErr = sessionsErr
+	}
+	for _, err := range []error{membersErr, countsErr, quotesErr, recentErr, activityErr} {
 		if err != nil {
 			return AnalyticsReport{}, err
+		}
+	}
+	tallied.Sessions = sessionCount
+	for day, n := range tallies.ByDay {
+		if i, ok := seriesIndex[day]; ok {
+			series[i].Quotes += n
 		}
 	}
 

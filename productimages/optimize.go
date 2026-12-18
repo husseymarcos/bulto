@@ -85,6 +85,14 @@ func decodeImage(data []byte) (image.Image, error) {
 }
 
 func storeVariant(ctx context.Context, storagePath string, img image.Image) error {
+	if _, ok := img.(*image.YCbCr); ok {
+		// A YCbCr source reaches the encoder unresized (already at
+		// thumb width). Converting here runs in parallel row strips;
+		// the encoder's own conversion is serial. YCbCr is opaque, so
+		// the RGBA pixels are exactly the encoder's NRGBA conversion
+		// and the encoded bytes are unchanged.
+		img = toRGBA(img)
+	}
 	var buf bytes.Buffer
 	if err := webp.Encode(&buf, img, webp.Options{Quality: webpQuality}); err != nil {
 		return fmt.Errorf("encode %s: %w", storagePath, err)
@@ -103,6 +111,11 @@ func storeVariant(ctx context.Context, storagePath string, img image.Image) erro
 // CatmullRom, the kernel used previously; small direct reductions finish
 // with the cheaper BiLinear tent kernel. Output dimensions are identical
 // to a direct scale.
+//
+// When the source is a 420 YCbCr image (a decoded JPEG photo) and
+// halving is required, the first halving is fused with the RGBA
+// conversion: the full-resolution RGBA image is never materialized.
+// The fused result is byte-identical to halveImage(toRGBA(src)).
 func resizeToWidth(src image.Image, maxWidth int) image.Image {
 	bounds := src.Bounds()
 	width, height := bounds.Dx(), bounds.Dy()
@@ -114,8 +127,16 @@ func resizeToWidth(src image.Image, maxWidth int) image.Image {
 	if targetH < 1 {
 		targetH = 1
 	}
-	rgba := toRGBA(src)
+	var rgba *image.RGBA
 	halved := false
+	if yc, ok := src.(*image.YCbCr); ok &&
+		yc.SubsampleRatio == image.YCbCrSubsampleRatio420 &&
+		bounds.Min == (image.Point{}) && width > 2*targetW {
+		rgba = halveYCbCr420(yc)
+		halved = true
+	} else {
+		rgba = toRGBA(src)
+	}
 	for rgba.Bounds().Dx() > 2*targetW {
 		rgba = halveImage(rgba)
 		halved = true
@@ -143,6 +164,116 @@ func toRGBA(src image.Image) *image.RGBA {
 	forRowRange(b.Dy(), b.Dx()*b.Dy(), func(y0, y1 int) {
 		strip := dst.SubImage(image.Rect(0, y0, b.Dx(), y1)).(*image.RGBA)
 		stdraw.Draw(strip, strip.Bounds(), src, image.Pt(b.Min.X, b.Min.Y+y0), stdraw.Src)
+	})
+	return dst
+}
+
+// ycbcrToRGB converts one YCbCr pixel to RGB with the same integer
+// arithmetic as color.YCbCrToRGB (and image/internal/imageutil's
+// inlined copy): yy1 is y*0x10101 and cb1/cr1 are the chroma values
+// minus 128. The clamp idiom maps out-of-range results to 0 or 255
+// with no branches on the value itself.
+func ycbcrToRGB(yy1, cb1, cr1 int32) (uint8, uint8, uint8) {
+	r := yy1 + 91881*cr1
+	if uint32(r)&0xff000000 == 0 {
+		r >>= 16
+	} else {
+		r = ^(r >> 31)
+	}
+	g := yy1 - 22554*cb1 - 46802*cr1
+	if uint32(g)&0xff000000 == 0 {
+		g >>= 16
+	} else {
+		g = ^(g >> 31)
+	}
+	b := yy1 + 116130*cb1
+	if uint32(b)&0xff000000 == 0 {
+		b >>= 16
+	} else {
+		b = ^(b >> 31)
+	}
+	return uint8(r), uint8(g), uint8(b)
+}
+
+// halveYCbCr420 converts a 420 YCbCr image whose bounds start at the
+// origin to RGBA and halves it in a single pass, sharing each chroma
+// sample across its 2x2 block. The result is byte-identical to
+// halveImage(toRGBA(src)): interior blocks average four converted
+// pixels with (sum+2)>>2, edge blocks average the pixels that exist
+// with (sum+n/2)/n, matching halveImage's two paths. Alpha is 255
+// throughout because YCbCr is opaque. Callers must apply the
+// preconditions (420, origin bounds); resizeToWidth does.
+func halveYCbCr420(src *image.YCbCr) *image.RGBA {
+	w, h := src.Bounds().Dx(), src.Bounds().Dy()
+	dw, dh := (w+1)/2, (h+1)/2
+	dst := image.NewRGBA(image.Rect(0, 0, dw, dh))
+	evenW := w - w%2
+	evenH := h - h%2
+	forRowRange(dh, dw*dh, func(y0, y1 int) {
+		for y := y0; y < y1; y++ {
+			dpix := dst.Pix[y*dst.Stride:]
+			sy0 := 2 * y
+			if sy0 < evenH {
+				yTop := src.Y[sy0*src.YStride : sy0*src.YStride+w]
+				yBot := src.Y[(sy0+1)*src.YStride : (sy0+1)*src.YStride+w]
+				cbRow := src.Cb[y*src.CStride:]
+				crRow := src.Cr[y*src.CStride:]
+				for bx := 0; bx < evenW/2; bx++ {
+					cb1 := int32(cbRow[bx]) - 128
+					cr1 := int32(crRow[bx]) - 128
+					sx := 2 * bx
+					r0, g0, b0 := ycbcrToRGB(int32(yTop[sx])*0x10101, cb1, cr1)
+					r1, g1, b1 := ycbcrToRGB(int32(yTop[sx+1])*0x10101, cb1, cr1)
+					r2, g2, b2 := ycbcrToRGB(int32(yBot[sx])*0x10101, cb1, cr1)
+					r3, g3, b3 := ycbcrToRGB(int32(yBot[sx+1])*0x10101, cb1, cr1)
+					di := bx * 4
+					dpix[di+0] = uint8((uint32(r0) + uint32(r1) + uint32(r2) + uint32(r3) + 2) >> 2)
+					dpix[di+1] = uint8((uint32(g0) + uint32(g1) + uint32(g2) + uint32(g3) + 2) >> 2)
+					dpix[di+2] = uint8((uint32(b0) + uint32(b1) + uint32(b2) + uint32(b3) + 2) >> 2)
+					dpix[di+3] = 255
+				}
+			}
+			// Edge blocks the fast path did not cover (odd width or
+			// height): average the converted pixels that exist.
+			for x := 0; x < dw; x++ {
+				sx0 := 2 * x
+				if sy0 < evenH && sx0 < evenW {
+					continue
+				}
+				sx1 := sx0 + 2
+				if sx1 > w {
+					sx1 = w
+				}
+				sy1 := sy0 + 2
+				if sy1 > h {
+					sy1 = h
+				}
+				var sr, sg, sb uint32
+				var n uint32
+				for sy := sy0; sy < sy1; sy++ {
+					yi := sy*src.YStride + sx0
+					ci := (sy/2)*src.CStride + sx0/2
+					for sx := sx0; sx < sx1; sx++ {
+						r, g, b := ycbcrToRGB(int32(src.Y[yi])*0x10101,
+							int32(src.Cb[ci])-128, int32(src.Cr[ci])-128)
+						sr += uint32(r)
+						sg += uint32(g)
+						sb += uint32(b)
+						n++
+						yi++
+						if sx%2 == 1 {
+							ci++
+						}
+					}
+				}
+				half := n / 2
+				di := x * 4
+				dpix[di+0] = uint8((sr + half) / n)
+				dpix[di+1] = uint8((sg + half) / n)
+				dpix[di+2] = uint8((sb + half) / n)
+				dpix[di+3] = 255
+			}
+		}
 	})
 	return dst
 }
@@ -352,6 +483,13 @@ func ftou(f float64) uint16 {
 // scaleRGBA scales src into dst with a separable kernel (the Src operation
 // x/image/draw performed here). Both passes run in row strips; per-pixel
 // contribution order is unchanged, so pixels match the library exactly.
+// The vertical pass accumulates tap-major (one contributor row at a
+// time across the whole row) instead of gathering strided pixels per
+// output pixel; each output pixel still adds its taps in the same
+// order, so the floating-point results are identical. Every tap
+// product keeps the library's explicit float64 conversion: without
+// it the compiler may fuse multiply-add into an FMA (arm64, or amd64
+// with GOAMD64=v3), changing rounding and breaking bit-identity.
 func scaleRGBA(dst, src *image.RGBA, k scaleKernel) {
 	sr := src.Bounds()
 	dw, dh := dst.Bounds().Dx(), dst.Bounds().Dy()
@@ -384,18 +522,24 @@ func scaleRGBA(dst, src *image.RGBA, k scaleKernel) {
 		}
 	})
 	forRowRange(dh, dw*dh, func(y0, y1 int) {
+		acc := make([][4]float64, dw)
 		for y := y0; y < y1; y++ {
 			s := vertical.sources[y]
+			clear(acc)
+			for _, c := range vertical.contribs[s.i:s.j] {
+				w := c.weight
+				srcRow := tmp[int(c.coord)*dw:]
+				for x := 0; x < dw; x++ {
+					p := &srcRow[x]
+					acc[x][0] += float64(p[0] * w)
+					acc[x][1] += float64(p[1] * w)
+					acc[x][2] += float64(p[2] * w)
+					acc[x][3] += float64(p[3] * w)
+				}
+			}
 			d := dst.PixOffset(dst.Rect.Min.X, dst.Rect.Min.Y+y)
 			for x := 0; x < dw; x++ {
-				var pr, pg, pb, pa float64
-				for _, c := range vertical.contribs[s.i:s.j] {
-					p := &tmp[int(c.coord)*dw+x]
-					pr += float64(p[0] * c.weight)
-					pg += float64(p[1] * c.weight)
-					pb += float64(p[2] * c.weight)
-					pa += float64(p[3] * c.weight)
-				}
+				pr, pg, pb, pa := acc[x][0], acc[x][1], acc[x][2], acc[x][3]
 				if pr > pa {
 					pr = pa
 				}

@@ -170,6 +170,91 @@ func TestProductsFullLinkShowsActiveProductsWithPricedTiersOnly(t *testing.T) {
 	}
 }
 
+// Products loads tiers and prices in workspace scans grouped in Go, so
+// a product with no tiers, and one whose only tier has no price on a
+// shown list, must still be listed — with an empty, non-nil tier list.
+func TestProductsTierlessAndUnpricedProductsListedWithEmptyTiers(t *testing.T) {
+	s := newOfferSetup(t)
+	ctx := s.client.Context()
+	bare := s.client.Create(factories.Product.Recycle(s.workspace), func(p *models.Product) {
+		p.SKU = "SKU-BARE"
+		p.Name = "Sin tiers"
+	})
+	unpricedOnly := s.client.Create(factories.Product.Recycle(s.workspace), func(p *models.Product) {
+		p.SKU = "SKU-UNPRICED"
+		p.Name = "Sin precio"
+	})
+	s.client.Create(factories.PackagingTier.Recycle(s.workspace).
+		For("product", unpricedOnly).State(factories.Units("Unidad", 1, 1)))
+
+	products, err := offers.New(s.full, s.shown).Products(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []models.Product{bare, unpricedOnly} {
+		found := false
+		for _, product := range products {
+			if product.ID == want.ID {
+				found = true
+				if product.Tiers == nil || len(product.Tiers) != 0 {
+					t.Fatalf("product %s tiers = %v, want empty non-nil list", want.SKU, product.Tiers)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("product %s missing from %+v", want.SKU, productIDs(products))
+		}
+	}
+}
+
+// A curated pick naming an inactive product is dropped, exactly as the
+// active filter dropped it before the page scan joined picks directly.
+func TestProductsCuratedLinkDropsInactivePicks(t *testing.T) {
+	s := newOfferSetup(t)
+	ctx := s.client.Context()
+	if err := model.Create(ctx, &models.CatalogLinkProduct{
+		WorkspaceID: s.workspace.ID, CatalogLinkID: s.curated.ID, ProductID: s.inactive.ID, SortOrder: 9,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	products, err := offers.New(s.curated, s.shown).Products(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	equalIDs(t, productIDs(products), s.p2.ID, s.p1.ID)
+}
+
+// A curated link on a hidden list shows every picked tier marked
+// hidden with no price, whether or not the tier has a price item.
+func TestProductsCuratedHiddenListShowsTiersHidden(t *testing.T) {
+	s := newOfferSetup(t)
+	ctx := s.client.Context()
+
+	products, err := offers.New(s.curated, s.hidden).Products(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	equalIDs(t, productIDs(products), s.p2.ID, s.p1.ID)
+	bulto := products[0].Tiers[0]
+	if bulto.ID != s.bulto.ID || !bulto.Hidden || bulto.UnitPriceCents != nil {
+		t.Fatalf("bulto tier = %+v, want hidden unpriced", bulto)
+	}
+	for _, want := range []models.PackagingTier{s.unidad, s.unpriced} {
+		found := false
+		for _, tier := range products[1].Tiers {
+			if tier.ID == want.ID {
+				found = true
+				if !tier.Hidden || tier.UnitPriceCents != nil {
+					t.Fatalf("tier %+v = %+v, want hidden unpriced", want, tier)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("tier %d missing from %+v", want.ID, products[1].Tiers)
+		}
+	}
+}
+
 func TestProductsCuratedLinkKeepsPickOrder(t *testing.T) {
 	s := newOfferSetup(t)
 	products, err := offers.New(s.curated, s.shown).Products(s.client.Context())

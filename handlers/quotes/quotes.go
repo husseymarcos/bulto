@@ -1,9 +1,12 @@
 package quotes
 
 import (
+	"time"
+
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
+	"go.laravel.com/pagination"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -76,12 +79,18 @@ func Index(r *web.Request) *web.Response {
 			counts.Closed = n
 		}
 	}
-	query := access.Quotes()
-	if filters.Status != "" {
-		query = query.WhereEq("status", filters.Status)
+	page := r.Page(30)
+	var quotes *pagination.SimplePaginator[models.QuoteRequest]
+	if filters.Status == "" && access.IsAdmin() {
+		quotes, err = adminPage(r, access, page)
+	} else {
+		query := access.Quotes()
+		if filters.Status != "" {
+			query = query.WhereEq("status", filters.Status)
+		}
+		quotes, err = query.With("catalog_link", "rep_member.user").
+			OrderByDesc("created_at").OrderByDesc("id").SimplePaginate(r, page)
 	}
-	quotes, err := query.With("catalog_link", "rep_member.user").
-		OrderByDesc("created_at").OrderByDesc("id").SimplePaginate(r, r.Page(30))
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -111,4 +120,71 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	return web.Back().With("status", "Pedido actualizado.")
+}
+
+// adminPage loads one unfiltered inbox page for an admin. Ordering the
+// whole workspace by created_at in SQL cannot use the
+// (workspace_id, status, created_at) index — status is not pinned — so
+// the database sorts every quote row before applying the page limit.
+// Instead one UNION ALL statement walks each status through that index
+// newest-first, stopping each walk after offset+page+1 rows, and the
+// outer order and limit apply the page. Sharing one statement gives the
+// walks one snapshot on SQLite and PostgreSQL alike, so a quote that
+// changes status while the page loads can neither appear twice nor
+// vanish, exactly as with the single query this replaces. The page's
+// ids then eager-load with their relations and restore the statement's
+// order. Filtered and rep listings keep the single-query path: the
+// status filter pins the same index, and a rep's scope pins
+// (workspace_id, rep_member_id, created_at) instead.
+func adminPage(r *web.Request, access admin.Access, page pagination.Page) (*pagination.SimplePaginator[models.QuoteRequest], error) {
+	size := max(page.Size, 1)
+	bound := page.Offset() + size + 1
+	var walks *db.Query
+	for i, status := range statuses {
+		branch := db.TableSub(
+			db.Table("quote_requests").
+				Select("id", "created_at").
+				WhereEq("workspace_id", access.Workspace.ID).
+				WhereEq("status", status).
+				OrderByDesc("created_at").OrderByDesc("id").
+				Limit(bound),
+			"status_walk")
+		if i == 0 {
+			walks = branch
+		} else {
+			walks = walks.UnionAll(branch)
+		}
+	}
+	type pageRow struct {
+		ID        int64     `db:"id"`
+		CreatedAt time.Time `db:"created_at"`
+	}
+	keys, err := walks.OrderByDesc("created_at").OrderByDesc("id").
+		Limit(size + 1).Offset(page.Offset()).Get[pageRow](r)
+	if err != nil {
+		return nil, err
+	}
+	if len(keys) == 0 {
+		return pagination.NewSimple([]models.QuoteRequest{}, page), nil
+	}
+	ids := make([]int64, len(keys))
+	for i, key := range keys {
+		ids[i] = key.ID
+	}
+	rows, err := access.Quotes().WhereIn("id", ids).
+		With("catalog_link", "rep_member.user").Get(r)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[int64]models.QuoteRequest, len(rows))
+	for _, row := range rows {
+		byID[row.ID] = row
+	}
+	ordered := make([]models.QuoteRequest, 0, len(ids))
+	for _, id := range ids {
+		if row, ok := byID[id]; ok {
+			ordered = append(ordered, row)
+		}
+	}
+	return pagination.NewSimple(ordered, page), nil
 }

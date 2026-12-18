@@ -3,9 +3,9 @@
 // single workspace.
 //
 // A Writer never opens a transaction or takes a lock itself (ApplyRows
-// opens only the per-row nested transactions its isolation needs).
-// Callers run it inside the transaction that already serializes
-// workspace writes.
+// flushes staged rows in one transaction and falls back to per-row
+// transactions when the flush fails). Callers run it inside the
+// transaction that already serializes workspace writes.
 package catalogwrite
 
 import (

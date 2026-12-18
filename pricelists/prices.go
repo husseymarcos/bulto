@@ -32,6 +32,22 @@ func (s Service) EnsureDefault(ctx context.Context, currency models.Currency) (m
 	})
 }
 
+// priceRow is the two columns Prices reads from price_list_items.
+// Projecting only them keeps full-row mapping (timestamps included)
+// off the bulk resolution path.
+type priceRow struct {
+	PackagingTierID int64 `db:"packaging_tier_id"`
+	UnitPriceCents  int64 `db:"unit_price_cents"`
+}
+
+// pricesScanAbove is the request size where Prices stops binding one
+// parameter per tier and scans the list's items through the
+// (price_list_id, packaging_tier_id) index, filtering in Go. Past
+// roughly a thousand tiers, binding and preparing that many
+// parameters costs more than the scan; requests that large come from
+// resolving most of a list (ProductPrices over a catalog).
+const pricesScanAbove = 1024
+
 // Prices is the one projection of "the price of a tier in a list":
 // the stored unit cents for each requested tier that has a price in
 // the list, in a single workspace-scoped query. Tiers without a price
@@ -42,8 +58,27 @@ func (s Service) Prices(ctx context.Context, listID int64, tierIDs []int64) (map
 	if len(tierIDs) == 0 {
 		return prices, nil
 	}
-	items, err := s.scopedItems().WhereEq("price_list_id", listID).
-		WhereIn("packaging_tier_id", tierIDs).Get(ctx)
+	query := db.Table("price_list_items").
+		Select("packaging_tier_id", "unit_price_cents").
+		WhereEq("workspace_id", s.workspaceID).
+		WhereEq("price_list_id", listID)
+	if len(tierIDs) > pricesScanAbove {
+		want := make(map[int64]bool, len(tierIDs))
+		for _, id := range tierIDs {
+			want[id] = true
+		}
+		items, err := query.Get[priceRow](ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range items {
+			if want[item.PackagingTierID] {
+				prices[item.PackagingTierID] = item.UnitPriceCents
+			}
+		}
+		return prices, nil
+	}
+	items, err := query.WhereIn("packaging_tier_id", tierIDs).Get[priceRow](ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -76,6 +111,15 @@ type TierPrice struct {
 	UnitPriceCents *string `json:"unit_price_cents"`
 }
 
+// tierRow is the four columns ProductPrices reads from
+// packaging_tiers, projected the same way as priceRow.
+type tierRow struct {
+	ID           int64  `db:"id"`
+	ProductID    int64  `db:"product_id"`
+	Label        string `db:"label"`
+	UnitsPerPack int64  `db:"units_per_pack"`
+}
+
 // ProductPrices groups one page of products' tiers by product, each
 // priced from the list. Products without tiers are absent from the result.
 func (s Service) ProductPrices(ctx context.Context, listID int64, productIDs []int64) (map[int64][]TierPrice, error) {
@@ -83,9 +127,10 @@ func (s Service) ProductPrices(ctx context.Context, listID int64, productIDs []i
 	if len(productIDs) == 0 {
 		return out, nil
 	}
-	tiers, err := model.Query[models.PackagingTier]().
+	tiers, err := db.Table("packaging_tiers").
+		Select("id", "product_id", "label", "units_per_pack").
 		WhereEq("workspace_id", s.workspaceID).WhereIn("product_id", productIDs).
-		OrderBy("sort_order").OrderBy("id").Get(ctx)
+		OrderBy("sort_order").OrderBy("id").Get[tierRow](ctx)
 	if err != nil {
 		return nil, err
 	}

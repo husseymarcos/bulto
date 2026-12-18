@@ -1,7 +1,9 @@
 package feature_test
 
 import (
+	"fmt"
 	"testing"
+	"time"
 
 	"app/database/factories"
 	"app/models"
@@ -43,4 +45,43 @@ func TestQuotesIndexCountsFollowVisibility(t *testing.T) {
 		AssertProp("counts.all", 4).
 		AssertProp("counts.closed", 1).
 		AssertProp("quotes.data.0.status", "closed")
+}
+
+// TestQuotesIndexAdminPagesMergeStatusesInOrder guards the merged
+// per-status page an admin gets without a status filter: 35 quotes
+// whose statuses interleave in created_at order must still page as one
+// newest-first stream (30 then the remaining 5), with the same counts
+// on every page.
+func TestQuotesIndexAdminPagesMergeStatusesInOrder(t *testing.T) {
+	s := newLinksSetup(t)
+	link := s.client.Create(factories.CatalogLink.
+		For("created_by_member", s.rep).For("price_list", s.list))
+	cycle := []models.QuoteStatus{models.QuoteNew, models.QuoteClosed, models.QuoteNew, models.QuoteContacted, models.QuoteClosed}
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	ids := make([]int64, 0, 35)
+	for i := range 35 {
+		at := base.Add(time.Duration(i) * time.Minute)
+		quote := s.client.Create(factories.QuoteRequest.For("catalog_link", link),
+			func(q *models.QuoteRequest) {
+				q.Status = cycle[i%len(cycle)]
+				q.CreatedAt = at
+				q.UpdatedAt = at
+			})
+		ids = append(ids, quote.ID)
+	}
+
+	url := s.base + "/quotes"
+	page1 := s.client.ActingAs(s.admin.User).Get(url).AssertOK().AssertInertia("Admin/Quotes").
+		AssertProp("counts.all", 35).
+		AssertProp("quotes.data.0.id", ids[34]).
+		AssertProp("quotes.data.0.status", cycle[34%len(cycle)]).
+		AssertProp("quotes.data.29.id", ids[5])
+	if got := fmt.Sprint(page1.Prop[int]("quotes.data.1.id")); got != fmt.Sprint(ids[33]) {
+		t.Fatalf("page 1 second row id = %s, want %d", got, ids[33])
+	}
+	s.client.ActingAs(s.admin.User).Get(url+"?page=2").AssertOK().AssertInertia("Admin/Quotes").
+		AssertProp("counts.all", 35).
+		AssertProp("quotes.data.0.id", ids[4]).
+		AssertProp("quotes.data.4.id", ids[0]).
+		AssertProp("quotes.data.4.status", cycle[0])
 }

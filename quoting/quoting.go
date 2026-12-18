@@ -19,6 +19,7 @@ import (
 
 	"app/intent"
 	pricing "app/internal/catalog"
+	"app/internal/phone"
 	"app/models"
 	"app/offers"
 )
@@ -104,8 +105,8 @@ func (p Placement) Place(ctx context.Context, offer offers.Offer, buyer intent.B
 		if err != nil {
 			return err
 		}
-		for _, phone := range phones {
-			if url, err := pricing.WhatsAppURL(phone, message); err == nil {
+		for _, number := range phones {
+			if url, err := phone.WhatsAppURL(number, message); err == nil {
 				saved.WhatsAppURL = &url
 				break
 			}

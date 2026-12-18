@@ -14,7 +14,7 @@ import (
 
 	"app/database/factories"
 	"app/intent"
-	pricing "app/internal/catalog"
+	"app/internal/phone"
 	"app/models"
 	"app/offers"
 	"app/quoting"
@@ -137,9 +137,9 @@ func (s placeSetup) quoteEvents(t *testing.T) []models.CatalogEvent {
 	return rows
 }
 
-func waURL(t *testing.T, phone, message string) string {
+func waURL(t *testing.T, number, message string) string {
 	t.Helper()
-	url, err := pricing.WhatsAppURL(phone, message)
+	url, err := phone.WhatsAppURL(number, message)
 	if err != nil {
 		t.Fatal(err)
 	}

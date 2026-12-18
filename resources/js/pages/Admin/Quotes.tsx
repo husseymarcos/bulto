@@ -23,6 +23,8 @@ type Quote = {
     id: number;
     buyer_name: string;
     buyer_phone: string;
+    buyer_phone_display: string;
+    buyer_whatsapp_url: string;
     buyer_note: string | null;
     currency: string;
     total_cents: number;
@@ -51,7 +53,6 @@ const filters: { value: '' | Quote['status']; label: string; count: keyof Status
 function QuoteRow({ quote, url }: { quote: Quote; url: string }) {
     const [expanded, setExpanded] = useState(false);
     const form = useForm({ status: quote.status });
-    const digits = quote.buyer_phone.replace(/\D/g, '');
     const detailId = `quote-${quote.id}-detail`;
 
     const changeStatus = (status: Quote['status']) => {
@@ -102,10 +103,10 @@ function QuoteRow({ quote, url }: { quote: Quote; url: string }) {
                         </option>
                     ))}
                 </Select>
-                {digits && (
+                {quote.buyer_whatsapp_url && (
                     <a
                         className={buttonClass('secondary', 'sm')}
-                        href={`https://wa.me/${digits}`}
+                        href={quote.buyer_whatsapp_url}
                         target="_blank"
                         rel="noreferrer"
                         aria-label={`Abrir WhatsApp con ${quote.buyer_name}`}
@@ -122,7 +123,7 @@ function QuoteRow({ quote, url }: { quote: Quote; url: string }) {
             {expanded && (
                 <div id={detailId} className="grid gap-2 border-t border-white/5 px-4 py-3">
                     <small>
-                        Teléfono: <a href={`tel:${quote.buyer_phone}`}>{quote.buyer_phone}</a>
+                        Teléfono: <a href={`tel:${quote.buyer_phone}`}>{quote.buyer_phone_display}</a>
                         {quote.buyer_note && <> · Nota: {quote.buyer_note}</>}
                     </small>
                     <ul className="admin-quote-items">

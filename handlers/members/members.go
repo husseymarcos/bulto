@@ -13,7 +13,7 @@ import (
 
 	"app/handlers/admin"
 	"app/httperr"
-	pricing "app/internal/catalog"
+	"app/internal/phone"
 	"app/models"
 )
 
@@ -24,15 +24,20 @@ type memberForm struct {
 	Active         *bool       `json:"active"`
 }
 
-// whatsappRule gates the optional WhatsApp number with the canonical
-// catalog rule, so every saved number can build a wa.me link at quote
-// time. Blank stays valid: the field is optional.
+// whatsappRule reports an invalid number alongside the form's other
+// field errors; memberWhatsapp then stores the canonical form. Blank
+// stays valid: the field is optional.
 var whatsappRule = rule.Func(func(_ context.Context, field validation.Field) error {
-	if _, err := pricing.NormalizePhone(field.String()); err != nil {
-		return field.Fail("Ingresá el WhatsApp con código de país, por ejemplo +54 9 11 5555 0142.")
+	if strings.TrimSpace(field.String()) == "" {
+		return nil
+	}
+	if _, err := phone.Parse(field.String()); err != nil {
+		return field.Fail(whatsappMessage)
 	}
 	return nil
 })
+
+const whatsappMessage = "Ingresá el WhatsApp con código de país, por ejemplo +54 9 11 5555 0142."
 
 func (f *memberForm) Rules() validation.Rules {
 	return validation.For(f,
@@ -43,17 +48,18 @@ func (f *memberForm) Rules() validation.Rules {
 	)
 }
 
-// memberWhatsapp stores the canonical digits-only form of the typed
-// number; blank means no number. Validation has already gated the input,
-// so an error here is only a defensive duplicate of whatsappRule.
+// memberWhatsapp stores the canonical digits of the optional WhatsApp
+// number, so every saved number can build a wa.me link at quote time;
+// blank means no number.
 func memberWhatsapp(raw *string) (*string, error) {
 	if raw == nil || strings.TrimSpace(*raw) == "" {
 		return nil, nil
 	}
-	normalized, err := pricing.NormalizePhone(*raw)
+	parsed, err := phone.Parse(*raw)
 	if err != nil {
-		return nil, httperr.Invalid("whatsapp_number", "Ingresá el WhatsApp con código de país, por ejemplo +54 9 11 5555 0142.")
+		return nil, httperr.Invalid("whatsapp_number", whatsappMessage)
 	}
+	normalized := parsed.Digits()
 	return &normalized, nil
 }
 

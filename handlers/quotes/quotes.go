@@ -9,6 +9,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/handlers/admin"
+	"app/internal/phone"
 	"app/models"
 )
 
@@ -29,6 +30,16 @@ type statusCounts struct {
 	New       int `json:"new"`
 	Contacted int `json:"contacted"`
 	Closed    int `json:"closed"`
+}
+
+// quoteRow is one inbox row: the stored quote plus the buyer's display
+// phone and wa.me link, resolved on the server so the page never
+// rebuilds them from the stored digits. Legacy rows stored raw are
+// parsed here with a digits fallback (phone.DisplayAndURL).
+type quoteRow struct {
+	models.QuoteRequest
+	BuyerPhoneDisplay string `json:"buyer_phone_display"`
+	BuyerWhatsAppURL  string `json:"buyer_whatsapp_url"`
 }
 
 type statusForm struct {
@@ -78,8 +89,12 @@ func Index(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	rows := quotes.Map(func(quote models.QuoteRequest) quoteRow {
+		display, link := phone.DisplayAndURL(quote.BuyerPhone)
+		return quoteRow{QuoteRequest: quote, BuyerPhoneDisplay: display, BuyerWhatsAppURL: link}
+	})
 	return inertia.Render("Admin/Quotes", inertia.Props{
-		"workspace": workspace, "quotes": quotes, "filter": filters.Status, "counts": counts,
+		"workspace": workspace, "quotes": rows, "filter": filters.Status, "counts": counts,
 	})
 }
 

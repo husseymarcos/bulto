@@ -13,6 +13,7 @@ import (
 
 	"app/httperr"
 	"app/intent"
+	"app/internal/phone"
 	"app/offers"
 	"app/quoting"
 	"app/sharelinks"
@@ -70,10 +71,11 @@ func Store(r *web.Request) *web.Response {
 	if buyerName == "" {
 		return web.Fail(httperr.Invalid("buyer_name", "Ingresá tu nombre o comercio."))
 	}
-	buyerPhone := strings.TrimSpace(form.BuyerPhone)
-	if len(buyerPhone) < 6 {
+	parsedPhone, err := phone.Parse(form.BuyerPhone)
+	if err != nil {
 		return web.Fail(httperr.Invalid("buyer_phone", "Ingresá un teléfono de contacto válido."))
 	}
+	buyerPhone := parsedPhone.Digits()
 	lines := make([]offers.Line, 0, len(form.Items))
 	for _, item := range form.Items {
 		lines = append(lines, offers.Line{TierID: item.TierID, Packs: item.Packs})

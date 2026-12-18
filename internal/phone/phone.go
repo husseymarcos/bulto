@@ -128,26 +128,6 @@ func WhatsAppURL(raw, text string) (string, error) {
 	return p.WhatsAppURL(text), nil
 }
 
-// NormalizePhone returns the canonical digits-only form of raw. It is
-// Parse for callers that only need the stored digits.
-func NormalizePhone(raw string) (string, error) {
-	p, err := Parse(raw)
-	if err != nil {
-		return "", err
-	}
-	return p.Digits(), nil
-}
-
-// NormalizeARPhone returns the canonical digits of an AR-only parse.
-// It is ParseAR for callers that only need the stored digits.
-func NormalizeARPhone(raw string) (string, error) {
-	p, err := ParseAR(raw)
-	if err != nil {
-		return "", err
-	}
-	return p.Digits(), nil
-}
-
 // DisplayAndURL renders a possibly-legacy stored value for display:
 // values Parse accepts get the canonical display form and wa.me link;
 // anything else falls back to its digits (and the raw text as the

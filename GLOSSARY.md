@@ -1,0 +1,25 @@
+# Glossary
+
+Domain terms used in Bulto's code, and what the UI (Spanish) calls them. Module names in `code` are the Go packages that own each concept.
+
+## Catalog
+
+- **Workspace**: one wholesaler's account. The UI calls it *empresa*. Every row is scoped to a workspace.
+- **Member**: a person in a workspace (`WorkspaceMember`), with the role *admin* or *rep*. The UI calls a rep a *vendedor*.
+- **Product**: an item in the workspace catalog. It has a SKU, a category, stock, and photos (`productimages`).
+- **Tier**: a way a product is sold (`PackagingTier`): a label, units per pack, and a minimum number of packs. The UI calls it *presentación*. Within a product, a label matches the first tier by `(sort_order, id)`.
+- **Price list**: a named set of unit prices per tier, in one currency (`pricelists`). A workspace has exactly one default list. A list's currency is locked once it holds prices, and a list cannot be deleted while a share link uses it. One cap, `pricelists.MaxUnitPriceCents`, applies wherever a price is stored.
+- **Catalog writer**: the one module that writes catalog rows (`catalogwrite`). Spreadsheet import rows go through `Batch.ApplyRows` only. A bad row is reported as a `RowError` while the rest of the chunk applies.
+
+## Buyers
+
+- **Share link**: a tokenized catalog URL (`/c/{token}`) for one buyer or client (`CatalogLink`, `sharelinks`). It can expire, carry a PIN, and curate a subset of products. The UI calls it *link* / *enlace*.
+- **Offer**: what a share link offers a buyer: its products, tiers and prices from the link's price list (`offers`).
+- **Buyer visit**: one buyer's resolved visit to a share link (`buyervisit.Visit`): the link, workspace, price list, buyer and offer. Each public route resolves it once, then renders the page, records an event, or places a quote.
+- **Quote**: a priced cart a buyer sends (`QuoteRequest`), handed to the rep over WhatsApp. The UI calls it *pedido*.
+- **Phone**: a normalized WhatsApp number (`internal/phone`). Every stored number goes through `phone.Parse`. Argentine numbers become `549` plus ten national digits, and other numbers must carry their country code.
+
+## Buyer intent
+
+- **Buyer intent**: what buyers do on share links: opens, product views, searches and quotes (`intent`, `CatalogEvent`).
+- **Intent read model**: the read side of buyer intent (`intent.Metrics`). `Analytics` returns the analytics page's whole report and `Dashboard` the home rollup. Both bucket days by the workspace's local day (UTC-3).

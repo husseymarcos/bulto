@@ -52,7 +52,7 @@ func TestWhatsAppURL(t *testing.T) {
 	}
 }
 
-func TestNormalizePhone(t *testing.T) {
+func TestParseDigits(t *testing.T) {
 	tests := []struct {
 		name    string
 		phone   string
@@ -80,7 +80,8 @@ func TestNormalizePhone(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := NormalizePhone(tt.phone)
+			parsed, err := Parse(tt.phone)
+			got := parsed.Digits()
 			if tt.wantErr {
 				if !errors.Is(err, ErrInvalidPhone) {
 					t.Errorf("err = %v, want ErrInvalidPhone", err)
@@ -99,7 +100,7 @@ func TestNormalizePhone(t *testing.T) {
 	}
 }
 
-func TestNormalizeARPhone(t *testing.T) {
+func TestParseARDigits(t *testing.T) {
 	tests := []struct {
 		name    string
 		phone   string
@@ -121,7 +122,8 @@ func TestNormalizeARPhone(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := NormalizeARPhone(tt.phone)
+			parsed, err := ParseAR(tt.phone)
+			got := parsed.Digits()
 			if tt.wantErr {
 				if !errors.Is(err, ErrInvalidPhone) {
 					t.Errorf("err = %v, want ErrInvalidPhone", err)

@@ -308,7 +308,7 @@ func visibleQuotes(member models.WorkspaceMember) func() *model.Builder[models.Q
 	}
 }
 
-func TestMetricsCountsSessionsAndBreakdowns(t *testing.T) {
+func TestAnalyticsReportCountsSessionsAndBreakdowns(t *testing.T) {
 	s := newLinksSetup(t)
 	ctx := s.client.Context()
 	repLink := s.createLink(t, func(link *models.CatalogLink) { link.Token = "metrics-rep-link" })
@@ -348,61 +348,41 @@ func TestMetricsCountsSessionsAndBreakdowns(t *testing.T) {
 	quote(repLink, rng.Start.Add(-time.Hour), s.products[1])
 
 	metrics := intent.NewMetrics(s.workspace.ID, []int64{repLink.ID}, visibleQuotes(s.rep))
-	counts, err := metrics.Counts(ctx, rng)
+	report, err := metrics.Analytics(ctx, rng, []models.CatalogLink{repLink}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (intent.Counts{Opens: 2, ProductViews: 4, Searches: 1, Sessions: 5}); counts != want {
-		t.Fatalf("counts = %+v, want %+v", counts, want)
+	if want := (intent.Totals{Opens: 2, ProductViews: 4, Searches: 1, Quotes: 2, Sessions: 5}); report.Totals != want {
+		t.Fatalf("totals = %+v, want %+v", report.Totals, want)
 	}
-	opensByLink, err := metrics.OpensByLink(ctx, rng)
-	if err != nil {
-		t.Fatal(err)
+	if len(report.ByLink) != 1 || report.ByLink[0].LinkID != repLink.ID || report.ByLink[0].Opens != 2 || report.ByLink[0].Quotes != 2 {
+		t.Fatalf("by_link = %+v, want only the rep link with 2 opens and 2 quotes", report.ByLink)
 	}
-	if len(opensByLink) != 1 || opensByLink[repLink.ID] != 2 {
-		t.Fatalf("opens by link = %v, want only the rep link with 2", opensByLink)
+	if len(report.ByRep) != 1 || report.ByRep[0].MemberID != s.rep.ID || report.ByRep[0].Opens != 2 || report.ByRep[0].Quotes != 2 {
+		t.Fatalf("by_rep = %+v, want only the rep with 2 opens and 2 quotes", report.ByRep)
 	}
-	viewsByProduct, err := metrics.ProductViews(ctx, rng)
-	if err != nil {
-		t.Fatal(err)
+	// Products count once per quote: the first product is quoted twice
+	// (its duplicate line in one snapshot counts once), the second once,
+	// and the unviewed third product's quote still lands in the totals
+	// above without inventing a top-products row.
+	if len(report.TopProducts) != 2 {
+		t.Fatalf("top products rows = %d, want the 2 viewed products", len(report.TopProducts))
 	}
-	if len(viewsByProduct) != 2 || viewsByProduct[s.products[0].ID] != 3 || viewsByProduct[s.products[1].ID] != 1 {
-		t.Fatalf("views by product = %v, want 3 and 1", viewsByProduct)
+	if report.TopProducts[0].ProductID != s.products[0].ID || report.TopProducts[0].Views != 3 || report.TopProducts[0].Quotes != 2 {
+		t.Fatalf("first top product row = %+v, want most-viewed product with 3 views and 2 quotes", report.TopProducts[0])
 	}
-
-	stats, err := metrics.Quotes(ctx, rng)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if stats.Total != 2 || stats.ByLink[repLink.ID] != 2 || stats.ByRep[s.rep.ID] != 2 {
-		t.Fatalf("quote stats = %+v, want total 2 on the rep link for the rep", stats)
-	}
-	if stats.ByProduct[s.products[0].ID] != 2 || stats.ByProduct[s.products[1].ID] != 1 ||
-		stats.ByProduct[s.products[2].ID] != 1 {
-		t.Fatalf("quotes by product = %v, want products counted once per quote", stats.ByProduct)
-	}
-
-	activity, err := metrics.ProductActivity(ctx, rng, stats.ByProduct)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(activity) != 3 {
-		t.Fatalf("product activity rows = %d, want 3", len(activity))
-	}
-	if activity[0].ProductID != s.products[0].ID || activity[0].Views != 3 || activity[0].Quotes != 2 {
-		t.Fatalf("first activity row = %+v, want most-viewed product", activity[0])
-	}
-	if activity[2].ProductID != s.products[2].ID || activity[2].Views != 0 || activity[2].Quotes != 1 {
-		t.Fatalf("last activity row = %+v, want the quoted-but-unviewed product", activity[2])
+	if report.TopProducts[1].ProductID != s.products[1].ID || report.TopProducts[1].Views != 1 || report.TopProducts[1].Quotes != 1 {
+		t.Fatalf("second top product row = %+v, want 1 view and 1 quote", report.TopProducts[1])
 	}
 }
 
-func TestMetricsWeeklyEventsBucketsByArgentinaDay(t *testing.T) {
+func TestDashboardActivityBucketsByArgentinaWeekEdges(t *testing.T) {
 	s := newLinksSetup(t)
 	ctx := s.client.Context()
 	link := s.createLink(t, func(link *models.CatalogLink) { link.Token = "metrics-weekly-link" })
 
-	tomorrow := intent.DayStart(time.Now()).AddDate(0, 0, 1)
+	now := time.Now()
+	tomorrow := intent.DayStart(now).AddDate(0, 0, 1)
 	from := tomorrow.AddDate(0, 0, -49)
 	seedIntentEvent(t, s, link, nil, models.EventLinkOpen, "w0", from.AddDate(0, 0, 1).Add(10*time.Hour))
 	seedIntentEvent(t, s, link, &s.products[0], models.EventProductView, "w6a", from.AddDate(0, 0, 43).Add(10*time.Hour))
@@ -415,16 +395,17 @@ func TestMetricsWeeklyEventsBucketsByArgentinaDay(t *testing.T) {
 	seedIntentEvent(t, s, link, nil, models.EventLinkOpen, "before", from.Add(-time.Hour))
 
 	metrics := intent.NewMetrics(s.workspace.ID, []int64{link.ID}, visibleQuotes(s.admin))
-	weeks, err := metrics.WeeklyEvents(ctx, from, 7)
+	dash, err := metrics.Dashboard(ctx, now, models.ARS, []models.CatalogLink{link})
 	if err != nil {
 		t.Fatal(err)
 	}
+	weeks := dash.Activity
 	if len(weeks) != 7 {
 		t.Fatalf("weeks = %d, want 7", len(weeks))
 	}
 	for i, week := range weeks {
-		if want := from.AddDate(0, 0, 7*i).Format(time.DateOnly); week.Start.Format(time.DateOnly) != want {
-			t.Fatalf("week %d start = %s, want %s", i, week.Start.Format(time.DateOnly), want)
+		if want := from.AddDate(0, 0, 7*i).Format(time.DateOnly); week.Start != want {
+			t.Fatalf("week %d start = %s, want %s", i, week.Start, want)
 		}
 	}
 	if weeks[0].Opens != 2 || weeks[0].Views != 0 {

@@ -1,45 +1,45 @@
 package feature_test
 
 import (
-	"fmt"
 	"testing"
 	"time"
 
 	"go.laravel.com/model"
 
 	"app/database/factories"
+	"app/intent"
 	"app/models"
 )
 
 // The analytics series buckets UTC-stored timestamps into Argentina
 // calendar days (UTC-3): 02:30 UTC is still yesterday locally and
 // 03:30 UTC is already today. Deltas against a pre-seed baseline keep
-// the assertions independent of the setup's own seeded activity.
+// the assertions independent of the setup's own seeded activity. The
+// HTTP shape of the same prop is covered by the analytics page tests.
 func TestAnalyticsSeriesBucketsArgentinaMidnightEdge(t *testing.T) {
 	s := newAnalyticsSetup(t)
-	admin := s.client.ActingAs(s.admin.User)
+	ctx := s.client.Context()
 
-	loc, err := time.LoadLocation("America/Argentina/Buenos_Aires")
-	if err != nil {
-		loc = time.FixedZone("ART", -3*60*60)
-	}
-	arNow := s.now.In(loc)
+	arNow := s.now.In(intent.Location())
 	yesterday := arNow.AddDate(0, 0, -1)
-	url := fmt.Sprintf("%s?from=%s&to=%s", s.url,
-		yesterday.Format("2006-01-02"), arNow.Format("2006-01-02"))
-
-	series := func() []map[string]any {
-		return admin.Get(url).AssertOK().Prop[[]map[string]any]("series")
+	rng, err := intent.ParseRange(yesterday.Format(time.DateOnly), arNow.Format(time.DateOnly), time.Now())
+	if err != nil {
+		t.Fatal(err)
 	}
-	count := func(rows []map[string]any, i int, key string) int {
-		return int(rows[i][key].(float64))
+	metrics := intent.NewMetrics(s.workspace.ID, []int64{s.repLink.ID}, visibleQuotes(s.admin))
+	series := func() []intent.DailyPoint {
+		report, err := metrics.Analytics(ctx, rng, []models.CatalogLink{s.repLink}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return report.Series
 	}
 
 	before := series()
 	if len(before) != 2 {
 		t.Fatalf("series len = %d, want 2", len(before))
 	}
-	yesterdayOpens, yesterdayQuotes, todayOpens := count(before, 0, "opens"), count(before, 0, "quotes"), count(before, 1, "opens")
+	yesterdayOpens, yesterdayQuotes, todayOpens := before[0].Opens, before[0].Quotes, before[1].Opens
 
 	seedOpen := func(at time.Time) {
 		event := models.CatalogEvent{
@@ -48,7 +48,7 @@ func TestAnalyticsSeriesBucketsArgentinaMidnightEdge(t *testing.T) {
 			OccurredAt: at,
 		}
 		event.Metadata.V = map[string]string{}
-		if err := model.Create(s.client.Context(), &event); err != nil {
+		if err := model.Create(ctx, &event); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -61,13 +61,13 @@ func TestAnalyticsSeriesBucketsArgentinaMidnightEdge(t *testing.T) {
 	})
 
 	after := series()
-	if got := count(after, 0, "opens"); got != yesterdayOpens+1 {
+	if got := after[0].Opens; got != yesterdayOpens+1 {
 		t.Errorf("series.0.opens = %d, want %d", got, yesterdayOpens+1)
 	}
-	if got := count(after, 0, "quotes"); got != yesterdayQuotes+1 {
+	if got := after[0].Quotes; got != yesterdayQuotes+1 {
 		t.Errorf("series.0.quotes = %d, want %d", got, yesterdayQuotes+1)
 	}
-	if got := count(after, 1, "opens"); got != todayOpens+1 {
+	if got := after[1].Opens; got != todayOpens+1 {
 		t.Errorf("series.1.opens = %d, want %d", got, todayOpens+1)
 	}
 }

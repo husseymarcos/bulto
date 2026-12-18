@@ -48,7 +48,7 @@ func TestRollupDashboardBucketsQuotes(t *testing.T) {
 		quoteAt(windows.seriesStart, 11_000, models.ARS, models.QuoteContacted, 2, 2),               // series day 0
 	}
 
-	weekEvents := make([]WeekActivity, dashboardActivityWeeks)
+	weekEvents := make([]weekActivity, dashboardActivityWeeks)
 	for i := range weekEvents {
 		weekEvents[i].Start = windows.activityStart.AddDate(0, 0, 7*i)
 	}
@@ -176,8 +176,8 @@ func TestDashboardNamesPreferClientLabels(t *testing.T) {
 }
 
 // Location must hand back one cached zone: LoadLocation re-reads tzdata
-// per call and DayStart runs once per quote row in DailySeries, so a
-// fresh load per call was the bucketing loop's whole cost. DayStart
+// per call and DayStart runs inside every range parse and dashboard
+// window, so a fresh load per call was pure overhead. DayStart
 // bucketing itself (UTC instant -> Argentina calendar day) is pinned
 // either side of local midnight.
 func TestLocationIsCachedAndDayStartBuckets(t *testing.T) {
@@ -228,13 +228,8 @@ func TestReadModelsCarryTheirJSONTags(t *testing.T) {
 		want string
 	}{
 		{
-			"counts",
-			Counts{Opens: 1, ProductViews: 2, AddToCart: 3, Searches: 4, Sessions: 5},
-			`{"opens":1,"product_views":2,"add_to_cart":3,"searches":4,"sessions":5}`,
-		},
-		{
 			"totals",
-			TotalsFrom(Counts{Opens: 1, ProductViews: 2, AddToCart: 3, Searches: 4, Sessions: 5}, 6),
+			Totals{Opens: 1, ProductViews: 2, AddToCart: 3, Searches: 4, Quotes: 6, Sessions: 5},
 			`{"opens":1,"product_views":2,"add_to_cart":3,"searches":4,"quotes":6,"sessions":5}`,
 		},
 		{

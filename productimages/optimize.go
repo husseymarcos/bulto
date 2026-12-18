@@ -25,16 +25,13 @@ import (
 // OptimizeProductImage generates the 800px WebP thumbnail for one
 // uploaded product photo on the public disk, recorded as the photo's
 // thumb_path. The original stays untouched, so re-running the job is
-// safe and idempotent. Attach dispatches it after the surrounding
-// transaction commits; jobs.All registers it for the worker.
+// safe and idempotent.
 type OptimizeProductImage struct {
 	WorkspaceID    int64
 	ProductImageID int64
 }
 
-// JobName keeps the queue name the job was stored under before it moved
-// here from package jobs, so jobs already queued at deploy still run.
-func (OptimizeProductImage) JobName() string { return "app/jobs.OptimizeProductImage" }
+func (OptimizeProductImage) JobName() string { return "optimize-product-image" }
 
 const (
 	thumbWidth  = 800
@@ -74,8 +71,6 @@ func (j OptimizeProductImage) Handle(ctx context.Context) error {
 		return err
 	}
 	if updated == 0 {
-		// The photo was deleted while the variant was generated;
-		// do not resurrect its file.
 		_ = storage.Use("public").Delete(ctx, thumbPath)
 	}
 	return nil

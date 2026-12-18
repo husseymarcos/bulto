@@ -175,11 +175,6 @@ func TestDashboardNamesPreferClientLabels(t *testing.T) {
 	}
 }
 
-// Location must hand back one cached zone: LoadLocation re-reads tzdata
-// per call and DayStart runs inside every range parse and dashboard
-// window, so a fresh load per call was pure overhead. DayStart
-// bucketing itself (UTC instant -> Argentina calendar day) is pinned
-// either side of local midnight.
 func TestLocationIsCachedAndDayStartBuckets(t *testing.T) {
 	if Location() != Location() {
 		t.Fatal("Location() must return the cached zone, not reload it per call")

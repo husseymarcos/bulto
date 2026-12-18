@@ -1,9 +1,5 @@
-// Compiles resources/css/app.css with Tailwind into resources/js/elyx/tailwind.css,
-// the stylesheet RenderRoot.tsx gives every Elyx render of the app's components.
 // Elyx doesn't run Tailwind itself, and Vite's own build names its CSS with a hash,
-// so this writes the same CSS to a fixed path. Run it again after styles change:
-//
-//     node resources/js/elyx/build-css.mjs
+// so this writes the same CSS to a fixed path.
 //
 // It does what @tailwindcss/vite does for `npm run build`: the same input, the
 // same @source rules, and automatic source detection from the repository root.

@@ -205,9 +205,6 @@ func (o Offer) offeredProducts(ctx context.Context) ([]models.Product, error) {
 	return ordered, nil
 }
 
-// picks returns the link's curated product IDs in pick order, through
-// the sharelinks module's one picks query. When only is non-empty,
-// picks outside it are dropped.
 func (o Offer) picks(ctx context.Context, only []int64) ([]int64, error) {
 	ids, err := sharelinks.New(o.link.WorkspaceID).Picks(ctx, o.link.ID)
 	if err != nil || len(only) == 0 {

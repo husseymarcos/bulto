@@ -85,10 +85,16 @@ func TestImportJobAppliesValidRowsAndReportsRowErrors(t *testing.T) {
 	if len(product.PackagingTiers) != 2 {
 		t.Fatalf("tiers = %d, want 2", len(product.PackagingTiers))
 	}
+	var unidad models.PackagingTier
+	for _, tier := range product.PackagingTiers {
+		if tier.Label == "Unidad" {
+			unidad = tier
+		}
+	}
 	cents := priceCents(t, client, workspace, list.ID)
-	unidadCents, ok := cents[product.PackagingTiers[0].ID]
+	unidadCents, ok := cents[unidad.ID]
 	if !ok {
-		t.Fatalf("unidad price missing for tier %d, want 123456", product.PackagingTiers[0].ID)
+		t.Fatalf("unidad price missing for tier %d, want 123456", unidad.ID)
 	}
 	if unidadCents != 123456 {
 		t.Fatalf("unidad price = %d, want 123456", unidadCents)

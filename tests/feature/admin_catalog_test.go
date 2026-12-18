@@ -142,10 +142,6 @@ func TestAdminCategoryIndexCountsProductsPerCategory(t *testing.T) {
 		AssertPropMissing("categories.3")
 }
 
-// The default switch, currency lock, delete guard, register counts,
-// and price rules are covered through the pricelists module's own
-// tests; this keeps only the HTTP smoke: redirects, props, and the
-// form-field mapping of the module's rule failures.
 func TestAdminManagesPriceListsAndExactTierPrices(t *testing.T) {
 	client, workspace, base := adminCatalog(t)
 	ctx := client.Context()
@@ -170,9 +166,9 @@ func TestAdminManagesPriceListsAndExactTierPrices(t *testing.T) {
 	prop := fmt.Sprintf("prices.%d.0.unit_price_cents", tier.ProductID)
 	client.Get(lists).AssertInertia("Admin/PriceLists")
 	client.Get(listURL+"/edit").AssertInertia("Admin/PriceLists").AssertProp("list.currency", "USD")
-	client.From(pricesURL).PutJSON(priceURL, map[string]any{"unit_price_cents": "500"}).AssertRedirectBack()
+	client.From(pricesURL).PutJSON(priceURL, map[string]any{"unit_price": "5"}).AssertRedirectBack()
 	client.Get(pricesURL).AssertInertia("Admin/Prices").AssertProp(prop, "500")
-	client.PutJSON(priceURL, map[string]any{"unit_price_cents": "1000000000001"}).AssertUnprocessable().AssertInvalid("unit_price_cents")
+	client.PutJSON(priceURL, map[string]any{"unit_price": "10.000.000.000,01"}).AssertUnprocessable().AssertInvalid("unit_price")
 	client.PutJSON(priceURL, map[string]any{}).AssertUnprocessable().AssertInvalid("unit_price")
 	link := client.Create(factories.CatalogLink.Recycle(workspace), func(link *models.CatalogLink) {
 		link.PriceListID = list.ID
@@ -184,7 +180,7 @@ func TestAdminManagesPriceListsAndExactTierPrices(t *testing.T) {
 
 	form["currency"] = "ARS"
 	client.PutJSON(listURL, form).AssertUnprocessable().AssertInvalid("currency")
-	client.From(pricesURL).PutJSON(priceURL, map[string]any{"unit_price_cents": nil}).AssertRedirectBack()
+	client.From(pricesURL).PutJSON(priceURL, map[string]any{"unit_price": nil}).AssertRedirectBack()
 	client.Get(pricesURL).AssertInertia("Admin/Prices").AssertProp(prop, nil)
 	client.PutJSON(listURL, form).AssertRedirect(pricesURL)
 	client.Get(pricesURL).AssertInertia("Admin/Prices").AssertProp("list.currency", "ARS")
@@ -229,7 +225,7 @@ func TestAdminPricesAcceptMajorUnitsAndFirstPhoto(t *testing.T) {
 	client.From(pricesURL).PutJSON(priceURL, map[string]any{"unit_price": "10.000.000.000,01"}).
 		AssertUnprocessable().AssertInvalid("unit_price")
 	client.Get(pricesURL).AssertProp(prop, "85000")
-	client.From(pricesURL).PutJSON(priceURL, map[string]any{"unit_price_cents": "500"}).AssertRedirectBack()
+	client.From(pricesURL).PutJSON(priceURL, map[string]any{"unit_price": "5"}).AssertRedirectBack()
 	client.Get(pricesURL).AssertProp(prop, "500")
 	client.From(pricesURL).PutJSON(priceURL, map[string]any{"unit_price": ""}).AssertRedirectBack()
 	client.Get(pricesURL).AssertProp(prop, nil)
@@ -293,7 +289,7 @@ func TestAdminCatalogDeniesRepsAndCrossWorkspaceReferences(t *testing.T) {
 	client.Get(fmt.Sprintf("%s/price-lists/%d/prices", base, otherList.ID)).AssertNotFound()
 	client.Get(fmt.Sprintf("%s/members/%d/edit", base, otherMember.ID)).AssertNotFound()
 	client.PutJSON(fmt.Sprintf("%s/price-lists/%d/prices/%d", base, list.ID, otherTier.ID), map[string]any{
-		"unit_price_cents": "12",
+		"unit_price": "12",
 	}).AssertNotFound()
 	client.PostJSON(base+"/products", map[string]any{
 		"category_id": otherCategory.ID, "sku": "X", "name": "X", "stock_status": "in_stock", "active": true,

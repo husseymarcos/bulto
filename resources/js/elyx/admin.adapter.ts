@@ -1,8 +1,5 @@
 import type { Page } from '../components/Admin';
 
-// Elyx adapter for the paginated lists the admin pages pass to Pagination
-// (components/Admin.tsx). Only the page links show, so the rows stay empty.
-
 /**
  * A page of a paginated list. `middle` shows both links, `first` only
  * "Siguiente", `last` only "Anterior", and `only` a list that fits on one

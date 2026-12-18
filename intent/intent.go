@@ -8,9 +8,7 @@
 // routes and on the session-free beacon alike.
 //
 // Reading: Metrics answers the analytics page rollup and the home
-// dashboard rollup over a link set in the dashboard timezone. Both
-// entry points own their bucketing, joins, and concurrency, so
-// handlers only resolve access and map the report to props.
+// dashboard rollup over a link set in the dashboard timezone.
 package intent
 
 import (

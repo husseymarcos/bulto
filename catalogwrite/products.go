@@ -44,9 +44,8 @@ type ProductInput struct {
 // TierInput is one packaging tier to store. ID names an existing tier
 // when the caller knows it (the product editor); zero matches an
 // existing tier by label instead, which is how the importer, whose
-// spreadsheets have no IDs, finds its tiers. When a product holds
-// several tiers with the same label, the first by (sort_order, id)
-// matches — see matchTier.
+// spreadsheets have no IDs, finds its tiers. Labels are unique per
+// product: a label another tier holds answers ErrDuplicateTierLabel.
 type TierInput struct {
 	ID           int64
 	Label        string
@@ -56,8 +55,7 @@ type TierInput struct {
 
 // UpsertProduct creates the product with the patch's SKU, or patches the
 // existing one in place so its ID — and every curated link pick pointing
-// at it — survives a re-import. It is the single-row face of the same
-// writeProduct rule Batch.applyRow uses per row.
+// at it — survives a re-import.
 func (w Writer) UpsertProduct(ctx context.Context, in ProductPatch) (models.Product, error) {
 	product, err := scoped[models.Product](w.workspaceID).WhereEq("sku", in.SKU).First(ctx)
 	if err != nil && !db.IsNotFound(err) {
@@ -70,19 +68,6 @@ func (w Writer) UpsertProduct(ctx context.Context, in ProductPatch) (models.Prod
 	return w.writeProduct(ctx, existing, in.CategoryID, in)
 }
 
-// writeProduct applies one ProductPatch to an existing product (nil
-// when the SKU is new) and returns the stored row. Only fields whose
-// stored value would change are written, so an unchanged patch writes
-// nothing at all. categoryID is the effective category (nil leaves an
-// existing product's category alone; a new product starts
-// uncategorized); Batch passes the category ensured from the row's
-// category name, UpsertProduct passes the patch's CategoryID.
-//
-// Writes go straight through db.Table instead of
-// model.Create/model.Update: these models have no hooks and no event
-// listeners, so the model layer only adds reflection, RETURNING scans,
-// and event bookkeeping around the same SQL. An update whose row has
-// vanished still fails with NotFoundError, as model.Update would.
 func (w Writer) writeProduct(ctx context.Context, existing *models.Product, categoryID *int64, patch ProductPatch) (models.Product, error) {
 	if patch.StockStatus != nil && !validStockStatus(*patch.StockStatus) {
 		return models.Product{}, fmt.Errorf("catalogwrite: stock status %q must be in_stock, low_stock or out_of_stock", *patch.StockStatus)
@@ -195,37 +180,53 @@ func (w Writer) SaveProduct(ctx context.Context, product models.Product, in Prod
 // unmatched inputs are created, and tiers nobody claimed are deleted.
 // Every tier is validated before anything is written. The diff is
 // claimed in memory first, so a foreign tier rejects the whole set
-// before any row moves; the writes then run as one update, one
-// insert, and one delete, all inside the caller's transaction.
+// before any row moves. Labels must be unique across the inputs
+// (ErrDuplicateTierLabel). The writes then run as one delete, the
+// updates, and one insert, all inside the caller's transaction.
 func (w Writer) SetTiers(ctx context.Context, product models.Product, inputs []TierInput) ([]models.PackagingTier, error) {
+	labels := make(map[string]bool, len(inputs))
 	for i, in := range inputs {
 		if err := pricingTier(in).Validate(); err != nil {
 			return nil, &Error{Index: i, Kind: err}
 		}
+		if labels[in.Label] {
+			return nil, &Error{Index: i, Kind: ErrDuplicateTierLabel}
+		}
+		labels[in.Label] = true
 	}
 	remaining, err := w.productTiers(ctx, product.ID)
 	if err != nil {
 		return nil, err
 	}
-	byID := make(map[int64]models.PackagingTier, len(remaining))
+	claims, claimed, err := claimTiers(remaining, inputs)
+	if err != nil {
+		return nil, err
+	}
+	var removed []int64
 	for _, tier := range remaining {
-		byID[tier.ID] = tier
+		if !claimed[tier.ID] {
+			removed = append(removed, tier.ID)
+		}
+	}
+	if len(removed) > 0 {
+		// Canonical ID order keeps concurrent workspace writers from
+		// locking tier rows in opposite orders.
+		slices.Sort(removed)
+		if _, err := scoped[models.PackagingTier](w.workspaceID).
+			WhereEq("product_id", product.ID).WhereIn("id", removed).Delete(ctx); err != nil {
+			return nil, err
+		}
 	}
 	now := date.Now(ctx)
 	result := make([]models.PackagingTier, len(inputs))
-	claimed := make(map[int64]bool, len(remaining))
 	var updates []tierChange
 	var creates []int
 	for i, in := range inputs {
-		stored, found := w.claimTier(remaining, byID, claimed, in)
-		if in.ID != 0 && !found {
-			return nil, &Error{Index: i, Kind: ErrTierNotOnProduct}
-		}
-		if !found {
+		if claims[i] == nil {
 			creates = append(creates, i)
 			continue
 		}
-		claimed[stored.ID] = true
+		stored := *claims[i]
 		tier := stored
 		tier.Label, tier.UnitsPerPack, tier.MinPacks = in.Label, in.UnitsPerPack, in.MinPacks
 		tier.SortOrder = int64(i)
@@ -257,21 +258,6 @@ func (w Writer) SetTiers(ctx context.Context, product models.Product, inputs []T
 		}
 		for _, tier := range inserted {
 			result[tier.SortOrder] = tier
-		}
-	}
-	var removed []int64
-	for _, tier := range remaining {
-		if !claimed[tier.ID] {
-			removed = append(removed, tier.ID)
-		}
-	}
-	if len(removed) > 0 {
-		// Canonical ID order keeps concurrent workspace writers from
-		// locking tier rows in opposite orders.
-		slices.Sort(removed)
-		if _, err := scoped[models.PackagingTier](w.workspaceID).
-			WhereEq("product_id", product.ID).WhereIn("id", removed).Delete(ctx); err != nil {
-			return nil, err
 		}
 	}
 	return result, nil
@@ -309,6 +295,20 @@ func (w Writer) updateTiers(ctx context.Context, product models.Product, changes
 		ids = append(ids, change.stored.ID)
 	}
 	slices.Sort(ids)
+	var relabeled []int64
+	for _, change := range changes {
+		if change.input.Label != change.stored.Label {
+			relabeled = append(relabeled, change.stored.ID)
+		}
+	}
+	if len(relabeled) > 0 {
+		if _, err := db.Table("packaging_tiers").
+			WhereEq("workspace_id", w.workspaceID).WhereEq("product_id", product.ID).
+			WhereIn("id", relabeled).
+			Update(ctx, db.Values{"label": db.Raw("char(0) || id")}); err != nil {
+			return err
+		}
+	}
 	_, err := db.Table("packaging_tiers").
 		WhereEq("workspace_id", w.workspaceID).WhereEq("product_id", product.ID).
 		WhereIn("id", ids).
@@ -324,9 +324,7 @@ func (w Writer) updateTiers(ctx context.Context, product models.Product, changes
 
 // UpsertTier stores one tier on a product without disturbing its
 // siblings: a matched tier (by ID, else by label) keeps its ID and sort
-// order, a new one is appended after the last tier. It is the
-// single-row face of the same writeTier rule Batch.applyRow uses per
-// row, with the same deterministic label matching (see matchTier).
+// order, a new one is appended after the last tier.
 func (w Writer) UpsertTier(ctx context.Context, product models.Product, in TierInput) (models.PackagingTier, error) {
 	siblings, err := w.productTiers(ctx, product.ID)
 	if err != nil {
@@ -335,15 +333,16 @@ func (w Writer) UpsertTier(ctx context.Context, product models.Product, in TierI
 	return w.writeTier(ctx, product.ID, siblings, in)
 }
 
-// writeTier validates in, then updates the matched sibling tier (by ID,
-// else the deterministic label match) or appends a new one after the
-// last sibling. An unchanged match writes nothing. siblings are the
-// product's tiers in any order; matching never depends on their order.
 func (w Writer) writeTier(ctx context.Context, productID int64, siblings []models.PackagingTier, in TierInput) (models.PackagingTier, error) {
 	if err := pricingTier(in).Validate(); err != nil {
 		return models.PackagingTier{}, err
 	}
 	if stored, ok := matchTier(siblings, in); ok {
+		if in.Label != stored.Label {
+			if _, taken := matchTier(siblings, TierInput{Label: in.Label}); taken {
+				return models.PackagingTier{}, ErrDuplicateTierLabel
+			}
+		}
 		staged := stored
 		if in.Label != staged.Label || in.UnitsPerPack != staged.UnitsPerPack || in.MinPacks != staged.MinPacks {
 			now := date.Now(ctx)
@@ -381,42 +380,15 @@ func (w Writer) writeTier(ctx context.Context, productID int64, siblings []model
 	return staged, nil
 }
 
-// matchTier finds the stored tier an input refers to: by ID when the
-// input carries one, otherwise by label. Label matching is
-// deterministic when a product holds several tiers with the same label:
-// the first by (sort_order, id) wins, in every writer. There is
-// deliberately no unique (product_id, label) index to make the label
-// unambiguous instead: workspaces may already hold duplicate labels
-// (the product editor allowed creating them), so the index migration
-// would fail or force a lossy merge of the duplicates' prices. First
-// match keeps imports stable (the earliest presentation keeps taking
-// the row's values) without a data migration; SetTiers' claimTier
-// applies the same first-in-stored-order rule to unclaimed tiers.
 func matchTier(siblings []models.PackagingTier, in TierInput) (models.PackagingTier, bool) {
-	if in.ID != 0 {
-		for _, tier := range siblings {
-			if tier.ID == in.ID {
-				return tier, true
-			}
-		}
-		return models.PackagingTier{}, false
-	}
-	var best models.PackagingTier
-	found := false
 	for _, tier := range siblings {
-		if tier.Label != in.Label {
-			continue
-		}
-		if !found || tier.SortOrder < best.SortOrder ||
-			(tier.SortOrder == best.SortOrder && tier.ID < best.ID) {
-			best, found = tier, true
+		if (in.ID != 0 && tier.ID == in.ID) || (in.ID == 0 && tier.Label == in.Label) {
+			return tier, true
 		}
 	}
-	return best, found
+	return models.PackagingTier{}, false
 }
 
-// nextTierSortOrder is one past the largest sibling sort order, or
-// zero for a product's first tier.
 func nextTierSortOrder(siblings []models.PackagingTier) int64 {
 	sortOrder := int64(0)
 	for _, sibling := range siblings {
@@ -427,25 +399,36 @@ func nextTierSortOrder(siblings []models.PackagingTier) int64 {
 	return sortOrder
 }
 
-// claimTier finds the stored tier an input refers to: by ID when the
-// input carries one, otherwise the first unclaimed tier in stored
-// order with the input's label — the same first-by-(sort_order, id)
-// rule matchTier applies, so duplicate labels resolve the same way in
-// every writer. Claiming is recorded by the caller.
-func (w Writer) claimTier(remaining []models.PackagingTier, byID map[int64]models.PackagingTier, claimed map[int64]bool, in TierInput) (models.PackagingTier, bool) {
-	if in.ID != 0 {
-		tier, found := byID[in.ID]
-		if found && !claimed[in.ID] {
-			return tier, true
-		}
-		return models.PackagingTier{}, false
+func claimTiers(remaining []models.PackagingTier, inputs []TierInput) ([]*models.PackagingTier, map[int64]bool, error) {
+	byID := make(map[int64]int, len(remaining))
+	byLabel := make(map[string]int, len(remaining))
+	for i, tier := range remaining {
+		byID[tier.ID] = i
+		byLabel[tier.Label] = i
 	}
-	for _, tier := range remaining {
-		if !claimed[tier.ID] && tier.Label == in.Label {
-			return tier, true
+	claims := make([]*models.PackagingTier, len(inputs))
+	claimed := make(map[int64]bool, len(remaining))
+	for i, in := range inputs {
+		if in.ID == 0 {
+			continue
+		}
+		j, found := byID[in.ID]
+		if !found || claimed[in.ID] {
+			return nil, nil, &Error{Index: i, Kind: ErrTierNotOnProduct}
+		}
+		claims[i] = &remaining[j]
+		claimed[in.ID] = true
+	}
+	for i, in := range inputs {
+		if in.ID != 0 {
+			continue
+		}
+		if j, found := byLabel[in.Label]; found && !claimed[remaining[j].ID] {
+			claims[i] = &remaining[j]
+			claimed[remaining[j].ID] = true
 		}
 	}
-	return models.PackagingTier{}, false
+	return claims, claimed, nil
 }
 
 func (w Writer) productTiers(ctx context.Context, productID int64) ([]models.PackagingTier, error) {

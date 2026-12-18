@@ -30,10 +30,6 @@ const (
 
 var placeBuyer = intent.Buyer{SessionHash: "buyer-session-hash", Unlocked: true}
 
-// placeSetup prices two products on the rep's full link: SKU-1 sells as
-// Unidad at 1000 and as Caja x12 (min 2) at 150 per unit, SKU-2 as
-// Bulto x48 at 120 per unit. The hidden link prices from a list that
-// shows no prices.
 type placeSetup struct {
 	client     *laraveltest.Client
 	workspace  models.Workspace
@@ -346,18 +342,10 @@ func TestPlaceQuotePhoneFallbackOrder(t *testing.T) {
 	})
 }
 
-// TestPlaceQuoteConcurrentWithPriceUpdateReadsConsistentSnapshots places
-// quotes on one link while an admin flips both cart tiers' prices
-// between two pairs inside WithWorkspaceAdminByMemberID transactions.
-// Every quote must observe one whole pair or the other — never one
-// tier at the old price and the other at the new — and no placement
-// may fail or deadlock while the flips run.
 func TestPlaceQuoteConcurrentWithPriceUpdateReadsConsistentSnapshots(t *testing.T) {
 	s := newPlaceSetup(t)
 	admin := s.client.Create(factories.WorkspaceMember.Recycle(s.workspace).State(factories.Admin))
 
-	// Old pair: Unidad 1000, Caja x12 150. New pair: 2000 and 300.
-	// The cart (1 × Unidad, 2 × Caja x12) totals 4600 or 9200 cents.
 	const (
 		placers      = 8
 		placesEach   = 25
@@ -439,9 +427,6 @@ func TestPlaceQuoteConcurrentWithPriceUpdateReadsConsistentSnapshots(t *testing.
 		defer wg.Done()
 		<-start
 		gctx := db.Concurrent(ctx)
-		// Flip both prices as one admin transaction, back and forth,
-		// while the placers run. The small pause lets placements land
-		// between flips.
 		for i := range flips {
 			var err error
 			if i%2 == 0 {
@@ -480,8 +465,6 @@ func TestPlaceQuoteConcurrentWithPriceUpdateReadsConsistentSnapshots(t *testing.
 	}
 	s.client.AssertDatabaseCount("quote_requests", placers*placesEach)
 }
-
-// --- visit resolution, page, PIN, and beacon rules ---
 
 func (s placeSetup) createLink(t *testing.T, token string, mutate func(*models.CatalogLink)) models.CatalogLink {
 	t.Helper()
@@ -567,8 +550,6 @@ func TestPageLockedVisitCarriesNothingAndUnlockedCarriesCatalog(t *testing.T) {
 	if len(page.Categories) != 1 || page.Categories[0].ID != category.ID || page.Categories[0].Name != category.Name {
 		t.Fatalf("categories = %+v, want only the offered product's category", page.Categories)
 	}
-	// The cover is the first offered product's thumbnail that exists:
-	// p1 has no image, so p2's photo wins.
 	if !strings.Contains(page.CoverImage, "products/p2.jpg") {
 		t.Fatalf("cover image = %q, want p2's thumbnail", page.CoverImage)
 	}

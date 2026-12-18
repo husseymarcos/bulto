@@ -11,11 +11,6 @@ import (
 	"app/models"
 )
 
-// The analytics series buckets UTC-stored timestamps into Argentina
-// calendar days (UTC-3): 02:30 UTC is still yesterday locally and
-// 03:30 UTC is already today. Deltas against a pre-seed baseline keep
-// the assertions independent of the setup's own seeded activity. The
-// HTTP shape of the same prop is covered by the analytics page tests.
 func TestAnalyticsSeriesBucketsArgentinaMidnightEdge(t *testing.T) {
 	s := newAnalyticsSetup(t)
 	ctx := s.client.Context()

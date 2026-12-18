@@ -4,15 +4,11 @@
 // projection of "the price of a tier in a list". Everything is scoped
 // to one workspace.
 //
-// Like catalogwrite and sharelinks, a Service never opens a transaction
-// or takes the workspace lock itself: callers run its writes inside
-// the transaction that already serializes workspace writes (admin
-// handlers inside admin.Write, which locks the workspace row and
-// re-checks admin membership). Keeping the lock with the caller keeps
-// the default switch and the other writes in one transaction. Rule
-// failures are sentinel errors (matching with errors.Is); HTTP
-// adapters map them onto form fields. Anything else is infrastructure
-// and passes through as-is.
+// A Service never opens a transaction or takes the workspace lock
+// itself: callers run its writes inside the transaction that already
+// serializes workspace writes. Rule failures are sentinel errors
+// (matching with errors.Is). Anything else is infrastructure and
+// passes through as-is.
 package pricelists
 
 import (
@@ -35,14 +31,8 @@ var (
 	ErrPriceTooLarge  = errors.New("pricelists: price over maximum")
 )
 
-// MaxUnitPriceCents is the one maximum unit price, in minor units, for
-// every entry point that stores a price: the price editor, the
-// onboarding wizard, and catalog imports. It is 10 billion major units
-// (pesos/dollars) per unit — far above any legitimate wholesale price,
-// but a bound that keeps a typo from storing absurd money. The
-// onboarding wizard previously enforced this cap alone while the
-// editor accepted any int64; the stricter wizard cap now applies
-// everywhere a price is written through this package.
+// MaxUnitPriceCents is the maximum unit price, in minor units, for
+// every entry point that stores a price.
 const MaxUnitPriceCents int64 = 1_000_000_000_000
 
 // ParsePrice converts typed major-unit text ("1.234,56") to integer
@@ -72,7 +62,6 @@ func ValidateCents(cents int64) error {
 	return nil
 }
 
-// Input is one create-or-edit payload for a price list.
 type Input struct {
 	Name       string
 	Currency   models.Currency
@@ -99,9 +88,7 @@ func (s Service) scopedItems() *model.Builder[models.PriceListItem] {
 }
 
 // Create stores a new price list. When the input asks for the default,
-// the workspace's previous default is cleared first (the partial
-// unique index allows only one), so the switch lands atomically with
-// the create inside the caller's transaction.
+// the workspace's previous default is cleared first.
 func (s Service) Create(ctx context.Context, in Input) (models.PriceList, error) {
 	if in.IsDefault {
 		if err := s.clearDefaults(ctx, 0); err != nil {
@@ -120,8 +107,7 @@ func (s Service) Create(ctx context.Context, in Input) (models.PriceList, error)
 
 // Update rewrites one of this workspace's price lists in place. The
 // currency may change only while the list holds no prices
-// (ErrCurrencyLocked): stored cents would otherwise silently change
-// meaning. Asking for the default clears the previous default first,
+// (ErrCurrencyLocked). Asking for the default clears the previous default first,
 // as in Create.
 func (s Service) Update(ctx context.Context, list models.PriceList, in Input) (models.PriceList, error) {
 	if list.WorkspaceID != s.workspaceID {
@@ -151,8 +137,7 @@ func (s Service) Update(ctx context.Context, list models.PriceList, in Input) (m
 }
 
 // Delete removes one of this workspace's price lists, refusing while a
-// catalog link uses it (ErrInUse): buyers of that link would lose
-// their prices. Its price items go with it.
+// catalog link uses it (ErrInUse). Its price items go with it.
 func (s Service) Delete(ctx context.Context, list models.PriceList) error {
 	if list.WorkspaceID != s.workspaceID {
 		return ErrListNotFound
@@ -168,8 +153,6 @@ func (s Service) Delete(ctx context.Context, list models.PriceList) error {
 	return model.Delete(ctx, &list)
 }
 
-// clearDefaults unsets is_default on every list in this workspace
-// except exceptID (zero clears all, for a create).
 func (s Service) clearDefaults(ctx context.Context, exceptID int64) error {
 	_, err := s.scoped().WhereEq("is_default", true).WhereNe("id", exceptID).
 		Update(ctx, db.Values{"is_default": false})

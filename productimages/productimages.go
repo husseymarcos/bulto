@@ -4,8 +4,7 @@
 // public URLs buyers and editors see. Everything is scoped to one
 // workspace.
 //
-// Callers never handle the after-commit protocol themselves. Attach
-// participates in the caller's transaction (its own writes run in a
+// Attach participates in the caller's transaction (its own writes run in a
 // savepoint when one is already open): the photo row is recorded
 // inside the transaction, and the uploaded bytes are read up front but
 // written to disk and the optimize job dispatched only once the
@@ -19,8 +18,7 @@
 // Remove and RemoveProduct are the mirror image: rows are deleted
 // inside the caller's transaction, and the files are purged from an
 // AfterCommit callback, so a rollback keeps both the rows and their
-// files. File deletion is best-effort, as a missing file must not fail
-// an otherwise committed removal.
+// files. File deletion is best-effort.
 package productimages
 
 import (
@@ -42,19 +40,14 @@ import (
 )
 
 // Upload is the part of web.Upload that Attach needs: a readable temp
-// file and its detected extension. *web.Upload satisfies it; tests
-// substitute a fake backed by an OS pipe.
+// file and its detected extension. *web.Upload satisfies it.
 type Upload interface {
 	Open() (*os.File, error)
 	Extension() string
 }
 
-// compile-time check that the framework upload fits the seam.
 var _ Upload = (*web.Upload)(nil)
 
-// maxUploadBytes bounds how much of an upload Attach buffers in memory
-// while waiting for the commit. Handlers validate a tighter 10MB cap;
-// this is the module-level guard.
 const maxUploadBytes = 32 << 20
 
 // Service is the photo lifecycle for one workspace. The zero value is
@@ -175,10 +168,7 @@ func (s Service) Remove(ctx context.Context, image models.ProductImage) error {
 }
 
 // RemoveProduct deletes a product inside the caller's transaction and
-// purges its photos' files once that transaction commits. The photo
-// rows themselves cascade away with the product, so they are
-// snapshotted here, inside the transaction, as the input to the
-// post-commit purge.
+// purges its photos' files once that transaction commits.
 func (s Service) RemoveProduct(ctx context.Context, product models.Product) error {
 	images, err := s.Images(ctx, product.ID)
 	if err != nil {
@@ -193,11 +183,6 @@ func (s Service) RemoveProduct(ctx context.Context, product models.Product) erro
 	})
 }
 
-// deleteFiles best-effort removes every stored file of the given
-// photos: the original, the recorded thumbnail, and the WebP variant
-// the optimize job derives from the original's directory (including a
-// thumbnail it wrote before recording thumb_path). Rows from another
-// workspace are skipped.
 func (s Service) deleteFiles(ctx context.Context, images []models.ProductImage) {
 	disk := storage.Use("public")
 	seen := make(map[string]bool)
@@ -213,9 +198,6 @@ func (s Service) deleteFiles(ctx context.Context, images []models.ProductImage) 
 			continue
 		}
 		remove(image.StoragePath)
-		if image.ThumbPath != nil {
-			remove(*image.ThumbPath)
-		}
 		remove(ThumbPath(image))
 	}
 }

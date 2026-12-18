@@ -361,10 +361,6 @@ func TestAnalyticsReportCountsSessionsAndBreakdowns(t *testing.T) {
 	if len(report.ByRep) != 1 || report.ByRep[0].MemberID != s.rep.ID || report.ByRep[0].Opens != 2 || report.ByRep[0].Quotes != 2 {
 		t.Fatalf("by_rep = %+v, want only the rep with 2 opens and 2 quotes", report.ByRep)
 	}
-	// Products count once per quote: the first product is quoted twice
-	// (its duplicate line in one snapshot counts once), the second once,
-	// and the unviewed third product's quote still lands in the totals
-	// above without inventing a top-products row.
 	if len(report.TopProducts) != 2 {
 		t.Fatalf("top products rows = %d, want the 2 viewed products", len(report.TopProducts))
 	}

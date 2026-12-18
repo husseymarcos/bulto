@@ -24,9 +24,6 @@ type memberForm struct {
 	Active         *bool       `json:"active"`
 }
 
-// whatsappRule reports an invalid number alongside the form's other
-// field errors; memberWhatsapp then stores the canonical form. Blank
-// stays valid: the field is optional.
 var whatsappRule = rule.Func(func(_ context.Context, field validation.Field) error {
 	if strings.TrimSpace(field.String()) == "" {
 		return nil
@@ -48,9 +45,6 @@ func (f *memberForm) Rules() validation.Rules {
 	)
 }
 
-// memberWhatsapp stores the canonical digits of the optional WhatsApp
-// number, so every saved number can build a wa.me link at quote time;
-// blank means no number.
 func memberWhatsapp(raw *string) (*string, error) {
 	if raw == nil || strings.TrimSpace(*raw) == "" {
 		return nil, nil

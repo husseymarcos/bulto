@@ -91,8 +91,6 @@ func TestParseDigits(t *testing.T) {
 			if err != nil || got != tt.want {
 				t.Fatalf("got %q, %v; want %q", got, err, tt.want)
 			}
-			// A normalized number must always satisfy WhatsAppURL, so a
-			// saved number can never be skipped at quote time.
 			if _, err := WhatsAppURL(got, ""); err != nil {
 				t.Errorf("normalized %q does not build a WhatsAppURL: %v", got, err)
 			}
@@ -167,6 +165,23 @@ func TestParseForms(t *testing.T) {
 	}
 	if prov.Local() != "221 555 1234" || prov.Display() != "+54 9 221 555 1234" {
 		t.Errorf("provincial Local/Display = %q / %q", prov.Local(), prov.Display())
+	}
+
+	for raw, want := range map[string]string{
+		"351 456 7890": "351 456 7890",
+		"2966 12 3456": "2966 12 3456",
+		"2954 41 2345": "2954 41 2345",
+		"3838 45 6789": "3838 45 6789",
+		"383 345 6789": "383 345 6789",
+		"223 456 7890": "223 456 7890",
+	} {
+		got, err := Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Local() != want {
+			t.Errorf("Parse(%q).Local() = %q, want %q", raw, got.Local(), want)
+		}
 	}
 
 	foreign, err := Parse("+1 (555) 123-4567")

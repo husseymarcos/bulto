@@ -30,11 +30,7 @@ func (f *eventForm) Rules() validation.Rules {
 }
 
 // RecordEvent is the lightweight buyer-intent beacon for public catalog
-// links. Events are deduplicated per buyer session hash: the same session
-// opening the same link, viewing or adding the same product, or repeating
-// the same search records one row. quote_submit is recorded server-side
-// when a quote is stored (see buyervisit.PlaceQuote), so a beacon
-// quote_submit is rejected rather than counted from an unverified claim.
+// links.
 func RecordEvent(r *web.Request) *web.Response {
 	visit, err := buyervisit.Resolve(r, r.PathValue("token"))
 	if err != nil {
@@ -45,10 +41,10 @@ func RecordEvent(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	err = visit.RecordEvent(r, buyervisit.EventInput{
-		Type:         models.EventType(form.EventType),
-		ProductID:    form.ProductID,
-		Query:        form.Query,
-		SessionToken: form.SessionHash,
+		Type:                 models.EventType(form.EventType),
+		ProductID:            form.ProductID,
+		Query:                form.Query,
+		FallbackSessionToken: form.SessionHash,
 	})
 	if err != nil {
 		switch {

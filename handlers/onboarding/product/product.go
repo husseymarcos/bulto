@@ -22,11 +22,6 @@ import (
 	"app/sharelinks"
 )
 
-// productForm is the wizard's one product, sold by the unit and optionally
-// by the box and the bulk pack. Prices arrive as major-unit text as typed
-// ("1.234,56") and are parsed to integer cents solely by
-// pricelists.ParsePrice, matching handlers/pricelists/prices. Empty or
-// absent optional prices mean the tier was not asked for.
 type productForm struct {
 	Name      string `json:"name"`
 	SKU       string `json:"sku"`
@@ -47,10 +42,6 @@ func (f *productForm) Rules() validation.Rules {
 	)
 }
 
-// wizardPrice parses one typed major-unit price to cents through the
-// price-list module, which owns the shared parser and maximum. It
-// reports present=false for blank text so optional tiers can tell
-// "not asked for" apart from an asked-for price.
 func wizardPrice(text string) (cents int64, present bool, err error) {
 	return pricelists.ParsePrice(text)
 }

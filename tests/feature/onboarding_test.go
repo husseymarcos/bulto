@@ -120,7 +120,6 @@ func TestGoingBackInTheWizardEditsWhatItMade(t *testing.T) {
 			"name": workspace.Name, "whatsapp": typed, "default_currency": "USD",
 		}).AssertRedirect("/bienvenida/producto")
 		client.AssertDatabaseHas("workspaces", db.Values{"id": workspace.ID, "whatsapp_default": "5491155550142"})
-		// The page gets the national form from the server, no TS inverse rule.
 		client.Get("/bienvenida/empresa").AssertInertia("Onboarding/Company").
 			AssertProp("whatsapp_local", "11 5555 0142")
 	}

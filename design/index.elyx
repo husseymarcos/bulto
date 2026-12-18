@@ -13,7 +13,6 @@ import "design/components/badge.elyx" as badges
 import "design/blocks/dialog.elyx" as dialogs
 import "design/blocks/panel.elyx" as panels
 
-// Overview helper: a color or radius swatch with its name and value.
 swatch = frame {
   doc: "Overview helper: a color or radius swatch. Not part of the system.",
   left: 2860px,
@@ -47,7 +46,6 @@ swatch = frame {
   }
 }
 
-// Overview helper: one spacing step drawn as a bar.
 ruler = frame {
   doc: "Overview helper: one spacing step. Not part of the system.",
   left: 2860px,
@@ -72,7 +70,6 @@ ruler = frame {
   }
 }
 
-// Overview of Bulto's design system: foundations, controls and blocks, in the dark theme (the base).
 overview = frame {
   doc: "Foundations and components in the dark theme, the project's base (baseAppearance: dark).",
   left: 0px,

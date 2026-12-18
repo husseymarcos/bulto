@@ -3,8 +3,11 @@ package pricelists_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
+	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
 
@@ -216,6 +219,84 @@ func TestPricesProjectsOnlyRequestedTiersOfTheList(t *testing.T) {
 	foreign, err := s.svc.Prices(s.ctx(), 999_999, []int64{unidad.ID})
 	if err != nil || len(foreign) != 0 {
 		t.Fatalf("foreign list = %v, err %v, want empty map", foreign, err)
+	}
+}
+
+// TestPricesBulkResolutionBeyondScanThreshold covers the bulk path
+// Prices takes for requests over a thousand tiers (scan the list and
+// filter in Go instead of binding one parameter per tier): it must
+// return exactly the requested tiers priced in the asked-for list.
+func TestPricesBulkResolutionBeyondScanThreshold(t *testing.T) {
+	s := newListSetup(t)
+	list := s.create(t, pricelists.Input{Name: "Mayorista", Currency: models.ARS, ShowPrices: true, IsDefault: true})
+	otherList := s.create(t, pricelists.Input{Name: "Minorista", Currency: models.ARS, ShowPrices: true})
+	product := s.product(t, "SKU-BULK-1")
+
+	const tierCount = 1100 // past the scan threshold in prices.go
+	insert := func(table, columns, row string, args func(i int) []any) {
+		t.Helper()
+		for start := 1; start <= tierCount; start += 400 {
+			end := min(start+399, tierCount)
+			var sb strings.Builder
+			fmt.Fprintf(&sb, "INSERT INTO %s (%s) VALUES ", table, columns)
+			flat := []any{}
+			for i := start; i <= end; i++ {
+				if i > start {
+					sb.WriteString(",")
+				}
+				sb.WriteString(row)
+				flat = append(flat, args(i)...)
+			}
+			if _, err := db.Exec(s.ctx(), sb.String(), flat...); err != nil {
+				t.Fatalf("insert into %s: %v", table, err)
+			}
+		}
+	}
+	insert("packaging_tiers",
+		"id, workspace_id, product_id, label, units_per_pack, min_packs, sort_order, created_at, updated_at",
+		"(?,?,?,?,?,1,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+		func(i int) []any { return []any{int64(i), s.workspace.ID, product.ID, fmt.Sprintf("Pack %d", i), int64(1), int64(i)} })
+	insert("price_list_items",
+		"id, workspace_id, price_list_id, packaging_tier_id, unit_price_cents, created_at, updated_at",
+		"(?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+		func(i int) []any { return []any{int64(i), s.workspace.ID, list.ID, int64(i), int64(1000 + i)} })
+	// The other list prices only the first ten tiers.
+	if _, err := db.Exec(s.ctx(),
+		"INSERT INTO price_list_items (id, workspace_id, price_list_id, packaging_tier_id, unit_price_cents, created_at, updated_at) "+
+			"SELECT id + 100000, workspace_id, ?, packaging_tier_id, unit_price_cents + 5, created_at, updated_at "+
+			"FROM price_list_items WHERE packaging_tier_id <= 10",
+		otherList.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	tierIDs := make([]int64, 0, tierCount+1)
+	for i := 1; i <= tierCount; i++ {
+		tierIDs = append(tierIDs, int64(i))
+	}
+	tierIDs = append(tierIDs, 999_999) // requested but unpriced anywhere
+
+	prices, err := s.svc.Prices(s.ctx(), list.ID, tierIDs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prices) != tierCount {
+		t.Fatalf("bulk prices = %d entries, want %d", len(prices), tierCount)
+	}
+	if prices[1] != 1001 || prices[int64(tierCount)] != 1000+tierCount {
+		t.Fatalf("bulk prices endpoints = %d, %d, want 1001, %d",
+			prices[1], prices[int64(tierCount)], 1000+tierCount)
+	}
+	if _, ok := prices[999_999]; ok {
+		t.Fatalf("bulk prices contains the unpriced tier: %v", prices[999_999])
+	}
+
+	other, err := s.svc.Prices(s.ctx(), otherList.ID, tierIDs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(other) != 10 || other[10] != 1015 {
+		t.Fatalf("other list bulk prices = %d entries (tier 10 = %d), want 10 entries at +5",
+			len(other), other[10])
 	}
 }
 

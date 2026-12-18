@@ -170,6 +170,60 @@ func TestProductsFullLinkShowsActiveProductsWithPricedTiersOnly(t *testing.T) {
 	}
 }
 
+// Products loads tiers and prices in workspace scans grouped in Go, so
+// a product with no tiers, and one whose only tier has no price on a
+// shown list, must still be listed — with an empty, non-nil tier list.
+func TestProductsTierlessAndUnpricedProductsListedWithEmptyTiers(t *testing.T) {
+	s := newOfferSetup(t)
+	ctx := s.client.Context()
+	bare := s.client.Create(factories.Product.Recycle(s.workspace), func(p *models.Product) {
+		p.SKU = "SKU-BARE"
+		p.Name = "Sin tiers"
+	})
+	unpricedOnly := s.client.Create(factories.Product.Recycle(s.workspace), func(p *models.Product) {
+		p.SKU = "SKU-UNPRICED"
+		p.Name = "Sin precio"
+	})
+	s.client.Create(factories.PackagingTier.Recycle(s.workspace).
+		For("product", unpricedOnly).State(factories.Units("Unidad", 1, 1)))
+
+	products, err := offers.New(s.full, s.shown).Products(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []models.Product{bare, unpricedOnly} {
+		found := false
+		for _, product := range products {
+			if product.ID == want.ID {
+				found = true
+				if product.Tiers == nil || len(product.Tiers) != 0 {
+					t.Fatalf("product %s tiers = %v, want empty non-nil list", want.SKU, product.Tiers)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("product %s missing from %+v", want.SKU, productIDs(products))
+		}
+	}
+}
+
+// A curated pick naming an inactive product is dropped, exactly as the
+// active filter dropped it before the page scan joined picks directly.
+func TestProductsCuratedLinkDropsInactivePicks(t *testing.T) {
+	s := newOfferSetup(t)
+	ctx := s.client.Context()
+	if err := model.Create(ctx, &models.CatalogLinkProduct{
+		WorkspaceID: s.workspace.ID, CatalogLinkID: s.curated.ID, ProductID: s.inactive.ID, SortOrder: 9,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	products, err := offers.New(s.curated, s.shown).Products(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	equalIDs(t, productIDs(products), s.p2.ID, s.p1.ID)
+}
+
 func TestProductsCuratedLinkKeepsPickOrder(t *testing.T) {
 	s := newOfferSetup(t)
 	products, err := offers.New(s.curated, s.shown).Products(s.client.Context())

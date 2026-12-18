@@ -1,0 +1,143 @@
+use "design/fonts/Geist-Medium.ttf"
+
+import "design/components/typography.elyx" as typo
+import "design/tokens/colors.elyx" as color
+import "design/components/glyph.elyx" as glyphs
+import "design/tokens/sizes.elyx" as sizes
+
+// Secondary button with a top highlight, the default style. The glyph is hidden: show it with display: .visible.
+@variants(primary, ghost, danger, small, disabled)
+export button = frame {
+  left: 0px,
+  top: 0px,
+  height: sizes.heights.control,
+  layout: {
+    stack: {justify-content: .center, align-items: .center, item-gap: 6px}
+  },
+  fill: {
+    linear-gradient: {
+      angle: 180deg,
+      stops: [
+        stop(0%, color.colors.surface-raised),
+        stop(100%, color.colors.surface-raised-end)
+      ]
+    }
+  },
+  border: color.colors.border,
+  shadow: [
+    {
+      inner-shadow: {
+        color: color.colors.highlight,
+        offset: point(0px, 1px),
+        blur-radius: 0px
+      }
+    },
+    {
+      drop-shadow: {
+        color: color.colors.shadow,
+        offset: point(0px, 1px),
+        blur-radius: 2px
+      }
+    }
+  ],
+  corner-radius: sizes.radii.medium,
+  padding: [0px, 14px],
+  children: [glyph, label],
+
+  glyph = asset : glyphs.glyph {
+    left: 0px,
+    top: 0px,
+    display: .none
+  }
+
+  label = text : typo.body {
+    left: 0px,
+    top: 0px,
+    contents: "Button",
+    font-style: "Medium"
+  }
+}
+
+// Main action: one per view.
+export primary = frame : button {
+  left: 120px,
+  top: 0px,
+  border[0].color: color.colors.shadow,
+  fill[0].linear-gradient.stops[0].color: color.colors.primary,
+  fill[0].linear-gradient.stops[1].color: color.colors.primary-end,
+
+  label {
+    fill[0].color: color.colors.on-primary,
+    contents: "Save"
+  }
+
+  glyph {
+    fill[0].color: color.colors.on-primary
+  }
+}
+
+// Tertiary action with no surface, for toolbars and dialogs.
+export ghost = frame : button {
+  left: 240px,
+  top: 0px,
+  border[0]: .nil,
+  fill[0]: .nil,
+  shadow[0]: .nil,
+  shadow[1]: .nil,
+
+  label {
+    fill[0].color: color.colors.text-secondary,
+    contents: "Cancel"
+  }
+
+  glyph {
+    fill[0].color: color.colors.text-secondary
+  }
+}
+
+// Destructive action.
+export danger = frame : button {
+  left: 360px,
+  top: 0px,
+  border[0].color: color.colors.danger-soft,
+  fill[0].color: color.colors.danger-soft,
+  shadow[0]: .nil,
+  shadow[1]: .nil,
+
+  label {
+    fill[0].color: color.colors.danger-text,
+    contents: "Delete"
+  }
+
+  glyph {
+    fill[0].color: color.colors.danger-text
+  }
+}
+
+// Small size for tables, rows and dense toolbars.
+export small = frame : button {
+  left: 480px,
+  top: 0px,
+  height: sizes.heights.control-small,
+  corner-radius: sizes.radii.small,
+  padding-top: 0px,
+  padding-left: 10px,
+  padding-bottom: 0px,
+  padding-right: 10px,
+
+  label {
+    contents: "Edit",
+    font-size: 13
+  }
+}
+
+// Disabled state: the same button, dimmed.
+export disabled = frame : button {
+  left: 600px,
+  top: 0px,
+  opacity: 0.45,
+
+  label {
+    contents: "Unavailable"
+  }
+}

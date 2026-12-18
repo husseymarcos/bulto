@@ -1,0 +1,18 @@
+{
+    "baseAppearance": "dark",
+    "files": {
+        "include": [".", "resources/js/elyx/tailwind.css"]
+    },
+    "assets": {
+        "include": ["design/images", "resources/images", "public"]
+    },
+    "fonts": {
+        "include": ["design/fonts"]
+    },
+    "code": {
+        "include": ["resources/js/components"]
+    },
+    "git": {
+        "flow": "relaxed"
+    }
+}

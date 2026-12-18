@@ -1,0 +1,159 @@
+import "design/components/typography.elyx" as typo
+import "design/tokens/colors.elyx" as color
+import "design/components/glyph.elyx" as glyphs
+import "design/tokens/sizes.elyx" as sizes
+import "design/components/label.elyx" as labels
+
+// Text field: label, sunken input and hint. When empty, it shows the placeholder.
+@variants(focused, withError, disabled, searchField)
+export field = frame {
+  left: 0px,
+  top: 0px,
+  width: 280px,
+  layout: {stack: {direction: .column, item-gap: 6px}},
+  children: [label, input, hint],
+
+  label = frame : labels.label {
+    left: 0px,
+    top: 0px
+  }
+
+  input = frame {
+    width: 100%,
+    height: sizes.heights.control,
+    layout: {stack: {align-items: .center, item-gap: 8px}},
+    fill: color.colors.sunken,
+    border: color.colors.border,
+    shadow: {
+      inner-shadow: {
+        color: color.colors.shadow,
+        offset: point(0px, 1px),
+        blur-radius: 2px
+      }
+    },
+    corner-radius: sizes.radii.medium,
+    padding: [0px, 12px],
+    children: [glyph, inputText],
+
+    glyph = asset : glyphs.glyph {
+      left: 0px,
+      top: 0px,
+      display: .none,
+      fill[0].color: color.colors.text-muted
+    }
+
+    inputText = text : typo.body {
+      left: 0px,
+      top: 0px,
+      contents: "E.g. Ríos Wholesale",
+      fill[0].color: color.colors.text-disabled
+    }
+  }
+
+  hint = text : typo.caption {
+    left: 0px,
+    top: 0px,
+    width: 100%,
+    contents: "Shown in the catalog header."
+  }
+}
+
+// Focused: accent border and ring, with a typed value.
+export focused = frame : field {
+  left: 320px,
+  top: 0px,
+
+  input {
+    shadow[0].drop-shadow.color: color.colors.accent-soft,
+    shadow[0].inner-shadow.color: color.colors.accent-soft,
+    border[0].color: color.colors.accent,
+
+    inputText {
+      fill[0].color: color.colors.text,
+      contents: "Ríos Wholesale"
+    }
+
+    shadow[0].drop-shadow.offset: [0px, 0px],
+    shadow[0].drop-shadow.blur-radius: 0px,
+    shadow[0].drop-shadow.spread: 3px
+  }
+}
+
+// With error: red border, and the hint explains the problem.
+export withError = frame : field {
+  left: 640px,
+  top: 0px,
+
+  hint {
+    fill[0].color: color.colors.danger-text,
+    contents: "A product with this SKU already exists."
+  }
+
+  input {
+    border[0].color: color.colors.danger,
+
+    inputText {
+      fill[0].color: color.colors.text,
+      contents: "YER-PLA-1K"
+    }
+  }
+
+  label {
+    labelText {
+      contents: "SKU"
+    }
+  }
+}
+
+// Disabled: can't be edited.
+export disabled = frame : field {
+  left: 960px,
+  top: 0px,
+  opacity: 0.5,
+
+  input {
+    fill[0].color: color.colors.surface,
+    shadow[0]: .nil,
+
+    inputText {
+      fill[0].color: color.colors.text-muted,
+      contents: "ARS · Argentine peso"
+    }
+  }
+
+  hint {
+    contents: "Set when the workspace is created."
+  }
+
+  label {
+    labelText {
+      contents: "Currency"
+    }
+  }
+}
+
+// Search field: the same field, with no label or hint and a magnifier glyph.
+export searchField = frame : field {
+  left: 0px,
+  top: 120px,
+
+  hint {
+    display: .none
+  }
+
+  input {
+    inputText {
+      contents: "Search by name or SKU…"
+    }
+
+    @with-variant(glyphs.search)
+    glyph {
+      left: 0px,
+      display: .visible
+    }
+  }
+
+  label {
+    display: .none
+  }
+}

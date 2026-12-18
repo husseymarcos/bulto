@@ -1,0 +1,1727 @@
+use "design/fonts/Geist-Medium.ttf"
+use "design/fonts/GeistMono-Regular.ttf"
+
+import "design/components/typography.elyx" as typo
+import "design/tokens/colors.elyx" as color
+import "design/components/glyph.elyx" as glyphs
+import "design/components/button.elyx" as buttons
+import "design/tokens/sizes.elyx" as sizes
+import "design/components/label.elyx" as labels
+import "design/components/field.elyx" as fields
+import "design/components/toggle.elyx" as toggles
+import "design/components/badge.elyx" as badges
+import "design/blocks/dialog.elyx" as dialogs
+import "design/blocks/panel.elyx" as panels
+
+// Overview helper: a color or radius swatch with its name and value.
+swatch = frame {
+  doc: "Overview helper: a color or radius swatch. Not part of the system.",
+  left: 2860px,
+  top: 0px,
+  width: 120px,
+  layout: {stack: {direction: .column, item-gap: 6px}},
+  children: [chip, nameLabel, valueLabel],
+
+  chip = frame {
+    width: 100%,
+    height: 56px,
+    fill: color.palette.neutral-500,
+    border: color.colors.border,
+    corner-radius: sizes.radii.medium
+  }
+
+  nameLabel = text : typo.caption {
+    left: 0px,
+    top: 0px,
+    contents: "neutral-500",
+    font-style: "Medium",
+    fill[0].color: color.colors.text-secondary
+  }
+
+  valueLabel = text : typo.caption {
+    left: 0px,
+    top: 0px,
+    contents: "#737373",
+    font-size: 11,
+    font-family: "Geist Mono"
+  }
+}
+
+// Overview helper: one spacing step drawn as a bar.
+ruler = frame {
+  doc: "Overview helper: one spacing step. Not part of the system.",
+  left: 2860px,
+  top: 160px,
+  layout: {stack: {align-items: .center, item-gap: sizes.spacing.x4}},
+  children: [nameLabel, bar],
+
+  nameLabel = text : typo.caption {
+    left: 0px,
+    top: 0px,
+    width: 96px,
+    contents: "x4 · 16px",
+    font-size: 11,
+    font-family: "Geist Mono"
+  }
+
+  bar = frame {
+    width: sizes.spacing.x4,
+    height: 12px,
+    fill: color.colors.accent,
+    corner-radius: 3px
+  }
+}
+
+// Overview of Bulto's design system: foundations, controls and blocks, in the dark theme (the base).
+overview = frame {
+  doc: "Foundations and components in the dark theme, the project's base (baseAppearance: dark).",
+  left: 0px,
+  top: 0px,
+  width: 1200px,
+  layout: {stack: {direction: .column, item-gap: 64px}},
+  fill: color.colors.background,
+  corner-radius: 16px,
+  padding: [56px, 48px, 64px],
+  children: [cover, colors, typography, measurements, controls, blocks],
+
+  cover = frame {
+    width: 100%,
+    layout: {stack: {direction: .column, item-gap: sizes.spacing.x2}},
+    children: [brand, systemName, subtitle],
+
+    brand = text : typo.caption {
+      left: 0px,
+      top: 0px,
+      contents: "BULTO · DESIGN SYSTEM",
+      font-style: "Medium",
+      letter-spacing: 8%,
+      fill[0].color: color.colors.accent
+    }
+
+    systemName = text : typo.title {
+      left: 0px,
+      top: 0px,
+      contents: "Foundations and components",
+      font-size: 32
+    }
+
+    subtitle = text : typo.body {
+      left: 0px,
+      top: 0px,
+      width: 640px,
+      contents: "Neutrals with a single emerald accent and red only for destructive actions, surfaces with a slight top highlight, and Geist across the interface. Dark first; every token has a light value.",
+      fill[0].color: color.colors.text-muted
+    }
+  }
+
+  colors = frame {
+    width: 100%,
+    layout: {stack: {direction: .column, item-gap: sizes.spacing.x6}},
+    children: [colorsHeader, neutralPalette, accentPalette, rolesTitle, roles],
+
+    colorsHeader = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: sizes.spacing.x1}},
+      children: [colorsTitle, colorsSubtitle],
+
+      colorsTitle = text : typo.heading {
+        left: 0px,
+        top: 0px,
+        contents: "Color"
+      }
+
+      colorsSubtitle = text : typo.small {
+        left: 0px,
+        top: 0px,
+        contents: "The raw palette (tokens/colors.elyx · palette) builds the roles. Components use roles only."
+      }
+    }
+
+    neutralPalette = frame {
+      width: 100%,
+      layout: {stack: {item-gap: 12px}},
+      children: [
+        white,
+        n100,
+        n200,
+        n300,
+        n400,
+        n500,
+        n600,
+        n700,
+        n800,
+        n900,
+        n950
+      ],
+
+      white = frame : swatch {
+        left: 0px,
+        top: 0px,
+        width: 88px,
+
+        chip {
+          fill[0].color: color.palette.white
+        }
+
+        valueLabel {
+          contents: "#FFFFFF"
+        }
+
+        nameLabel {
+          contents: "white"
+        }
+      }
+
+      n100 = frame : swatch {
+        left: 0px,
+        top: 0px,
+        width: 88px,
+
+        chip {
+          fill[0].color: color.palette.neutral-100
+        }
+
+        valueLabel {
+          contents: "#F5F5F5"
+        }
+
+        nameLabel {
+          contents: "neutral-100"
+        }
+      }
+
+      n200 = frame : swatch {
+        left: 0px,
+        top: 0px,
+        width: 88px,
+
+        chip {
+          fill[0].color: color.palette.neutral-200
+        }
+
+        valueLabel {
+          contents: "#E5E5E5"
+        }
+
+        nameLabel {
+          contents: "neutral-200"
+        }
+      }
+
+      n300 = frame : swatch {
+        left: 0px,
+        top: 0px,
+        width: 88px,
+
+        chip {
+          fill[0].color: color.palette.neutral-300
+        }
+
+        valueLabel {
+          contents: "#D4D4D4"
+        }
+
+        nameLabel {
+          contents: "neutral-300"
+        }
+      }
+
+      n400 = frame : swatch {
+        left: 0px,
+        top: 0px,
+        width: 88px,
+
+        chip {
+          fill[0].color: color.palette.neutral-400
+        }
+
+        valueLabel {
+          contents: "#A3A3A3"
+        }
+
+        nameLabel {
+          contents: "neutral-400"
+        }
+      }
+
+      n500 = frame : swatch {
+        left: 0px,
+        top: 0px,
+        width: 88px
+      }
+
+      n600 = frame : swatch {
+        left: 0px,
+        top: 0px,
+        width: 88px,
+
+        chip {
+          fill[0].color: color.palette.neutral-600
+        }
+
+        valueLabel {
+          contents: "#525252"
+        }
+
+        nameLabel {
+          contents: "neutral-600"
+        }
+      }
+
+      n700 = frame : swatch {
+        left: 0px,
+        top: 0px,
+        width: 88px,
+
+        chip {
+          fill[0].color: color.palette.neutral-700
+        }
+
+        valueLabel {
+          contents: "#404040"
+        }
+
+        nameLabel {
+          contents: "neutral-700"
+        }
+      }
+
+      n800 = frame : swatch {
+        left: 0px,
+        top: 0px,
+        width: 88px,
+
+        chip {
+          fill[0].color: color.palette.neutral-800
+        }
+
+        valueLabel {
+          contents: "#262626"
+        }
+
+        nameLabel {
+          contents: "neutral-800"
+        }
+      }
+
+      n900 = frame : swatch {
+        left: 0px,
+        top: 0px,
+        width: 88px,
+
+        chip {
+          fill[0].color: color.palette.neutral-900
+        }
+
+        valueLabel {
+          contents: "#171717"
+        }
+
+        nameLabel {
+          contents: "neutral-900"
+        }
+      }
+
+      n950 = frame : swatch {
+        left: 0px,
+        top: 0px,
+        width: 88px,
+
+        chip {
+          fill[0].color: color.palette.neutral-950
+        }
+
+        valueLabel {
+          contents: "#0A0A0A"
+        }
+
+        nameLabel {
+          contents: "neutral-950"
+        }
+      }
+    }
+
+    accentPalette = frame {
+      width: 100%,
+      layout: {stack: {item-gap: 12px}},
+      children: [e300, e400, e500, e700, e950, r300, r400, r700],
+
+      e300 = frame : swatch {
+        left: 0px,
+        top: 0px,
+        width: 88px,
+
+        chip {
+          fill[0].color: color.palette.emerald-300
+        }
+
+        valueLabel {
+          contents: "#6EE7B7"
+        }
+
+        nameLabel {
+          contents: "emerald-300"
+        }
+      }
+
+      e400 = frame : swatch {
+        left: 0px,
+        top: 0px,
+        width: 88px,
+
+        chip {
+          fill[0].color: color.palette.emerald-400
+        }
+
+        valueLabel {
+          contents: "#34D399"
+        }
+
+        nameLabel {
+          contents: "emerald-400"
+        }
+      }
+
+      e500 = frame : swatch {
+        left: 0px,
+        top: 0px,
+        width: 88px,
+
+        chip {
+          fill[0].color: color.palette.emerald-500
+        }
+
+        valueLabel {
+          contents: "#10B981"
+        }
+
+        nameLabel {
+          contents: "emerald-500"
+        }
+      }
+
+      e700 = frame : swatch {
+        left: 0px,
+        top: 0px,
+        width: 88px,
+
+        chip {
+          fill[0].color: color.palette.emerald-700
+        }
+
+        valueLabel {
+          contents: "#047857"
+        }
+
+        nameLabel {
+          contents: "emerald-700"
+        }
+      }
+
+      e950 = frame : swatch {
+        left: 0px,
+        top: 0px,
+        width: 88px,
+
+        chip {
+          fill[0].color: color.palette.emerald-950
+        }
+
+        valueLabel {
+          contents: "#022C22"
+        }
+
+        nameLabel {
+          contents: "emerald-950"
+        }
+      }
+
+      r300 = frame : swatch {
+        left: 0px,
+        top: 0px,
+        width: 88px,
+
+        chip {
+          fill[0].color: color.palette.red-300
+        }
+
+        valueLabel {
+          contents: "#FCA5A5"
+        }
+
+        nameLabel {
+          contents: "red-300"
+        }
+      }
+
+      r400 = frame : swatch {
+        left: 0px,
+        top: 0px,
+        width: 88px,
+
+        chip {
+          fill[0].color: color.palette.red-400
+        }
+
+        valueLabel {
+          contents: "#F87171"
+        }
+
+        nameLabel {
+          contents: "red-400"
+        }
+      }
+
+      r700 = frame : swatch {
+        left: 0px,
+        top: 0px,
+        width: 88px,
+
+        chip {
+          fill[0].color: color.palette.red-700
+        }
+
+        valueLabel {
+          contents: "#B91C1C"
+        }
+
+        nameLabel {
+          contents: "red-700"
+        }
+      }
+    }
+
+    rolesTitle = text : typo.small {
+      left: 0px,
+      top: 0px,
+      contents: "Roles (colors) · dark / light value",
+      font-style: "Medium",
+      fill[0].color: color.colors.text
+    }
+
+    roles = frame {
+      width: 100%,
+      layout: {stack: {item-gap: 12px, wrap: .true, line-gap: 20px}},
+      children: [
+        backdrop,
+        surface,
+        surfaceRaised,
+        sunken,
+        borderDefault,
+        borderStrong,
+        textDefault,
+        textSecondary,
+        textMuted,
+        textDisabled,
+        primary,
+        onPrimary,
+        accent,
+        accentSoft,
+        danger,
+        dangerSoft
+      ],
+
+      backdrop = frame : swatch {
+        left: 0px,
+        top: 0px,
+
+        chip {
+          fill[0].color: color.colors.background
+        }
+
+        valueLabel {
+          contents: "#0A0A0A / #F5F7F6"
+        }
+
+        nameLabel {
+          contents: "background"
+        }
+      }
+
+      surface = frame : swatch {
+        left: 0px,
+        top: 0px,
+
+        chip {
+          fill[0].color: color.colors.surface
+        }
+
+        valueLabel {
+          contents: "#171717 / #FFFFFF"
+        }
+
+        nameLabel {
+          contents: "surface"
+        }
+      }
+
+      surfaceRaised = frame : swatch {
+        left: 0px,
+        top: 0px,
+
+        chip {
+          fill[0].color: color.colors.surface-raised
+        }
+
+        valueLabel {
+          contents: "#2C2C2E / #FFFFFF"
+        }
+
+        nameLabel {
+          contents: "surface-raised"
+        }
+      }
+
+      sunken = frame : swatch {
+        left: 0px,
+        top: 0px,
+
+        chip {
+          fill[0].color: color.colors.sunken
+        }
+
+        valueLabel {
+          contents: "#050505 / #FBFCFB"
+        }
+
+        nameLabel {
+          contents: "sunken"
+        }
+      }
+
+      borderDefault = frame : swatch {
+        left: 0px,
+        top: 0px,
+
+        chip {
+          fill[0].color: color.colors.border
+        }
+
+        valueLabel {
+          contents: "white 7% / 14%"
+        }
+
+        nameLabel {
+          contents: "border"
+        }
+      }
+
+      borderStrong = frame : swatch {
+        left: 0px,
+        top: 0px,
+
+        chip {
+          fill[0].color: color.colors.border-strong
+        }
+
+        valueLabel {
+          contents: "white 14% / 22%"
+        }
+
+        nameLabel {
+          contents: "border-strong"
+        }
+      }
+
+      textDefault = frame : swatch {
+        left: 0px,
+        top: 0px,
+
+        chip {
+          fill[0].color: color.colors.text
+        }
+
+        valueLabel {
+          contents: "#FFFFFF / #111714"
+        }
+
+        nameLabel {
+          contents: "text"
+        }
+      }
+
+      textSecondary = frame : swatch {
+        left: 0px,
+        top: 0px,
+
+        chip {
+          fill[0].color: color.colors.text-secondary
+        }
+
+        valueLabel {
+          contents: "#D4D4D4 / #39443F"
+        }
+
+        nameLabel {
+          contents: "text-secondary"
+        }
+      }
+
+      textMuted = frame : swatch {
+        left: 0px,
+        top: 0px,
+
+        chip {
+          fill[0].color: color.colors.text-muted
+        }
+
+        valueLabel {
+          contents: "#A3A3A3 / #505C56"
+        }
+
+        nameLabel {
+          contents: "text-muted"
+        }
+      }
+
+      textDisabled = frame : swatch {
+        left: 0px,
+        top: 0px,
+
+        chip {
+          fill[0].color: color.colors.text-disabled
+        }
+
+        valueLabel {
+          contents: "#525252 / #8A938E"
+        }
+
+        nameLabel {
+          contents: "text-disabled"
+        }
+      }
+
+      primary = frame : swatch {
+        left: 0px,
+        top: 0px,
+
+        chip {
+          fill[0].color: color.colors.primary
+        }
+
+        valueLabel {
+          contents: "#FFFFFF / #263A31"
+        }
+
+        nameLabel {
+          contents: "primary"
+        }
+      }
+
+      onPrimary = frame : swatch {
+        left: 0px,
+        top: 0px,
+
+        chip {
+          fill[0].color: color.colors.on-primary
+        }
+
+        valueLabel {
+          contents: "#0A0A0A / #FFFFFF"
+        }
+
+        nameLabel {
+          contents: "on-primary"
+        }
+      }
+
+      accent = frame : swatch {
+        left: 0px,
+        top: 0px,
+
+        chip {
+          fill[0].color: color.colors.accent
+        }
+
+        valueLabel {
+          contents: "#34D399 / #047857"
+        }
+
+        nameLabel {
+          contents: "accent"
+        }
+      }
+
+      accentSoft = frame : swatch {
+        left: 0px,
+        top: 0px,
+
+        chip {
+          fill[0].color: color.colors.accent-soft
+        }
+
+        valueLabel {
+          contents: "accent 15% / 10%"
+        }
+
+        nameLabel {
+          contents: "accent-soft"
+        }
+      }
+
+      danger = frame : swatch {
+        left: 0px,
+        top: 0px,
+
+        chip {
+          fill[0].color: color.colors.danger
+        }
+
+        valueLabel {
+          contents: "#F87171 / #B91C1C"
+        }
+
+        nameLabel {
+          contents: "danger"
+        }
+      }
+
+      dangerSoft = frame : swatch {
+        left: 0px,
+        top: 0px,
+
+        chip {
+          fill[0].color: color.colors.danger-soft
+        }
+
+        valueLabel {
+          contents: "red 14% / 8%"
+        }
+
+        nameLabel {
+          contents: "danger-soft"
+        }
+      }
+    }
+  }
+
+  typography = frame {
+    width: 100%,
+    layout: {stack: {direction: .column, item-gap: sizes.spacing.x6}},
+    children: [typographyHeader, styles],
+
+    typographyHeader = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: sizes.spacing.x1}},
+      children: [typographyTitle, typographySubtitle],
+
+      typographyTitle = text : typo.heading {
+        left: 0px,
+        top: 0px,
+        contents: "Typography"
+      }
+
+      typographySubtitle = text : typo.small {
+        left: 0px,
+        top: 0px,
+        contents: "Geist. Body is the base: the other styles are variants that change only size, weight or color."
+      }
+    }
+
+    styles = frame {
+      width: 100%,
+      layout: {stack: {direction: .column}},
+      border: color.colors.border-soft,
+      corner-radius: sizes.radii.large,
+      children: [titleRow, headingRow, bodyRow, smallRow, captionRow],
+
+      titleRow = frame {
+        width: 100%,
+        layout: {stack: {align-items: .center, item-gap: sizes.spacing.x6}},
+        padding: [sizes.spacing.x4, sizes.spacing.x5],
+        children: [specTitle, sampleTitle],
+
+        specTitle = text : typo.caption {
+          left: 0px,
+          top: 0px,
+          width: 240px,
+          contents: "title · 24 / SemiBold / −2%",
+          font-size: 11,
+          font-family: "Geist Mono"
+        }
+
+        sampleTitle = text : typo.title {
+          left: 0px,
+          top: 0px,
+          contents: "Private wholesale catalog"
+        }
+      }
+
+      headingRow = frame {
+        width: 100%,
+        layout: {stack: {align-items: .center, item-gap: sizes.spacing.x6}},
+        border: {color: color.colors.border-soft, sides: .top},
+        padding: [sizes.spacing.x4, sizes.spacing.x5],
+        children: [specHeading, sampleHeading],
+
+        specHeading = text : typo.caption {
+          left: 0px,
+          top: 0px,
+          width: 240px,
+          contents: "heading · 17 / SemiBold / −1%",
+          font-size: 11,
+          font-family: "Geist Mono"
+        }
+
+        sampleHeading = text : typo.heading {
+          left: 0px,
+          top: 0px,
+          contents: "Price lists"
+        }
+      }
+
+      bodyRow = frame {
+        width: 100%,
+        layout: {stack: {align-items: .center, item-gap: sizes.spacing.x6}},
+        border: {color: color.colors.border-soft, sides: .top},
+        padding: [sizes.spacing.x4, sizes.spacing.x5],
+        children: [specBody, sampleBody],
+
+        specBody = text : typo.caption {
+          left: 0px,
+          top: 0px,
+          width: 240px,
+          contents: "body · 14 / Regular / 1.5 (base)",
+          font-size: 11,
+          font-family: "Geist Mono",
+          fill[0].color: color.colors.accent
+        }
+
+        sampleBody = text : typo.body {
+          left: 0px,
+          top: 0px,
+          contents: "Quantities snap to multiples of a unit, box or case."
+        }
+      }
+
+      smallRow = frame {
+        width: 100%,
+        layout: {stack: {align-items: .center, item-gap: sizes.spacing.x6}},
+        border: {color: color.colors.border-soft, sides: .top},
+        padding: [sizes.spacing.x4, sizes.spacing.x5],
+        children: [specSmall, sampleSmall],
+
+        specSmall = text : typo.caption {
+          left: 0px,
+          top: 0px,
+          width: 240px,
+          contents: "small · 13 / text-secondary",
+          font-size: 11,
+          font-family: "Geist Mono"
+        }
+
+        sampleSmall = text : typo.small {
+          left: 0px,
+          top: 0px,
+          contents: "48 products in 6 categories · Wholesale list"
+        }
+      }
+
+      captionRow = frame {
+        width: 100%,
+        layout: {stack: {align-items: .center, item-gap: sizes.spacing.x6}},
+        border: {color: color.colors.border-soft, sides: .top},
+        padding: [sizes.spacing.x4, sizes.spacing.x5],
+        children: [specCaption, sampleCaption],
+
+        specCaption = text : typo.caption {
+          left: 0px,
+          top: 0px,
+          width: 240px,
+          contents: "caption · 12 / text-muted",
+          font-size: 11,
+          font-family: "Geist Mono"
+        }
+
+        sampleCaption = text : typo.caption {
+          left: 0px,
+          top: 0px,
+          contents: "Updated 5 min ago · YER-PLA-1K"
+        }
+      }
+    }
+  }
+
+  measurements = frame {
+    width: 100%,
+    layout: {stack: {direction: .column, item-gap: sizes.spacing.x6}},
+    children: [measurementsHeader, measurementsBody],
+
+    measurementsHeader = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: sizes.spacing.x1}},
+      children: [measurementsTitle, measurementsSubtitle],
+
+      measurementsTitle = text : typo.heading {
+        left: 0px,
+        top: 0px,
+        contents: "Spacing and radii"
+      }
+
+      measurementsSubtitle = text : typo.small {
+        left: 0px,
+        top: 0px,
+        contents: "4px steps (tokens/sizes.elyx · spacing). 36px controls, or 28px at the small size."
+      }
+    }
+
+    measurementsBody = frame {
+      width: 100%,
+      layout: {stack: {item-gap: 96px}},
+      children: [spacingScale, radiiSamples],
+
+      spacingScale = frame {
+        layout: {stack: {direction: .column, item-gap: sizes.spacing.x3}},
+        children: [x1, x2, x3, x4, x5, x6, x8, x12],
+
+        x1 = frame : ruler {
+          left: 0px,
+          top: 0px,
+
+          bar {
+            width: sizes.spacing.x1
+          }
+
+          nameLabel {
+            contents: "x1 · 4px"
+          }
+        }
+
+        x2 = frame : ruler {
+          left: 0px,
+          top: 0px,
+
+          bar {
+            width: sizes.spacing.x2
+          }
+
+          nameLabel {
+            contents: "x2 · 8px"
+          }
+        }
+
+        x3 = frame : ruler {
+          left: 0px,
+          top: 0px,
+
+          bar {
+            width: sizes.spacing.x3
+          }
+
+          nameLabel {
+            contents: "x3 · 12px"
+          }
+        }
+
+        x4 = frame : ruler {
+          left: 0px,
+          top: 0px
+        }
+
+        x5 = frame : ruler {
+          left: 0px,
+          top: 0px,
+
+          bar {
+            width: sizes.spacing.x5
+          }
+
+          nameLabel {
+            contents: "x5 · 20px"
+          }
+        }
+
+        x6 = frame : ruler {
+          left: 0px,
+          top: 0px,
+
+          bar {
+            width: sizes.spacing.x6
+          }
+
+          nameLabel {
+            contents: "x6 · 24px"
+          }
+        }
+
+        x8 = frame : ruler {
+          left: 0px,
+          top: 0px,
+
+          bar {
+            width: sizes.spacing.x8
+          }
+
+          nameLabel {
+            contents: "x8 · 32px"
+          }
+        }
+
+        x12 = frame : ruler {
+          left: 0px,
+          top: 0px,
+
+          bar {
+            width: sizes.spacing.x12
+          }
+
+          nameLabel {
+            contents: "x12 · 48px"
+          }
+        }
+      }
+
+      radiiSamples = frame {
+        layout: {stack: {item-gap: sizes.spacing.x6}},
+        children: [radiusSmall, radiusMedium, radiusLarge, radiusFull],
+
+        radiusSmall = frame : swatch {
+          left: 0px,
+          top: 0px,
+          width: 96px,
+
+          chip {
+            fill[0].color: color.colors.surface-raised,
+            height: 96px,
+            corner-radius: sizes.radii.small
+          }
+
+          valueLabel {
+            contents: "6px · badges"
+          }
+
+          nameLabel {
+            contents: "small"
+          }
+        }
+
+        radiusMedium = frame : swatch {
+          left: 0px,
+          top: 0px,
+          width: 96px,
+
+          chip {
+            fill[0].color: color.colors.surface-raised,
+            height: 96px
+          }
+
+          valueLabel {
+            contents: "8px · controls"
+          }
+
+          nameLabel {
+            contents: "medium"
+          }
+        }
+
+        radiusLarge = frame : swatch {
+          left: 0px,
+          top: 0px,
+          width: 96px,
+
+          chip {
+            fill[0].color: color.colors.surface-raised,
+            height: 96px,
+            corner-radius: sizes.radii.large
+          }
+
+          valueLabel {
+            contents: "12px · panels"
+          }
+
+          nameLabel {
+            contents: "large"
+          }
+        }
+
+        radiusFull = frame : swatch {
+          left: 0px,
+          top: 0px,
+          width: 96px,
+
+          chip {
+            fill[0].color: color.colors.surface-raised,
+            height: 96px,
+            corner-radius: sizes.radii.full
+          }
+
+          valueLabel {
+            contents: "999px · pills"
+          }
+
+          nameLabel {
+            contents: "full"
+          }
+        }
+      }
+    }
+  }
+
+  controls = frame {
+    width: 100%,
+    layout: {stack: {direction: .column, item-gap: sizes.spacing.x6}},
+    children: [
+      controlsHeader,
+      buttonGroup,
+      fieldGroup,
+      selectionGroup,
+      labelGroup
+    ],
+
+    controlsHeader = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: sizes.spacing.x1}},
+      children: [controlsTitle, controlsSubtitle],
+
+      controlsTitle = text : typo.heading {
+        left: 0px,
+        top: 0px,
+        contents: "Controls"
+      }
+
+      controlsSubtitle = text : typo.small {
+        left: 0px,
+        top: 0px,
+        contents: "components/ · each state is a variant of the base component."
+      }
+    }
+
+    buttonGroup = frame {
+      width: 100%,
+      layout: {stack: {item-gap: sizes.spacing.x6}},
+      border: {color: color.colors.border-soft, sides: .top},
+      padding: [sizes.spacing.x6, 0px, 0px],
+      children: [buttonsName, buttonsRow],
+
+      buttonsName = text : typo.small {
+        left: 0px,
+        top: 0px,
+        width: 160px,
+        contents: "Button",
+        font-style: "Medium",
+        fill[0].color: color.colors.text
+      }
+
+      buttonsRow = frame {
+        width: 100%,
+        layout: {stack: {item-gap: sizes.spacing.x6}},
+        children: [
+          cellPrimary,
+          cellButton,
+          cellGhost,
+          cellDanger,
+          cellSmall,
+          cellDisabled,
+          cellWithIcon
+        ],
+
+        cellPrimary = frame {
+          layout: {stack: {direction: .column, item-gap: sizes.spacing.x2}},
+          children: [demoPrimary, notePrimary],
+
+          demoPrimary = frame : buttons.primary {
+            left: 0px,
+            top: 0px
+          }
+
+          notePrimary = text : typo.caption {
+            left: 0px,
+            top: 0px,
+            contents: "primary"
+          }
+        }
+
+        cellButton = frame {
+          layout: {stack: {direction: .column, item-gap: sizes.spacing.x2}},
+          children: [demoButton, noteButton],
+
+          demoButton = frame : buttons.button {
+            left: 0px,
+            top: 0px,
+
+            label {
+              contents: "Export"
+            }
+          }
+
+          noteButton = text : typo.caption {
+            left: 0px,
+            top: 0px,
+            contents: "button (base)"
+          }
+        }
+
+        cellGhost = frame {
+          layout: {stack: {direction: .column, item-gap: sizes.spacing.x2}},
+          children: [demoGhost, noteGhost],
+
+          demoGhost = frame : buttons.ghost {
+            left: 0px,
+            top: 0px
+          }
+
+          noteGhost = text : typo.caption {
+            left: 0px,
+            top: 0px,
+            contents: "ghost"
+          }
+        }
+
+        cellDanger = frame {
+          layout: {stack: {direction: .column, item-gap: sizes.spacing.x2}},
+          children: [demoDanger, noteDanger],
+
+          demoDanger = frame : buttons.danger {
+            left: 0px,
+            top: 0px
+          }
+
+          noteDanger = text : typo.caption {
+            left: 0px,
+            top: 0px,
+            contents: "danger"
+          }
+        }
+
+        cellSmall = frame {
+          layout: {stack: {direction: .column, item-gap: sizes.spacing.x2}},
+          children: [demoSmall, noteSmall],
+
+          demoSmall = frame : buttons.small {
+            left: 0px,
+            top: 0px
+          }
+
+          noteSmall = text : typo.caption {
+            left: 0px,
+            top: 0px,
+            contents: "small"
+          }
+        }
+
+        cellDisabled = frame {
+          layout: {stack: {direction: .column, item-gap: sizes.spacing.x2}},
+          children: [demoDisabled, noteDisabled],
+
+          demoDisabled = frame : buttons.disabled {
+            left: 0px,
+            top: 0px
+          }
+
+          noteDisabled = text : typo.caption {
+            left: 0px,
+            top: 0px,
+            contents: "disabled"
+          }
+        }
+
+        cellWithIcon = frame {
+          layout: {stack: {direction: .column, item-gap: sizes.spacing.x2}},
+          children: [demoWithIcon, noteWithIcon],
+
+          demoWithIcon = frame : buttons.primary {
+            left: 0px,
+            top: 0px,
+            padding-left: 12px,
+
+            label {
+              contents: "Add product"
+            }
+
+            glyph {
+              display: .visible
+            }
+          }
+
+          noteWithIcon = text : typo.caption {
+            left: 0px,
+            top: 0px,
+            contents: "with glyph"
+          }
+        }
+      }
+    }
+
+    fieldGroup = frame {
+      width: 100%,
+      layout: {stack: {item-gap: sizes.spacing.x6}},
+      border: {color: color.colors.border-soft, sides: .top},
+      padding: [sizes.spacing.x6, 0px, 0px],
+      children: [fieldsName, fieldsRow],
+
+      fieldsName = text : typo.small {
+        left: 0px,
+        top: 0px,
+        width: 160px,
+        contents: "Text field",
+        font-style: "Medium",
+        fill[0].color: color.colors.text
+      }
+
+      fieldsRow = frame {
+        width: 100%,
+        layout: {stack: {item-gap: sizes.spacing.x6}},
+        children: [demoField, demoFocused, demoError, demoFieldDisabled],
+
+        demoField = frame : fields.field {
+          left: 0px,
+          top: 0px,
+          width: 212px
+        }
+
+        demoFocused = frame : fields.focused {
+          left: 0px,
+          top: 0px,
+          width: 212px
+        }
+
+        demoError = frame : fields.withError {
+          left: 0px,
+          top: 0px,
+          width: 212px
+        }
+
+        demoFieldDisabled = frame : fields.disabled {
+          left: 0px,
+          top: 0px,
+          width: 212px
+        }
+      }
+    }
+
+    selectionGroup = frame {
+      width: 100%,
+      layout: {stack: {item-gap: sizes.spacing.x6}},
+      border: {color: color.colors.border-soft, sides: .top},
+      padding: [sizes.spacing.x6, 0px, 0px],
+      children: [selectionName, selectionRow],
+
+      selectionName = text : typo.small {
+        left: 0px,
+        top: 0px,
+        width: 160px,
+        contents: "Toggle",
+        font-style: "Medium",
+        fill[0].color: color.colors.text
+      }
+
+      selectionRow = frame {
+        width: 100%,
+        layout: {stack: {align-items: .center, item-gap: 48px}},
+        children: [standaloneToggles, demoRow],
+
+        standaloneToggles = frame {
+          layout: {stack: {align-items: .center, item-gap: sizes.spacing.x4}},
+          children: [demoOff, demoOn, demoToggleDisabled],
+
+          demoOff = frame : toggles.toggle {
+            left: 0px,
+            top: 0px
+          }
+
+          demoOn = frame : toggles.on {
+            left: 0px,
+            top: 0px
+          }
+
+          demoToggleDisabled = frame : toggles.disabled {
+            left: 0px,
+            top: 0px
+          }
+        }
+
+        demoRow = frame : toggles.toggleRow {
+          left: 0px,
+          top: 0px,
+
+          @with-variant(toggles.on)
+          control {
+            left: 0px
+          }
+        }
+      }
+    }
+
+    labelGroup = frame {
+      width: 100%,
+      layout: {stack: {item-gap: sizes.spacing.x6}},
+      border: {color: color.colors.border-soft, sides: .top},
+      padding: [sizes.spacing.x6, 0px, 0px],
+      children: [labelsName, labelsRow],
+
+      labelsName = text : typo.small {
+        left: 0px,
+        top: 0px,
+        width: 160px,
+        contents: "Label, badge, search field and icons",
+        font-style: "Medium",
+        fill[0].color: color.colors.text
+      }
+
+      labelsRow = frame {
+        width: 100%,
+        layout: {stack: {align-items: .center, item-gap: 32px}},
+        children: [demoLabels, demoBadges, demoSearchField, demoIcons],
+
+        demoLabels = frame {
+          layout: {stack: {direction: .column, item-gap: sizes.spacing.x2}},
+          children: [demoLabel, demoLabelOptional],
+
+          demoLabel = frame : labels.label {
+            left: 0px,
+            top: 0px
+          }
+
+          demoLabelOptional = frame : labels.withOptional {
+            left: 0px,
+            top: 0px
+          }
+        }
+
+        demoBadges = frame {
+          layout: {stack: {align-items: .center, item-gap: sizes.spacing.x2}},
+          children: [demoBadge, demoBadgeSuccess, demoBadgeDanger],
+
+          demoBadge = frame : badges.badge {
+            left: 0px,
+            top: 0px
+          }
+
+          demoBadgeSuccess = frame : badges.success {
+            left: 0px,
+            top: 0px
+          }
+
+          demoBadgeDanger = frame : badges.danger {
+            left: 0px,
+            top: 0px
+          }
+        }
+
+        demoSearchField = frame : fields.searchField {
+          left: 0px,
+          top: 0px,
+          width: 200px
+        }
+
+        demoIcons = frame {
+          layout: {stack: {align-items: .center, item-gap: sizes.spacing.x3}},
+          children: [
+            iPlus,
+            iSearch,
+            iClose,
+            iCheck,
+            iChevron,
+            iAlert,
+            iPackage,
+            iTrash
+          ],
+
+          iPlus = asset : glyphs.glyph {
+            left: 0px,
+            top: 0px,
+            fill[0].color: color.colors.text-secondary
+          }
+
+          iSearch = asset : glyphs.search {
+            left: 0px,
+            top: 0px,
+            fill[0].color: color.colors.text-secondary
+          }
+
+          iClose = asset : glyphs.close {
+            left: 0px,
+            top: 0px,
+            fill[0].color: color.colors.text-secondary
+          }
+
+          iCheck = asset : glyphs.check {
+            left: 0px,
+            top: 0px,
+            fill[0].color: color.colors.text-secondary
+          }
+
+          iChevron = asset : glyphs.chevronDown {
+            left: 0px,
+            top: 0px,
+            fill[0].color: color.colors.text-secondary
+          }
+
+          iAlert = asset : glyphs.alert {
+            left: 0px,
+            top: 0px,
+            fill[0].color: color.colors.text-secondary
+          }
+
+          iPackage = asset : glyphs.package {
+            left: 0px,
+            top: 0px,
+            fill[0].color: color.colors.text-secondary
+          }
+
+          iTrash = asset : glyphs.trash {
+            left: 0px,
+            top: 0px,
+            fill[0].color: color.colors.text-secondary
+          }
+        }
+      }
+    }
+  }
+
+  blocks = frame {
+    width: 100%,
+    layout: {stack: {direction: .column, item-gap: sizes.spacing.x6}},
+    children: [blocksHeader, blocksRow],
+
+    blocksHeader = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: sizes.spacing.x1}},
+      children: [blocksTitle, blocksSubtitle],
+
+      blocksTitle = text : typo.heading {
+        left: 0px,
+        top: 0px,
+        contents: "Blocks"
+      }
+
+      blocksSubtitle = text : typo.small {
+        left: 0px,
+        top: 0px,
+        contents: "blocks/ · pieces built only from control instances."
+      }
+    }
+
+    blocksRow = frame {
+      width: 100%,
+      layout: {stack: {item-gap: 48px}},
+      fill: color.colors.scrim,
+      border: color.colors.border-soft,
+      corner-radius: sizes.radii.large,
+      padding: 48px,
+      children: [demoDialog, demoPanel],
+
+      demoDialog = frame : dialogs.dialog {
+        left: 0px,
+        top: 0px
+      }
+
+      demoPanel = frame : panels.panel {
+        left: 0px,
+        top: 0px
+      }
+    }
+  }
+}
+
+@with-context(appearance="light")
+lightTheme = frame {
+  doc: "The same components with appearance=light: the roles in colors@light.elyx replace the dark ones without touching any component.",
+  left: 1520px,
+  top: 0px,
+  width: 1040px,
+  layout: {stack: {direction: .column, item-gap: sizes.spacing.x8}},
+  fill: color.colors.background,
+  corner-radius: 16px,
+  padding: [56px, 48px, 64px],
+  children: [lightHeader, lightButtons, lightFields, lightBlocks],
+
+  lightHeader = frame {
+    width: 100%,
+    layout: {stack: {direction: .column, item-gap: sizes.spacing.x2}},
+    children: [lightBrand, lightTitle, lightSubtitle],
+
+    lightBrand = text : typo.caption {
+      left: 0px,
+      top: 0px,
+      contents: "LIGHT THEME",
+      font-style: "Medium",
+      letter-spacing: 8%,
+      fill[0].color: color.colors.accent
+    }
+
+    lightTitle = text : typo.title {
+      left: 0px,
+      top: 0px,
+      contents: "The same components, in light"
+    }
+
+    lightSubtitle = text : typo.body {
+      left: 0px,
+      top: 0px,
+      contents: "Neutrals with a slight green tint, like app.css's light-dark().",
+      fill[0].color: color.colors.text-muted
+    }
+  }
+
+  lightButtons = frame {
+    layout: {stack: {align-items: .center, item-gap: sizes.spacing.x3}},
+    children: [lightPrimary, lightButton, lightGhost, lightDanger, lightSmall],
+
+    lightPrimary = frame : buttons.primary {
+      left: 0px,
+      top: 0px
+    }
+
+    lightButton = frame : buttons.button {
+      left: 0px,
+      top: 0px,
+
+      label {
+        contents: "Export"
+      }
+    }
+
+    lightGhost = frame : buttons.ghost {
+      left: 0px,
+      top: 0px
+    }
+
+    lightDanger = frame : buttons.danger {
+      left: 0px,
+      top: 0px
+    }
+
+    lightSmall = frame : buttons.small {
+      left: 0px,
+      top: 0px
+    }
+  }
+
+  lightFields = frame {
+    width: 100%,
+    layout: {stack: {item-gap: sizes.spacing.x6}},
+    children: [lightField, lightFocused, lightError],
+
+    lightField = frame : fields.field {
+      left: 0px,
+      top: 0px
+    }
+
+    lightFocused = frame : fields.focused {
+      left: 0px,
+      top: 0px
+    }
+
+    lightError = frame : fields.withError {
+      left: 0px,
+      top: 0px
+    }
+  }
+
+  lightBlocks = frame {
+    width: 100%,
+    layout: {stack: {item-gap: 48px}},
+    children: [lightDialog, lightPanel],
+
+    lightDialog = frame : dialogs.dialog {
+      left: 0px,
+      top: 0px
+    }
+
+    lightPanel = frame : panels.panel {
+      left: 0px,
+      top: 0px
+    }
+  }
+}

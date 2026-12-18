@@ -1,0 +1,57 @@
+use "design/fonts/Geist-SemiBold.ttf"
+use "design/fonts/Geist-Regular.ttf"
+
+import "design/tokens/colors.elyx" as color
+
+// Base text. Every style derives from this one and declares only what it changes.
+@variants(title, heading, small, caption)
+export body = text {
+  left: 0px,
+  top: 120px,
+  fill: color.colors.text,
+  contents: "Body · Wholesale list updated today",
+  font-size: 14,
+  font-family: "Geist",
+  font-style: "Regular",
+  line-height: 1.5
+}
+
+// Page title.
+export title = text : body {
+  left: 0px,
+  top: 0px,
+  contents: "Title · Products",
+  font-size: 24,
+  font-style: "SemiBold",
+  line-height: 1.25,
+  letter-spacing: -2%
+}
+
+// Section, panel or dialog heading.
+export heading = text : body {
+  left: 0px,
+  top: 60px,
+  contents: "Heading · Price lists",
+  font-size: 17,
+  font-style: "SemiBold",
+  line-height: 1.3,
+  letter-spacing: -1%
+}
+
+// Secondary text: descriptions, hints, dense rows.
+export small = text : body {
+  left: 0px,
+  top: 170px,
+  contents: "Small · 48 products in 6 categories",
+  font-size: 13,
+  fill[0].color: color.colors.text-secondary
+}
+
+// Metadata and footnotes.
+export caption = text : body {
+  left: 0px,
+  top: 210px,
+  contents: "Caption · Updated 5 min ago",
+  font-size: 12,
+  fill[0].color: color.colors.text-muted
+}

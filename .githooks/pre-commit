@@ -17,8 +17,8 @@ fi
 
 if [ -n "$staged_fe" ]; then
     if [ ! -d node_modules ]; then
-        echo "pre-commit: node_modules missing — run 'npm ci' before committing frontend changes." >&2
-        exit 1
+        echo "pre-commit: node_modules missing (fresh worktree?) — running 'npm ci'." >&2
+        npm ci --no-audit --no-fund
     fi
     npm run types:check
     npm run check

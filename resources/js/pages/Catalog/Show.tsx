@@ -13,6 +13,7 @@ import {
 } from '../../components/Catalog';
 import { Button, TextInput, Textarea } from '../../components/ui';
 import { formatMoney } from '../../lib/money';
+import { buildTierIndex, cents, deriveCart, packCents } from './cart';
 
 type Tier = {
     id: number;
@@ -58,13 +59,7 @@ function track(token: string, eventType: string, extra?: { product_id?: number; 
     }).catch(() => undefined);
 }
 
-function cents(value: string | number | null | undefined): bigint {
-    if (value === null || value === undefined) return 0n;
-    return BigInt(String(value));
-}
-
 const priced = (tier: Tier) => !tier.hidden && tier.unit_price_cents !== null;
-const packCents = (tier: Tier) => cents(tier.unit_price_cents) * BigInt(tier.units_per_pack);
 
 function cartStorageKey(token: string) {
     return `bulto.cart.${token}`;
@@ -205,24 +200,13 @@ export default function Show({
         return counts;
     }, [all]);
 
-    type CartLine = { product: Product; tier: Tier; packs: number };
-    const lines: CartLine[] = useMemo(() => {
-        const out: CartLine[] = [];
-        for (const product of all) {
-            for (const tier of product.tiers) {
-                const packs = cart[tier.id] ?? 0;
-                if (packs > 0) out.push({ product, tier, packs });
-            }
-        }
-        return out;
-    }, [all, cart]);
-
-    const totalUnits = lines.reduce((sum, line) => sum + line.packs * line.tier.units_per_pack, 0);
-    const totalCents = lines.reduce((sum, line) => {
-        if (line.tier.hidden) return sum;
-        return sum + packCents(line.tier) * BigInt(line.packs);
-    }, 0n);
-    const total = show_prices ? formatMoney(totalCents, currency, false) : 'A cotizar';
+    // Tier lookup built once per catalog: the cart derivations below then
+    // cost O(cart) per change instead of scanning every product and tier
+    // on every stepper tap.
+    const tierIndex = useMemo(() => buildTierIndex(all), [all]);
+    const cartDerivation = useMemo(() => deriveCart(tierIndex, cart), [tierIndex, cart]);
+    const { lines, units: totalUnits, cents: cartCentsTotal, productPacks } = cartDerivation;
+    const total = show_prices ? formatMoney(cartCentsTotal, currency, false) : 'A cotizar';
 
     const setPacks = (tier: Tier, packs: number) =>
         setCart((current) => {
@@ -235,7 +219,7 @@ export default function Show({
             return next;
         });
 
-    const packsIn = (product: Product) => product.tiers.reduce((sum, tier) => sum + (cart[tier.id] ?? 0), 0);
+    const packsIn = (product: Product) => productPacks.get(product.id) ?? 0;
 
     const openProduct = useCallback((product: Product) => {
         setSelected(product);
@@ -256,7 +240,7 @@ export default function Show({
     // Packs per product before the last cart change, so the first add of
     // a product fires one add_to_cart beacon (the server deduplicates
     // per session and product on top of this).
-    const cartProductsRef = useRef<Record<number, number>>({});
+    const cartProductsRef = useRef<Map<number, number>>(new Map());
 
     useEffect(() => {
         track(link.token, 'link_open');
@@ -300,16 +284,13 @@ export default function Show({
     useEffect(() => {
         if (locked) return;
         const previous = cartProductsRef.current;
-        const current: Record<number, number> = {};
-        for (const product of all) {
-            const packs = product.tiers.reduce((sum, tier) => sum + (cart[tier.id] ?? 0), 0);
-            current[product.id] = packs;
-            if (packs > 0 && !(previous[product.id] > 0)) {
-                track(link.token, 'add_to_cart', { product_id: product.id });
+        for (const [productID, packs] of productPacks) {
+            if (packs > 0 && !((previous.get(productID) ?? 0) > 0)) {
+                track(link.token, 'add_to_cart', { product_id: productID });
             }
         }
-        cartProductsRef.current = current;
-    }, [link.token, locked, all, cart]);
+        cartProductsRef.current = productPacks;
+    }, [link.token, locked, productPacks]);
 
     const initials = workspace.name
         .split(/\s+/)

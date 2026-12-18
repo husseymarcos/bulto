@@ -253,3 +253,63 @@ func TestAnalyticsDailySeriesBucketsArgentinaDaysAndScopesLinks(t *testing.T) {
 		t.Fatalf("empty link set series = %+v, want three zero-filled days", zeroReport.Series)
 	}
 }
+
+// The merged grouped scan must bucket events and quotes by Argentina
+// calendar day on both sides of local midnight: 23:59:59 local (02:59:59
+// UTC) still belongs to the previous day, and exactly 00:00 local
+// (03:00 UTC) opens the next one. Totals, the per-day series, and the
+// admin product signals all have to agree with that bucketing.
+func TestAnalyticsReportBucketsLocalMidnightBoundary(t *testing.T) {
+	s := newLinksSetup(t)
+	ctx := s.client.Context()
+	repLink := s.createLink(t, func(link *models.CatalogLink) { link.Token = "midnight-boundary-link" })
+
+	today := intent.DayStart(time.Now())
+	yesterday := today.AddDate(0, 0, -1)
+	beforeMidnight := today.Add(-time.Second) // 23:59:59 local yesterday
+	atMidnight := today                       // 00:00:00 local today
+
+	rng, err := intent.ParseRange(yesterday.Format(time.DateOnly), today.Format(time.DateOnly), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	seedIntentEvent(t, s, repLink, nil, models.EventLinkOpen, "pre-open", beforeMidnight)
+	seedIntentEvent(t, s, repLink, nil, models.EventLinkOpen, "post-open", atMidnight)
+	seedIntentEvent(t, s, repLink, &s.products[0], models.EventProductView, "pre-view", beforeMidnight)
+	seedIntentEvent(t, s, repLink, &s.products[0], models.EventProductView, "post-view", atMidnight)
+
+	quoteAt := func(at time.Time) {
+		s.client.Create(factories.QuoteRequest.For("catalog_link", repLink), func(q *models.QuoteRequest) {
+			q.CreatedAt = at
+			q.Items.V = []models.QuoteItem{{ProductID: s.products[0].ID}}
+		})
+	}
+	quoteAt(beforeMidnight)
+	quoteAt(atMidnight)
+
+	admin := intent.NewMetrics(s.workspace.ID, []int64{repLink.ID}, visibleQuotes(s.admin))
+	report, err := admin.Analytics(ctx, rng, []models.CatalogLink{repLink}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Totals.Opens != 2 || report.Totals.ProductViews != 2 || report.Totals.Quotes != 2 {
+		t.Fatalf("totals = %+v, want 2 opens, 2 views, 2 quotes", report.Totals)
+	}
+	wantSeries := []intent.DailyPoint{
+		{Date: yesterday.Format(time.DateOnly), Opens: 1, ProductViews: 1, Quotes: 1},
+		{Date: today.Format(time.DateOnly), Opens: 1, ProductViews: 1, Quotes: 1},
+	}
+	if len(report.Series) != len(wantSeries) {
+		t.Fatalf("series = %+v, want %+v", report.Series, wantSeries)
+	}
+	for i := range wantSeries {
+		if report.Series[i] != wantSeries[i] {
+			t.Fatalf("series[%d] = %+v, want %+v", i, report.Series[i], wantSeries[i])
+		}
+	}
+	if len(report.TopProducts) != 1 || report.TopProducts[0].ProductID != s.products[0].ID ||
+		report.TopProducts[0].Views != 2 || report.TopProducts[0].Quotes != 2 {
+		t.Fatalf("top products = %+v, want product 0 with 2 views and 2 quotes", report.TopProducts)
+	}
+}

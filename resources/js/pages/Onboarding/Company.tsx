@@ -12,16 +12,10 @@ type Currency = 'ARS' | 'USD';
 
 type Workspace = { name: string; whatsapp_default: string | null; default_currency: Currency };
 
-/** Shows a stored number (5491155550142) the way the user typed it (1155550142). */
-function localNumber(stored: string | null) {
-    if (!stored) return '';
-    return stored.startsWith('549') ? stored.slice(3) : stored;
-}
-
-export default function Company({ workspace }: { workspace: Workspace }) {
+export default function Company({ workspace, whatsapp_local }: { workspace: Workspace; whatsapp_local: string }) {
     const form = useForm({
         name: workspace.name,
-        whatsapp: localNumber(workspace.whatsapp_default),
+        whatsapp: whatsapp_local,
         default_currency: workspace.default_currency,
     });
 

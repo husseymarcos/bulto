@@ -8,12 +8,12 @@ import (
 	"go.laravel.com/model"
 
 	"app/database/factories"
-	pricing "app/internal/catalog"
+	"app/internal/phone"
 	"app/models"
 )
 
 // Member WhatsApp numbers follow the same canonical rule as every other
-// saved number (catalog.NormalizePhone): formatted local or international
+// saved number (phone.Parse): formatted local or international
 // input is stored digits-only, and anything the rule rejects — including
 // the 7-digit numbers the old regex accepted, which WhatsAppURL could
 // never dial — is refused at save time instead of failing silently when
@@ -39,7 +39,7 @@ func TestMembersWhatsappNumberUsesCanonicalCatalogRule(t *testing.T) {
 	if member.WhatsappNumber == nil {
 		t.Fatal("stored whatsapp_number is nil, want 5491155550142")
 	}
-	if _, err := pricing.WhatsAppURL(*member.WhatsappNumber, "hola"); err != nil {
+	if _, err := phone.WhatsAppURL(*member.WhatsappNumber, "hola"); err != nil {
 		t.Fatalf("stored number %q does not build a WhatsAppURL: %v", *member.WhatsappNumber, err)
 	}
 	memberURL := fmt.Sprintf("%s/%d", members, member.ID)

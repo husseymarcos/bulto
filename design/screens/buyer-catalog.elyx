@@ -7,6 +7,7 @@ use "design/fonts/GeistMono-Medium.ttf"
 import "resources/js/elyx/BuyerProductCardPreview.tsx" as card
 import "resources/js/components/ui.tsx" as ui
 import "resources/js/components/Catalog.tsx" as catalog
+import "resources/js/elyx/ProductImagePreview.tsx" as productImage
 
 // Buyer catalog (/c/{token}) on a 375px phone.
 export buyerCatalog = frame {
@@ -62,6 +63,7 @@ export buyerCatalog = frame {
           fill: .white,
           contents: "MR",
           font-size: 12,
+          font-family: "Geist",
           font-style: "SemiBold"
         }
       }
@@ -74,6 +76,7 @@ export buyerCatalog = frame {
           fill: .white,
           contents: "Mayorista Ríos",
           font-size: 14,
+          font-family: "Geist",
           font-style: "SemiBold",
           line-height: 1.43
         }
@@ -82,6 +85,7 @@ export buyerCatalog = frame {
           fill: rgb(45.098%, 45.098%, 45.098%),
           contents: "Lista mayorista · Diciembre",
           font-size: 12,
+          font-family: "Geist",
           line-height: 1.33
         }
       }
@@ -129,7 +133,8 @@ export buyerCatalog = frame {
         catAllText = text {
           fill: .white,
           contents: "Todos (48)",
-          font-size: 14
+          font-size: 14,
+          font-family: "Geist"
         }
       }
 
@@ -142,7 +147,8 @@ export buyerCatalog = frame {
         catGroceryText = text {
           fill: rgb(63.9216%, 63.9216%, 63.9216%),
           contents: "Almacén (21)",
-          font-size: 14
+          font-size: 14,
+          font-family: "Geist"
         }
       }
 
@@ -155,7 +161,8 @@ export buyerCatalog = frame {
         catDrinksText = text {
           fill: rgb(63.9216%, 63.9216%, 63.9216%),
           contents: "Bebidas (9)",
-          font-size: 14
+          font-size: 14,
+          font-family: "Geist"
         }
       }
 
@@ -168,7 +175,8 @@ export buyerCatalog = frame {
         catCleaningText = text {
           fill: rgb(63.9216%, 63.9216%, 63.9216%),
           contents: "Limpieza (12)",
-          font-size: 14
+          font-size: 14,
+          font-family: "Geist"
         }
       }
 
@@ -181,7 +189,8 @@ export buyerCatalog = frame {
         catToiletriesText = text {
           fill: rgb(63.9216%, 63.9216%, 63.9216%),
           contents: "Perfumería (6)",
-          font-size: 14
+          font-size: 14,
+          font-family: "Geist"
         }
       }
     }
@@ -205,6 +214,7 @@ export buyerCatalog = frame {
         currency: "ARS",
         inCart: 2,
         name: "Yerba mate Playadito 1 kg",
+        photo: "yerba",
         priceCents: 458000,
         stockStatus: "in_stock",
         tiers: "Unidad · Bulto x10 · Bulto x30"
@@ -215,8 +225,9 @@ export buyerCatalog = frame {
       props: {
         currency: "ARS",
         inCart: 0,
-        name: "Aceite de girasol Natura 1,5 L",
-        priceCents: 329000,
+        name: "Aceite de oliva Cocinero 500 ml",
+        photo: "aceite",
+        priceCents: 895000,
         stockStatus: "in_stock",
         tiers: "Unidad · Caja x12"
       }
@@ -227,6 +238,7 @@ export buyerCatalog = frame {
         currency: "ARS",
         inCart: 1,
         name: "Arroz largo fino Gallo Oro 1 kg",
+        photo: "arroz",
         priceCents: 164000,
         stockStatus: "in_stock",
         tiers: "Bolsón x10"
@@ -238,6 +250,7 @@ export buyerCatalog = frame {
         currency: "ARS",
         inCart: 0,
         name: "Lavandina Ayudín Original 2 L",
+        photo: "lavandina",
         priceCents: 118000,
         stockStatus: "low_stock",
         tiers: "Unidad · Caja x8"
@@ -249,6 +262,7 @@ export buyerCatalog = frame {
         currency: "ARS",
         inCart: 3,
         name: "Gaseosa Coca-Cola 2,25 L",
+        photo: "gaseosa",
         priceCents: 299000,
         stockStatus: "low_stock",
         tiers: "Pack x6"
@@ -260,6 +274,7 @@ export buyerCatalog = frame {
         currency: "ARS",
         inCart: 0,
         name: "Papel higiénico Higienol x4 rollos",
+        photo: "papel",
         priceCents: 215000,
         stockStatus: "out_of_stock",
         tiers: "Bulto x12"
@@ -317,7 +332,8 @@ export buyerCatalog = frame {
         orderCountText = text {
           fill: .white,
           contents: "3",
-          font-size: 12
+          font-size: 12,
+          font-family: "Geist Mono"
         }
       }
 
@@ -325,6 +341,7 @@ export buyerCatalog = frame {
         fill: rgb(3.9216%, 3.9216%, 3.9216%),
         contents: "Ver pedido · 48 u.",
         font-size: 14,
+        font-family: "Geist",
         font-style: "Medium"
       }
     }
@@ -333,6 +350,7 @@ export buyerCatalog = frame {
       fill: rgb(3.9216%, 3.9216%, 3.9216%),
       contents: "$ 167.220,00",
       font-size: 16,
+      font-family: "Geist",
       font-style: "SemiBold"
     }
   }
@@ -412,8 +430,8 @@ export buyerCatalogProduct = frame {
         layout: {stack: {item-gap: 16px}},
         children: [photo, details, close],
 
-        photo = frame : catalog.ProductImage {
-          props: {className: "size-24 rounded-xl", placeholderLabel: ""},
+        photo = frame : productImage.ProductImagePreview {
+          props: {className: "size-24 rounded-xl", photo: "yerba"},
           width: 96px,
           height: 96px
         }
@@ -428,7 +446,8 @@ export buyerCatalogProduct = frame {
             fill: rgb(45.098%, 45.098%, 45.098%),
             contents: "YER-PLA-1K",
             font-size: 11,
-            font-family: "Menlo"
+            font-family: "Geist Mono",
+            font-style: "Regular"
           }
 
           productName = text {
@@ -436,6 +455,7 @@ export buyerCatalogProduct = frame {
             fill: .white,
             contents: "Yerba mate Playadito 1 kg",
             font-size: 18,
+            font-family: "Geist",
             font-style: "SemiBold",
             line-height: 1.33
           }
@@ -445,6 +465,7 @@ export buyerCatalogProduct = frame {
             fill: rgb(63.9216%, 63.9216%, 63.9216%),
             contents: "Con palo, suave y de larga duración. Paquete de 1 kg.",
             font-size: 14,
+            font-family: "Geist",
             line-height: 1.43
           }
 
@@ -498,6 +519,7 @@ export buyerCatalogProduct = frame {
               fill: .white,
               contents: "Unidad",
               font-size: 14,
+              font-family: "Geist",
               font-style: "Medium"
             }
 
@@ -510,7 +532,8 @@ export buyerCatalogProduct = frame {
                 fill: rgb(89.8039%, 89.8039%, 89.8039%)
               },
               contents: "$ 5.390,00 c/u · 1 u.",
-              font-size: 12
+              font-size: 12,
+              font-family: "Geist"
             }
           }
 
@@ -549,6 +572,7 @@ export buyerCatalogProduct = frame {
                 fill: .white,
                 contents: "Bulto x10",
                 font-size: 14,
+                font-family: "Geist",
                 font-style: "Medium"
               }
 
@@ -563,6 +587,7 @@ export buyerCatalogProduct = frame {
                   fill: rgb(20.3922%, 82.7451%, 60%),
                   contents: "−10%",
                   font-size: 11,
+                  font-family: "Geist",
                   font-style: "Medium"
                 }
               }
@@ -577,7 +602,8 @@ export buyerCatalogProduct = frame {
                 fill: rgb(89.8039%, 89.8039%, 89.8039%)
               },
               contents: "$ 4.850,00 c/u · pack $ 48.500,00 · 10 u.",
-              font-size: 12
+              font-size: 12,
+              font-family: "Geist"
             }
           }
 
@@ -616,6 +642,7 @@ export buyerCatalogProduct = frame {
                 fill: .white,
                 contents: "Bulto x30",
                 font-size: 14,
+                font-family: "Geist",
                 font-style: "Medium"
               }
 
@@ -630,6 +657,7 @@ export buyerCatalogProduct = frame {
                   fill: rgb(20.3922%, 82.7451%, 60%),
                   contents: "−15%",
                   font-size: 11,
+                  font-family: "Geist",
                   font-style: "Medium"
                 }
               }
@@ -644,7 +672,8 @@ export buyerCatalogProduct = frame {
                 fill: rgb(89.8039%, 89.8039%, 89.8039%)
               },
               contents: "$ 4.580,00 c/u · pack $ 137.400,00 · 30 u. · mín. 2",
-              font-size: 12
+              font-size: 12,
+              font-family: "Geist"
             }
           }
 
@@ -682,6 +711,7 @@ export buyerCatalogProduct = frame {
           fill: .white,
           contents: "Listo",
           font-size: 14,
+          font-family: "Geist",
           font-style: "Medium"
         }
       }

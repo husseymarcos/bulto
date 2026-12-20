@@ -1,7 +1,6 @@
 package jobs
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,7 +8,6 @@ import (
 	"path"
 	"strings"
 
-	"github.com/xuri/excelize/v2"
 	"go.laravel.com/db"
 	"go.laravel.com/model"
 	"go.laravel.com/storage"
@@ -25,7 +23,7 @@ var errImporterNotAdmin = errors.New("jobs: importer is no longer an active admi
 
 // importChunkSize bounds how many rows one chunk transaction applies
 // before committing and re-checking the importer's admin membership.
-const importChunkSize = 250
+const importChunkSize = 1000
 
 // ImportCatalog reads one stored spreadsheet (CSV or XLSX) and applies it to
 // the catalog. Existing SKUs update in place, so shared catalog links keep
@@ -127,29 +125,12 @@ func readStored(ctx context.Context, storagePath string) ([]byte, error) {
 
 // parseStoredImport parses one stored spreadsheet into import rows. CSV
 // goes through catalog.ParseImportCSV (one pass, no intermediate cells);
-// XLSX keeps the excelize path into ParseImportRows.
+// XLSX streams rows directly from the zip/XML worksheet into ImportRowParser.
 func parseStoredImport(data []byte, storagePath string) ([]catalog.ImportRow, []catalog.RowError, error) {
 	if strings.EqualFold(path.Ext(storagePath), ".xlsx") {
-		raw, err := spreadsheetRows(data)
-		if err != nil {
-			return nil, nil, err
-		}
-		return catalog.ParseImportRows(raw)
+		return parseXLSXStream(data)
 	}
 	return catalog.ParseImportCSV(data)
-}
-
-func spreadsheetRows(data []byte) ([][]string, error) {
-	f, err := excelize.OpenReader(bytes.NewReader(data))
-	if err != nil {
-		return nil, fmt.Errorf("could not open the Excel file: %w", err)
-	}
-	defer f.Close()
-	sheets := f.GetSheetList()
-	if len(sheets) == 0 {
-		return nil, fmt.Errorf("the Excel file has no sheets")
-	}
-	return f.GetRows(sheets[0])
 }
 
 func applyImportChunk(ctx context.Context, workspaceID, priceListID, importedByMemberID int64, rows []catalog.ImportRow) (int64, []catalog.RowError, error) {

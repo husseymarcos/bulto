@@ -181,12 +181,11 @@ var csvEquivHeaders = []string{
 }
 
 // csvEquivAlphabet is every byte class the fast path branches on: a
-// plain cell byte, a digit, both delimiters, LF, CR, an ASCII space
-// (trimmed; tab, VT and FF take the same branches), a non-ASCII space (U+00A0, trimmed only through the
-// UTF-8 decode branch) and U+0085 (a space to unicode.IsSpace whose
-// second byte is below 0xA0). The quote is left out: any '"' sends
-// ParseImportCSV to the stdlib reader, and the fuzzer covers it.
-var csvEquivAlphabet = []string{"a", "1", ",", ";", "\n", "\r", " ", "\u00a0", "\u0085"}
+// plain cell byte, a digit, both delimiters, double quote, LF, CR, an
+// ASCII space (trimmed; tab, VT and FF take the same branches), a
+// non-ASCII space (U+00A0, trimmed only through the UTF-8 decode branch)
+// and U+0085 (a space to unicode.IsSpace whose second byte is below 0xA0).
+var csvEquivAlphabet = []string{"a", "1", ",", ";", "\"", "\n", "\r", " ", "\u00a0", "\u0085"}
 
 func csvEquivMaxLen(t testing.TB) int {
 	raw := os.Getenv("CSV_EQUIV_MAX_LEN")

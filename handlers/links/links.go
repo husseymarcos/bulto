@@ -1,6 +1,7 @@
 package links
 
 import (
+	"context"
 	"errors"
 
 	"go.laravel.com/hash"
@@ -60,12 +61,12 @@ func Index(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	links, err := access.Links().With("price_list").With("created_by_member").
-		OrderByDesc("created_at").OrderByDesc("id").SimplePaginate(r, r.Page(30))
-	if err != nil {
-		return web.Fail(err)
-	}
-	return page(r, access, nil, links)
+	pageNum := r.Page(30)
+	loadLinks := inertia.Func(func(ctx context.Context) (any, error) {
+		return access.Links().With("price_list").With("created_by_member").
+			OrderByDesc("created_at").OrderByDesc("id").SimplePaginate(r.WithContext(ctx), pageNum)
+	})
+	return page(access, nil, loadLinks)
 }
 
 func Edit(r *web.Request) *web.Response {
@@ -77,7 +78,7 @@ func Edit(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	return page(r, access, &link, nil)
+	return page(access, &link, nil)
 }
 
 // Destroy revokes the link through the sharelinks module: it stays in the
@@ -174,31 +175,38 @@ type pickerProduct struct {
 	SKU  string `json:"sku"`
 }
 
-func page(r *web.Request, access admin.Access, link *models.CatalogLink, links any) *web.Response {
+func loadPickerProducts(access admin.Access) func(context.Context) ([]pickerProduct, error) {
+	return func(ctx context.Context) ([]pickerProduct, error) {
+		return admin.Scoped[models.Product](access).WhereEq("active", true).
+			OrderBy("name").OrderBy("id").Select("id", "name", "sku").Get[pickerProduct](ctx)
+	}
+}
+
+func page(access admin.Access, link *models.CatalogLink, links inertia.Func) *web.Response {
 	workspace := access.Workspace
-	lists, err := admin.Scoped[models.PriceList](access).OrderBy("name").OrderBy("id").Get(r)
-	if err != nil {
-		return web.Fail(err)
-	}
-	products, err := admin.Scoped[models.Product](access).WhereEq("active", true).
-		OrderBy("name").OrderBy("id").Select("id", "name", "sku").Get[pickerProduct](r)
-	if err != nil {
-		return web.Fail(err)
-	}
+	loadLists := inertia.Func(func(ctx context.Context) (any, error) {
+		return admin.Scoped[models.PriceList](access).OrderBy("name").OrderBy("id").Get(ctx)
+	})
 	props := inertia.Props{
-		"workspace": workspace, "lists": lists, "products": products,
+		"workspace": workspace,
+		"lists":     loadLists,
+	}
+	if link != nil && link.Scope == models.ScopeCurated {
+		props["products"] = inertia.Func(func(ctx context.Context) (any, error) {
+			return loadPickerProducts(access)(ctx)
+		})
+	} else {
+		props["products"] = inertia.Optional(loadPickerProducts(access))
 	}
 	if links != nil {
 		props["links"] = links
 	}
 	if link != nil {
-		productIDs, err := sharelinks.New(workspace.ID).Picks(r, link.ID)
-		if err != nil {
-			return web.Fail(err)
-		}
 		props["link"] = *link
 		props["link_has_pin"] = link.PinHash != nil
-		props["link_product_ids"] = productIDs
+		props["link_product_ids"] = inertia.Func(func(ctx context.Context) (any, error) {
+			return sharelinks.New(workspace.ID).Picks(ctx, link.ID)
+		})
 	}
 	return inertia.Render("Admin/Links", props)
 }

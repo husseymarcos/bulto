@@ -1,4 +1,4 @@
-import { Form, Link } from '@inertiajs/react';
+import { Form, Link, router } from '@inertiajs/react';
 import { Link2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import {
@@ -104,7 +104,7 @@ export default function Links({
     link_has_pin?: boolean;
     link_product_ids?: number[];
     lists: PriceList[];
-    products: Product[];
+    products?: Product[];
 }) {
     const url = adminUrl(workspace, 'links');
 
@@ -194,12 +194,32 @@ function LinkForm({
     linkHasPin?: boolean;
     linkProductIds?: number[];
     lists: PriceList[];
-    products: Product[];
+    products?: Product[];
 }) {
     const [scope, setScope] = useState<'full' | 'curated'>(link?.scope ?? 'full');
-    const [selected, setSelected] = useState<number[]>(() =>
-        (linkProductIds ?? []).filter((id) => products.some((product) => product.id === id)),
-    );
+    const [selected, setSelected] = useState<number[]>(() => {
+        const initial = linkProductIds ?? [];
+        return products ? initial.filter((id) => products.some((product) => product.id === id)) : initial;
+    });
+    const [loadingProducts, setLoadingProducts] = useState(false);
+    const [productsError, setProductsError] = useState(false);
+
+    const loadProducts = () => {
+        setLoadingProducts(true);
+        setProductsError(false);
+        router.reload({
+            only: ['products'],
+            onError: () => setProductsError(true),
+            onFinish: () => setLoadingProducts(false),
+        });
+    };
+
+    useEffect(() => {
+        if (scope === 'curated' && products === undefined) {
+            loadProducts();
+        }
+    }, [scope, products]);
+
     const toggle = (id: number, checked: boolean) =>
         setSelected((current) => (checked ? [...current, id] : current.filter((value) => value !== id)));
     return (
@@ -285,7 +305,18 @@ function LinkForm({
                         <fieldset className="admin-picker">
                             <legend>Productos de la selección ({selected.length}/20, mínimo 5)</legend>
                             {errors.product_ids && <p className="admin-error">{errors.product_ids}</p>}
-                            {products.length === 0 ? (
+                            {loadingProducts ? (
+                                <p className="admin-empty">Cargando productos...</p>
+                            ) : products === undefined ? (
+                                <p className="admin-empty">
+                                    {productsError ? 'No se pudieron cargar los productos.' : 'Cargando productos...'}{' '}
+                                    {productsError && (
+                                        <Button variant="secondary" type="button" onClick={loadProducts}>
+                                            Reintentar
+                                        </Button>
+                                    )}
+                                </p>
+                            ) : products.length === 0 ? (
                                 <p className="admin-empty">No hay productos activos para elegir.</p>
                             ) : (
                                 products.map((product) => (
@@ -335,7 +366,11 @@ function LinkForm({
                         <input type="checkbox" name="active" defaultChecked={link?.active ?? true} /> Link activo
                     </label>
                     <div className="admin-actions">
-                        <Button variant="primary" type="submit" disabled={processing}>
+                        <Button
+                            variant="primary"
+                            type="submit"
+                            disabled={processing || (scope === 'curated' && products === undefined)}
+                        >
                             Guardar link
                         </Button>
                     </div>

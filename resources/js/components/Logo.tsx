@@ -1,6 +1,5 @@
 import mark from '../../images/bulto-mark.svg';
 import dragon from '../../images/dragon-flight.webp';
-import './Logo.css';
 
 export function Logo({ className }: { className: string }) {
     return <img src={mark} alt="" aria-hidden="true" className={`shrink-0 object-contain ${className}`} />;

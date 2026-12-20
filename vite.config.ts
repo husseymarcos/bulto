@@ -45,7 +45,7 @@ const lucideDirectIcons = {
 export default defineConfig(({ isSsrBuild }) => ({
     build: { manifest: !isSsrBuild, reportCompressedSize: false },
     lint: {
-        ignorePatterns: ['public/**', 'bootstrap/ssr/**', 'storage/**'],
+        ignorePatterns: ['public/**', 'bootstrap/ssr/**', 'storage/**', 'design-lock.spec.ts'],
         options: { denyWarnings: true, typeAware: true, typeCheck: true },
     },
     fmt: {

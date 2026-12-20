@@ -10,3 +10,6 @@
 /storage/framework/air-queue
 /storage/database.sqlite*
 /resources/js/elyx/tailwind.css
+/.lh
+/test-results
+/playwright-report

@@ -1,5 +1,5 @@
 import { Head } from '@inertiajs/react';
-import { Suspense, lazy } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { CTA, Footer, Nav, focus, rise } from '../landing/chrome';
 import { AppWindow } from '../landing/AppWindow';
 
@@ -18,13 +18,46 @@ export default function Welcome() {
             <Nav />
             <main>
                 <Hero />
-                <Suspense fallback={null}>
-                    <BelowFold />
-                </Suspense>
+                <DeferredBelowFold />
             </main>
             <Footer />
         </div>
     );
+}
+
+// Below-fold sections mount only when scrolled near, keeping their render and
+// style/layout cost out of the initial load (mobile TBT). The 1600px margin
+// mounts them while still off-screen, so the footer never visibly shifts.
+function DeferredBelowFold() {
+    const sentinelRef = useRef<HTMLDivElement>(null);
+    const [show, setShow] = useState(false);
+
+    useEffect(() => {
+        const sentinel = sentinelRef.current;
+        if (!sentinel) {
+            return;
+        }
+        const observer = new IntersectionObserver(
+            ([entry]) => {
+                if (entry.isIntersecting) {
+                    setShow(true);
+                    observer.disconnect();
+                }
+            },
+            { rootMargin: '1600px' },
+        );
+        observer.observe(sentinel);
+        return () => observer.disconnect();
+    }, []);
+
+    if (show) {
+        return (
+            <Suspense fallback={null}>
+                <BelowFold />
+            </Suspense>
+        );
+    }
+    return <div ref={sentinelRef} aria-hidden className="min-h-[60vh]" />;
 }
 
 function Hero() {

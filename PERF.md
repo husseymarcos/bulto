@@ -51,3 +51,17 @@ Top mobile opportunities from `.lh/mobile-3.json`:
 | 4 | Merge `Logo.css` into `app.css` to remove extra render-blocking stylesheet request | 74* (94 on run 3) | 96* (99 on run 3) | Mobile FCP 0.9s, LCP 0.9s, CLS 0.001, SI 1.2s (run 3 as host load fell 33→12); desktop FCP/LCP 0.2s, CLS 0 | Keep |
 | 5 | `content-visibility: auto` on below-the-fold sections in `Welcome.tsx` | — | — | Failed Playwright design lock (`/` @ 390 & 1440: 2–3% pixel diff because `content-visibility: auto` skips off-screen paint when scrolled back to top) | Reverted |
 | 6 | Code-split below-the-fold landing sections (`BelowFold.tsx` via `React.lazy`) and extract `AppWindow.tsx` | 95→99* | 100* | Initial `Welcome` chunk 31.2 kB → 8.95 kB (-71%); design lock 6/6 green; FCP/LCP 0.9s mobile, 0.2–0.3s desktop, CLS 0; *host load 23 skewed TBT during run | Keep |
+| 7 | Defer `BelowFold` mounting until scrolled within 1600px (`DeferredBelowFold` + `IntersectionObserver` in `Welcome.tsx`) | 92→100 | 100 | Mobile TBT 280–500ms → 60–140ms (median-of-3 runs 99/100/100); desktop TBT 0ms ×3; design lock 6/6 green; FAQ interaction verified after deferred mount | Keep |
+
+## Final Results (local production build, idle host)
+
+`./lh.sh http://127.0.0.1:8147` on `/` (median of 3):
+
+- **Mobile median:** `100` (runs: 99, 100, 100) — FCP `0.9 s`, LCP `0.9 s`, TBT `60–140 ms`, CLS `0.001`, SI `1.0–1.1 s`
+- **Desktop median:** `100` (runs: 100, 100, 100) — FCP/LCP `0.3 s`, TBT `0 ms`, CLS `0`, SI `0.4–0.6 s`
+
+Single-run Performance: buyer catalog `/c/demo-1-13a04e51` mobile `100` / desktop `100`; `/login` mobile `100` / desktop `100`.
+
+Full all-categories run on `/`: Performance `98–100`, Accessibility `94` (unchanged from baseline; pre-existing `color-contrast` and `heading-order` failures in the design-locked landing), Best Practices `100`, SEO `100`.
+
+Note: Lighthouse mobile TBT is measured on the host CPU, so sibling `go build`/`go test` load on this shared host can depress scores (observed medians 68–92 under load 15–20 vs 100 at load ~2). Re-measure on an idle host before doubting a regression.

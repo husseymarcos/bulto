@@ -118,7 +118,10 @@ func Destroy(r *web.Request) *web.Response {
 		if inUse {
 			return httperr.Invalid("delete", "Quitá esta categoría de sus productos antes de eliminarla.")
 		}
-		return model.Delete(r, &category)
+		if err := model.Delete(r, &category); err != nil {
+			return err
+		}
+		return models.BumpCatalogVersion(r, workspace.ID)
 	})
 	if err != nil {
 		return web.Fail(err)

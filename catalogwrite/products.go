@@ -101,6 +101,9 @@ func (w Writer) writeProduct(ctx context.Context, existing *models.Product, cate
 			if err := updateRow(ctx, "products", w.workspaceID, staged.ID, values); err != nil {
 				return models.Product{}, err
 			}
+			if err := models.BumpCatalogVersion(ctx, w.workspaceID); err != nil {
+				return models.Product{}, err
+			}
 			staged.UpdatedAt = now
 		}
 		return staged, nil
@@ -127,6 +130,9 @@ func (w Writer) writeProduct(ctx context.Context, existing *models.Product, cate
 		"sort_order": staged.SortOrder, "created_at": now, "updated_at": now,
 	})
 	if err != nil {
+		return models.Product{}, err
+	}
+	if err := models.BumpCatalogVersion(ctx, w.workspaceID); err != nil {
 		return models.Product{}, err
 	}
 	staged.ID = id
@@ -164,12 +170,18 @@ func (w Writer) SaveProduct(ctx context.Context, product models.Product, in Prod
 		if err := model.Create(ctx, &product); err != nil {
 			return models.Product{}, err
 		}
+		if err := models.BumpCatalogVersion(ctx, w.workspaceID); err != nil {
+			return models.Product{}, err
+		}
 		return product, nil
 	}
 	if err := model.Update(ctx, &product, db.Values{
 		"category_id": in.CategoryID, "sku": in.SKU, "name": in.Name,
 		"description": in.Description, "stock_status": in.StockStatus, "active": in.Active,
 	}); err != nil {
+		return models.Product{}, err
+	}
+	if err := models.BumpCatalogVersion(ctx, w.workspaceID); err != nil {
 		return models.Product{}, err
 	}
 	return product, nil
@@ -258,6 +270,11 @@ func (w Writer) SetTiers(ctx context.Context, product models.Product, inputs []T
 		}
 		for _, tier := range inserted {
 			result[tier.SortOrder] = tier
+		}
+	}
+	if len(removed) > 0 || len(updates) > 0 || len(creates) > 0 {
+		if err := models.BumpCatalogVersion(ctx, w.workspaceID); err != nil {
+			return nil, err
 		}
 	}
 	return result, nil
@@ -352,6 +369,9 @@ func (w Writer) writeTier(ctx context.Context, productID int64, siblings []model
 			}); err != nil {
 				return models.PackagingTier{}, err
 			}
+			if err := models.BumpCatalogVersion(ctx, w.workspaceID); err != nil {
+				return models.PackagingTier{}, err
+			}
 			staged.Label, staged.UnitsPerPack, staged.MinPacks = in.Label, in.UnitsPerPack, in.MinPacks
 			staged.UpdatedAt = now
 		}
@@ -374,6 +394,9 @@ func (w Writer) writeTier(ctx context.Context, productID int64, siblings []model
 		"created_at": now, "updated_at": now,
 	})
 	if err != nil {
+		return models.PackagingTier{}, err
+	}
+	if err := models.BumpCatalogVersion(ctx, w.workspaceID); err != nil {
 		return models.PackagingTier{}, err
 	}
 	staged.ID = id

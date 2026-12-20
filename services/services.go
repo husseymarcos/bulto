@@ -5,12 +5,22 @@ import (
 
 	laravel "go.laravel.com"
 	"go.laravel.com/config"
+
+	"app/buyervisit"
 )
 
-type Services struct{}
+type Services struct {
+	CatalogPages *buyervisit.PageCache
+}
 
 func New(env *config.Env, app *laravel.App) Services {
-	return Services{}
+	return Services{
+		CatalogPages: buyervisit.NewPageCache(
+			buyervisit.DefaultCacheEntries,
+			buyervisit.DefaultCacheBytes,
+			buyervisit.DefaultCacheTTL,
+		),
+	}
 }
 
 func From(ctx context.Context) *Services {

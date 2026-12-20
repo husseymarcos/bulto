@@ -31,6 +31,9 @@ func (w Writer) EnsureCategory(ctx context.Context, name string) (models.Categor
 	if err := model.Create(ctx, &category); err != nil {
 		return models.Category{}, err
 	}
+	if err := models.BumpCatalogVersion(ctx, w.workspaceID); err != nil {
+		return models.Category{}, err
+	}
 	return category, nil
 }
 
@@ -52,9 +55,15 @@ func (w Writer) SaveCategory(ctx context.Context, category models.Category, name
 		if err := model.Create(ctx, &category); err != nil {
 			return models.Category{}, err
 		}
+		if err := models.BumpCatalogVersion(ctx, w.workspaceID); err != nil {
+			return models.Category{}, err
+		}
 		return category, nil
 	}
 	if err := model.Update(ctx, &category, db.Values{"name": name, "slug": slug}); err != nil {
+		return models.Category{}, err
+	}
+	if err := models.BumpCatalogVersion(ctx, w.workspaceID); err != nil {
 		return models.Category{}, err
 	}
 	category.Name, category.Slug = name, slug

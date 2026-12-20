@@ -13,6 +13,7 @@ import (
 	"app/buyervisit"
 	"app/httperr"
 	"app/models"
+	"app/services"
 )
 
 type unlockForm struct {
@@ -32,7 +33,7 @@ func Show(r *web.Request) *web.Response {
 	if err != nil {
 		return buyervisit.Fail(err)
 	}
-	page, err := visit.Page(r)
+	page, err := services.From(r).CatalogPages.Page(r, visit)
 	if err != nil {
 		return buyervisit.Fail(err)
 	}
@@ -45,8 +46,8 @@ func Show(r *web.Request) *web.Response {
 		"show_prices": visit.PriceList.ShowPrices,
 	}
 	if !page.Locked {
-		props["products"] = page.Products
-		props["categories"] = page.Categories
+		props["products"] = page.ProductsJSON
+		props["categories"] = page.CategoriesJSON
 	}
 	mergeHead(r, visit.Link, visit.Workspace, page.CoverImage, !page.Locked)
 	resp := inertia.Render("Catalog/Show", props)

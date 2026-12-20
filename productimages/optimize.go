@@ -94,7 +94,10 @@ func (j OptimizeProductImage) Handle(ctx context.Context) error {
 		var err error
 		updated, err = model.Query[models.ProductImage]().WhereEq("id", row.ID).
 			Update(tx, db.Values{"thumb_path": thumbPath})
-		return err
+		if err != nil || updated == 0 {
+			return err
+		}
+		return models.BumpCatalogVersion(tx, j.WorkspaceID)
 	})
 	if err != nil {
 		return err

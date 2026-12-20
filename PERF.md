@@ -46,3 +46,4 @@ Top mobile opportunities from `.lh/mobile-3.json`:
 | --- | --- | ---: | ---: | --- | --- |
 | 0 | Baseline | 82 | 99 | FCP 1.7s, LCP 4.3s, TBT 180ms, CLS 0.01 | Baseline |
 | 1 | Add immutable `Cache-Control` for `/build/assets/*` & static icons (`bootstrap/cache.go`) | 43* | 64* | `cache-insight` 0→1 (491 KiB saved); *host CPU load 33.8 skewed TBT to 8s during run | Keep |
+| 2 | Add HTTP gzip compression middleware (`bootstrap/compress.go`) | 55* | 72* | Mobile FCP 1.7s→1.4s, LCP 4.3s→3.1–3.5s, desktop LCP 0.9s→0.7s; `document-latency-insight` 0.5→1, `unused-css-rules` gone; *host load 29–32 skewed TBT | Keep |

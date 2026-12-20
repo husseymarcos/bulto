@@ -30,4 +30,5 @@ var All = []db.Migration{
 	{Name: "2026_12_18_100100_add_products_workspace_name_index", Run: addProductsWorkspaceNameIndex},
 	{Name: "2026_12_20_100000_add_catalog_events_occurred_at_index", Run: addCatalogEventsOccurredAtIndex},
 	{Name: "2026_12_20_100100_add_quote_requests_range_index", Run: addQuoteRequestsRangeIndex},
+	{Name: "2026_12_20_100200_add_catalog_links_listing_indexes", Run: addCatalogLinksListingIndexes},
 }

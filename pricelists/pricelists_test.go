@@ -350,6 +350,205 @@ func TestRegisterCountsDistinctPricedProductsAndLinks(t *testing.T) {
 	}
 }
 
+func TestRegisterZeroCountsAndWorkspaceScoping(t *testing.T) {
+	s := newListSetup(t)
+	emptyList := s.create(t, pricelists.Input{Name: "Empty", Currency: models.ARS, ShowPrices: true})
+	linkedOnly := s.create(t, pricelists.Input{Name: "LinkedOnly", Currency: models.USD, ShowPrices: false})
+	pricedOnly := s.create(t, pricelists.Input{Name: "PricedOnly", Currency: models.ARS, ShowPrices: true, IsDefault: true})
+
+	p1 := s.product(t, "SKU-SCOPE-1")
+	t1 := s.tier(t, p1, "Unidad", 1)
+	t2 := s.tier(t, p1, "Caja x12", 12)
+	if err := s.svc.SetPrice(s.ctx(), pricedOnly.ID, t1.ID, cents(100)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.svc.SetPrice(s.ctx(), pricedOnly.ID, t2.ID, cents(1000)); err != nil {
+		t.Fatal(err)
+	}
+
+	member := s.client.Create(factories.WorkspaceMember.Recycle(s.workspace))
+	link := models.CatalogLink{
+		WorkspaceID: s.workspace.ID, CreatedByMemberID: member.ID, PriceListID: linkedOnly.ID,
+		Token: "scope-link-token", Title: "Cliente", Scope: models.ScopeFull, Active: true,
+	}
+	if err := model.Create(s.ctx(), &link); err != nil {
+		t.Fatal(err)
+	}
+
+	// Populate a second workspace so cross-workspace rows must not leak into s.svc.Register.
+	otherWS := s.client.Create(factories.Workspace)
+	otherSvc := pricelists.New(otherWS.ID)
+	otherList, err := otherSvc.Create(s.ctx(), pricelists.Input{
+		Name: "Foreign", Currency: models.ARS, ShowPrices: true, IsDefault: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherProduct := s.client.Create(factories.Product.Recycle(otherWS), func(p *models.Product) {
+		p.SKU = "SKU-FOREIGN-1"
+	})
+	otherTier := s.client.Create(factories.PackagingTier.Recycle(otherWS).
+		For("product", otherProduct).State(factories.Units("Unidad", 1, 1)))
+	if err := otherSvc.SetPrice(s.ctx(), otherList.ID, otherTier.ID, cents(200)); err != nil {
+		t.Fatal(err)
+	}
+	otherMember := s.client.Create(factories.WorkspaceMember.Recycle(otherWS))
+	otherLink := models.CatalogLink{
+		WorkspaceID: otherWS.ID, CreatedByMemberID: otherMember.ID, PriceListID: otherList.ID,
+		Token: "foreign-link-token", Title: "Foreign", Scope: models.ScopeFull, Active: true,
+	}
+	if err := model.Create(s.ctx(), &otherLink); err != nil {
+		t.Fatal(err)
+	}
+
+	rows, err := s.svc.Register(s.ctx())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []pricelists.Row{
+		{ID: emptyList.ID, Name: "Empty", Currency: models.ARS, ShowPrices: true, IsDefault: false, PricedProducts: 0, Links: 0},
+		{ID: linkedOnly.ID, Name: "LinkedOnly", Currency: models.USD, ShowPrices: false, IsDefault: false, PricedProducts: 0, Links: 1},
+		{ID: pricedOnly.ID, Name: "PricedOnly", Currency: models.ARS, ShowPrices: true, IsDefault: true, PricedProducts: 1, Links: 0},
+	}
+	if len(rows) != len(want) {
+		t.Fatalf("rows = %+v, want %+v", rows, want)
+	}
+	for i := range want {
+		if rows[i] != want[i] {
+			t.Fatalf("rows[%d] = %+v, want %+v", i, rows[i], want[i])
+		}
+	}
+}
+
+func BenchmarkRegister(b *testing.B) {
+	client := tests.New(b)
+	ctx := client.Context()
+	workspace := client.Create(factories.Workspace)
+	svc := pricelists.New(workspace.ID)
+	member := client.Create(factories.WorkspaceMember.Recycle(workspace))
+
+	const (
+		numLists        = 8
+		numProducts     = 5000
+		tiersPerProduct = 2
+		numLinks        = 500
+	)
+
+	lists := make([]models.PriceList, numLists)
+	for i := range numLists {
+		list, err := svc.Create(ctx, pricelists.Input{
+			Name:       fmt.Sprintf("Lista %02d", i+1),
+			Currency:   models.ARS,
+			ShowPrices: true,
+			IsDefault:  i == 0,
+		})
+		if err != nil {
+			b.Fatal(err)
+		}
+		lists[i] = list
+	}
+
+	bulkInsert := func(table, columns, row string, count int, args func(i int) []any) {
+		b.Helper()
+		const batchSize = 400
+		for start := 1; start <= count; start += batchSize {
+			end := min(start+batchSize-1, count)
+			var sb strings.Builder
+			fmt.Fprintf(&sb, "INSERT INTO %s (%s) VALUES ", table, columns)
+			flat := make([]any, 0, (end-start+1)*8)
+			for i := start; i <= end; i++ {
+				if i > start {
+					sb.WriteByte(',')
+				}
+				sb.WriteString(row)
+				flat = append(flat, args(i)...)
+			}
+			if _, err := db.Exec(ctx, sb.String(), flat...); err != nil {
+				b.Fatalf("insert into %s: %v", table, err)
+			}
+		}
+	}
+
+	bulkInsert("products",
+		"id, workspace_id, sku, name, stock_status, active, sort_order, created_at, updated_at",
+		"(?,?,?,?,'in_stock',1,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+		numProducts,
+		func(i int) []any {
+			return []any{int64(i), workspace.ID, fmt.Sprintf("SKU-%05d", i), fmt.Sprintf("Product %d", i), i}
+		})
+
+	totalTiers := numProducts * tiersPerProduct
+	bulkInsert("packaging_tiers",
+		"id, workspace_id, product_id, label, units_per_pack, min_packs, sort_order, created_at, updated_at",
+		"(?,?,?,?,?,1,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+		totalTiers,
+		func(i int) []any {
+			productID := int64((i-1)/tiersPerProduct + 1)
+			tierIdx := (i - 1) % tiersPerProduct
+			label := "Unidad"
+			units := int64(1)
+			if tierIdx == 1 {
+				label = "Caja x12"
+				units = 12
+			}
+			return []any{int64(i), workspace.ID, productID, label, units, tierIdx}
+		})
+
+	// Leave the last list with 0 priced products to exercise zero-count handling.
+	for listIdx := range numLists - 1 {
+		listID := lists[listIdx].ID
+		if _, err := db.Exec(ctx,
+			"INSERT INTO price_list_items (workspace_id, price_list_id, packaging_tier_id, unit_price_cents, created_at, updated_at) "+
+				"SELECT workspace_id, ?, id, 1000, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP FROM packaging_tiers WHERE workspace_id = ?",
+			listID, workspace.ID); err != nil {
+			b.Fatalf("insert price_list_items for list %d: %v", listIdx, err)
+		}
+	}
+
+	bulkInsert("catalog_links",
+		"workspace_id, created_by_member_id, price_list_id, token, title, scope, active, created_at, updated_at",
+		"(?,?,?,?,?,'full',1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+		numLinks,
+		func(i int) []any {
+			// Spread links across the first 7 lists; leave the last list at 0 links.
+			listID := lists[(i-1)%(numLists-1)].ID
+			return []any{workspace.ID, member.ID, listID, fmt.Sprintf("bench-token-%05d", i), fmt.Sprintf("Client %d", i)}
+		})
+
+	// Sanity-check exact output once before benchmarking.
+	rows, err := svc.Register(ctx)
+	if err != nil {
+		b.Fatal(err)
+	}
+	if len(rows) != numLists {
+		b.Fatalf("len(rows) = %d, want %d", len(rows), numLists)
+	}
+	for i := range numLists - 1 {
+		wantLinks := numLinks / (numLists - 1)
+		if i < numLinks%(numLists-1) {
+			wantLinks++
+		}
+		if rows[i].PricedProducts != numProducts || rows[i].Links != wantLinks {
+			b.Fatalf("rows[%d] = %+v, want PricedProducts=%d Links=%d", i, rows[i], numProducts, wantLinks)
+		}
+	}
+	if last := rows[numLists-1]; last.PricedProducts != 0 || last.Links != 0 {
+		b.Fatalf("last row = %+v, want zero counts", last)
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		got, err := svc.Register(ctx)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if len(got) != numLists {
+			b.Fatalf("len(got) = %d, want %d", len(got), numLists)
+		}
+	}
+}
+
 func TestEnsureDefaultCreatesOnceAndDefaultPricesReadsIt(t *testing.T) {
 	s := newListSetup(t)
 	product := s.product(t, "SKU-DEF-1")

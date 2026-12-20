@@ -20,9 +20,9 @@ type Row struct {
 	Links          int             `json:"links_count"`
 }
 
-type pricedProduct struct {
+type listCount struct {
 	PriceListID int64 `db:"price_list_id"`
-	ProductID   int64 `db:"product_id"`
+	Total       int   `db:"total"`
 }
 
 // Register lists this workspace's price lists in name order, each with
@@ -44,29 +44,34 @@ func (s Service) Register(ctx context.Context) ([]Row, error) {
 	if len(lists) == 0 {
 		return rows, nil
 	}
-	pairs, err := db.Table("price_list_items").
+	productCounts, err := db.Table("price_list_items").
 		Join("packaging_tiers", "packaging_tiers.id", "=", "price_list_items.packaging_tier_id").
-		Select("price_list_items.price_list_id", "packaging_tiers.product_id").
+		Select("price_list_items.price_list_id").
+		SelectRaw("COUNT(DISTINCT packaging_tiers.product_id) AS total").
 		WhereEq("price_list_items.workspace_id", s.workspaceID).
 		WhereEq("packaging_tiers.workspace_id", s.workspaceID).
-		GroupBy("price_list_items.price_list_id", "packaging_tiers.product_id").
-		Get[pricedProduct](ctx)
+		GroupBy("price_list_items.price_list_id").
+		Get[listCount](ctx)
 	if err != nil {
 		return nil, err
 	}
-	for _, pair := range pairs {
-		if i, ok := index[pair.PriceListID]; ok {
-			rows[i].PricedProducts++
+	for _, count := range productCounts {
+		if i, ok := index[count.PriceListID]; ok {
+			rows[i].PricedProducts = count.Total
 		}
 	}
-	links, err := db.Table("catalog_links").Select("price_list_id").
-		WhereEq("workspace_id", s.workspaceID).Get[models.CatalogLink](ctx)
+	linkCounts, err := db.Table("catalog_links").
+		Select("price_list_id").
+		SelectRaw("COUNT(*) AS total").
+		WhereEq("workspace_id", s.workspaceID).
+		GroupBy("price_list_id").
+		Get[listCount](ctx)
 	if err != nil {
 		return nil, err
 	}
-	for _, link := range links {
-		if i, ok := index[link.PriceListID]; ok {
-			rows[i].Links++
+	for _, count := range linkCounts {
+		if i, ok := index[count.PriceListID]; ok {
+			rows[i].Links = count.Total
 		}
 	}
 	return rows, nil

@@ -41,7 +41,7 @@ registry:
 builder:
     arch: amd64
 
-# SQLite database, session/cache/queue tables (all in the same file), product
+# SQLite database (including queue tables), product
 # images (public disk) and import spreadsheets (local disk) live here.
 volumes:
     - 'bulto_storage:/app/storage'
@@ -56,8 +56,8 @@ env:
         SERVER_PORT: '8000'
         SERVER_SHUTDOWN_TIMEOUT: '25'
         DATABASE_URL: sqlite:/app/storage/database.sqlite?_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-64000)
-        SESSION_DRIVER: database
-        CACHE_STORE: database
+        SESSION_DRIVER: cookie
+        CACHE_STORE: memory
         QUEUE_CONNECTION: database
         LOG_CHANNEL: stderr
         LOG_LEVEL: info

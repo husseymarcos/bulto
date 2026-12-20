@@ -45,3 +45,4 @@ Top mobile opportunities from `.lh/mobile-3.json`:
 | # | Fix | Mobile (median) | Desktop (median) | Key metrics (mobile) | Decision |
 | --- | --- | ---: | ---: | --- | --- |
 | 0 | Baseline | 82 | 99 | FCP 1.7s, LCP 4.3s, TBT 180ms, CLS 0.01 | Baseline |
+| 1 | Add immutable `Cache-Control` for `/build/assets/*` & static icons (`bootstrap/cache.go`) | 43* | 64* | `cache-insight` 0→1 (491 KiB saved); *host CPU load 33.8 skewed TBT to 8s during run | Keep |

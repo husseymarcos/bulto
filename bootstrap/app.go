@@ -36,6 +36,8 @@ func Options() laravel.Options {
 			// private ranges, never from the internet at large.
 			m.Proxies = []string{"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"}
 
+			m.Global.Append(staticCacheHeaders{})
+
 			m.Web.Append(auth.Session[models.User]{})
 
 			m.Web.Append(inertia.Middleware{

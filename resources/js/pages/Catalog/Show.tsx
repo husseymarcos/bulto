@@ -1,6 +1,6 @@
 import { Form } from '@inertiajs/react';
 import { Check, Search } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
     BuyerProductCard,
     CloseButton,
@@ -14,6 +14,14 @@ import {
 import { Button, TextInput, Textarea } from '../../components/ui';
 import { formatMoney } from '../../lib/money';
 import { buildTierIndex, cents, deriveCart, packCents } from './cart';
+import {
+    DEFAULT_GRID_GAP,
+    DEFAULT_ROW_HEIGHT,
+    DEFAULT_VIEWPORT_HEIGHT,
+    columnsForWidth,
+    computeGridWindow,
+    computeScrollRow,
+} from './virtualGrid';
 
 type Tier = {
     id: number;
@@ -139,6 +147,49 @@ function savings(base: Tier | undefined, tier: Tier): number {
     return Number(((baseCents - cents(tier.unit_price_cents)) * 100n) / baseCents);
 }
 
+const EMPTY_TIER_LABELS: string[] = [];
+
+const ProductGridItem = memo(function ProductGridItem({
+    productId,
+    name,
+    stockStatus,
+    thumbUrl,
+    tierLabels,
+    priceCents,
+    currency,
+    inCart,
+    onSelect,
+    onRegisterCard,
+}: {
+    productId: number;
+    name: string;
+    stockStatus: string;
+    thumbUrl: string | null;
+    tierLabels: string[];
+    priceCents: string | number | null;
+    currency: string;
+    inCart: number;
+    onSelect?: () => void;
+    onRegisterCard: (productId: number, el: HTMLLIElement | null) => void;
+}) {
+    const ref = useCallback((el: HTMLLIElement | null) => onRegisterCard(productId, el), [productId, onRegisterCard]);
+
+    return (
+        <li ref={ref} data-product-id={productId}>
+            <BuyerProductCard
+                name={name}
+                stockStatus={stockStatus}
+                thumbUrl={thumbUrl}
+                tierLabels={tierLabels}
+                priceCents={priceCents}
+                currency={currency}
+                inCart={inCart}
+                onSelect={onSelect}
+            />
+        </li>
+    );
+});
+
 export default function Show({
     workspace,
     link,
@@ -160,6 +211,7 @@ export default function Show({
     const all = products ?? [];
     const cats = categories ?? [];
     const [query, setQuery] = useState('');
+    const deferredQuery = useDeferredValue(query);
     const [categoryID, setCategoryID] = useState(0);
     const [cart, setCart] = useState<Record<number, number>>(() => readStoredCart(link.token, all));
     const [selected, setSelected] = useState<Product | null>(null);
@@ -182,13 +234,104 @@ export default function Show({
     }, [all]);
 
     const visible = useMemo(() => {
-        const needle = normalize(query.trim());
+        const needle = normalize(deferredQuery.trim());
         return all.filter((product) => {
             if (categoryID !== 0 && product.category_id !== categoryID) return false;
             if (needle === '') return true;
             return searchIndex.get(product.id)?.haystack.includes(needle) ?? false;
         });
-    }, [all, categoryID, query, searchIndex]);
+    }, [all, categoryID, deferredQuery, searchIndex]);
+
+    const listRef = useRef<HTMLUListElement>(null);
+    const listTopRef = useRef(0);
+    const [gridMetrics, setGridMetrics] = useState(() => ({
+        columns: typeof window === 'undefined' ? 4 : columnsForWidth(window.innerWidth),
+        rowHeight: DEFAULT_ROW_HEIGHT,
+        gap: DEFAULT_GRID_GAP,
+        viewportHeight: typeof window === 'undefined' ? DEFAULT_VIEWPORT_HEIGHT : window.innerHeight,
+    }));
+    const metricsRef = useRef(gridMetrics);
+    metricsRef.current = gridMetrics;
+    const [scrollRow, setScrollRow] = useState(0);
+
+    const hasVisibleProducts = !locked && visible.length > 0;
+
+    useEffect(() => {
+        if (!hasVisibleProducts) return;
+        const el = listRef.current;
+        if (!el) return;
+
+        let rafId = 0;
+
+        const updateScrollRow = () => {
+            rafId = 0;
+            const { rowHeight, gap } = metricsRef.current;
+            const nextRow = computeScrollRow(window.scrollY, listTopRef.current, rowHeight, gap);
+            setScrollRow((current) => (current === nextRow ? current : nextRow));
+        };
+
+        const measure = () => {
+            const node = listRef.current;
+            if (!node) return;
+            const style = window.getComputedStyle(node);
+            const trackCount = style.gridTemplateColumns.split(' ').filter(Boolean).length;
+            const columns = trackCount > 0 ? trackCount : columnsForWidth(window.innerWidth);
+            const parsedGap = Number.parseFloat(style.rowGap);
+            const gap = Number.isFinite(parsedGap) && parsedGap >= 0 ? parsedGap : DEFAULT_GRID_GAP;
+            const firstCard = node.firstElementChild as HTMLElement | null;
+            const measuredHeight = firstCard ? Math.round(firstCard.getBoundingClientRect().height) : 0;
+            const rowHeight = measuredHeight > 0 ? measuredHeight : metricsRef.current.rowHeight;
+            const viewportHeight = window.innerHeight || DEFAULT_VIEWPORT_HEIGHT;
+            listTopRef.current = node.getBoundingClientRect().top + window.scrollY;
+
+            setGridMetrics((current) =>
+                current.columns === columns &&
+                current.rowHeight === rowHeight &&
+                current.gap === gap &&
+                current.viewportHeight === viewportHeight
+                    ? current
+                    : { columns, rowHeight, gap, viewportHeight },
+            );
+            const nextRow = computeScrollRow(window.scrollY, listTopRef.current, rowHeight, gap);
+            setScrollRow((current) => (current === nextRow ? current : nextRow));
+        };
+
+        const onScroll = () => {
+            if (rafId !== 0) return;
+            rafId = window.requestAnimationFrame(updateScrollRow);
+        };
+
+        measure();
+        const resizeObserver = new ResizeObserver(measure);
+        resizeObserver.observe(el);
+        window.addEventListener('scroll', onScroll, { passive: true });
+        window.addEventListener('resize', measure);
+
+        return () => {
+            resizeObserver.disconnect();
+            window.removeEventListener('scroll', onScroll);
+            window.removeEventListener('resize', measure);
+            if (rafId !== 0) window.cancelAnimationFrame(rafId);
+        };
+    }, [hasVisibleProducts]);
+
+    const gridWindow = useMemo(
+        () =>
+            computeGridWindow({
+                totalItems: visible.length,
+                columns: gridMetrics.columns,
+                rowHeight: gridMetrics.rowHeight,
+                gap: gridMetrics.gap,
+                scrollRow,
+                viewportHeight: gridMetrics.viewportHeight,
+            }),
+        [visible.length, gridMetrics, scrollRow],
+    );
+
+    const windowedProducts = useMemo(
+        () => visible.slice(gridWindow.startIndex, gridWindow.endIndex),
+        [visible, gridWindow.startIndex, gridWindow.endIndex],
+    );
 
     const categoryCounts = useMemo(() => {
         const counts = new Map<number, number>();
@@ -237,10 +380,30 @@ export default function Show({
     const closeCart = useCallback(() => setCartOpen(false), []);
 
     const seenViews = useRef(new Set<number>());
+    const viewObserverRef = useRef<IntersectionObserver | null>(null);
+    const observedCardsRef = useRef<Map<number, HTMLLIElement>>(new Map());
     // Packs per product before the last cart change, so the first add of
     // a product fires one add_to_cart beacon (the server deduplicates
     // per session and product on top of this).
     const cartProductsRef = useRef<Map<number, number>>(new Map());
+
+    const registerCard = useCallback((productId: number, el: HTMLLIElement | null) => {
+        const observer = viewObserverRef.current;
+        if (el === null) {
+            const prev = observedCardsRef.current.get(productId);
+            if (prev) {
+                observer?.unobserve(prev);
+                observedCardsRef.current.delete(productId);
+            }
+            return;
+        }
+        if (seenViews.current.has(productId)) return;
+        const prev = observedCardsRef.current.get(productId);
+        if (prev === el) return;
+        if (prev) observer?.unobserve(prev);
+        observedCardsRef.current.set(productId, el);
+        observer?.observe(el);
+    }, []);
 
     useEffect(() => {
         track(link.token, 'link_open');
@@ -261,17 +424,25 @@ export default function Show({
                     if (!id || seenViews.current.has(id)) continue;
                     seenViews.current.add(id);
                     observer.unobserve(entry.target);
+                    observedCardsRef.current.delete(id);
                     track(link.token, 'product_view', { product_id: id });
                 }
             },
             { threshold: 0.25 },
         );
-        document.querySelectorAll<HTMLElement>('[data-product-id]').forEach((el) => observer.observe(el));
-        return () => observer.disconnect();
-        // Refresh whenever the visible set changes: search and category
-        // filters unmount cards, and remounted cards are new elements the
-        // previous observer never saw. seenViews prevents recounting.
-    }, [link.token, locked, visible]);
+        viewObserverRef.current = observer;
+        for (const [id, el] of observedCardsRef.current) {
+            if (seenViews.current.has(id)) {
+                observedCardsRef.current.delete(id);
+            } else {
+                observer.observe(el);
+            }
+        }
+        return () => {
+            observer.disconnect();
+            viewObserverRef.current = null;
+        };
+    }, [link.token, locked]);
 
     useEffect(() => {
         if (locked) return;
@@ -437,22 +608,31 @@ export default function Show({
                                 Sin resultados para tu búsqueda.
                             </p>
                         ) : (
-                            <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-                                {visible.map((product) => {
+                            <ul
+                                ref={listRef}
+                                style={
+                                    gridWindow.paddingTop > 0 || gridWindow.paddingBottom > 0
+                                        ? { paddingTop: gridWindow.paddingTop, paddingBottom: gridWindow.paddingBottom }
+                                        : undefined
+                                }
+                                className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4"
+                            >
+                                {windowedProducts.map((product) => {
                                     const derived = searchIndex.get(product.id);
                                     return (
-                                        <li key={product.id} data-product-id={product.id}>
-                                            <BuyerProductCard
-                                                name={product.name}
-                                                stockStatus={product.stock_status}
-                                                thumbUrl={product.thumb_url}
-                                                tierLabels={derived?.tierLabels ?? []}
-                                                priceCents={derived?.bestPrice ?? null}
-                                                currency={currency}
-                                                inCart={packsIn(product)}
-                                                onSelect={selectHandlers.get(product.id)}
-                                            />
-                                        </li>
+                                        <ProductGridItem
+                                            key={product.id}
+                                            productId={product.id}
+                                            name={product.name}
+                                            stockStatus={product.stock_status}
+                                            thumbUrl={product.thumb_url}
+                                            tierLabels={derived?.tierLabels ?? EMPTY_TIER_LABELS}
+                                            priceCents={derived?.bestPrice ?? null}
+                                            currency={currency}
+                                            inCart={packsIn(product)}
+                                            onSelect={selectHandlers.get(product.id)}
+                                            onRegisterCard={registerCard}
+                                        />
                                     );
                                 })}
                             </ul>

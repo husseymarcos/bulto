@@ -103,10 +103,82 @@ type Metrics struct {
 	workspaceID int64
 	linkIDs     []int64
 	quotes      func() *model.Builder[models.QuoteRequest]
+	rawScan     bool
 }
 
 func NewMetrics(workspaceID int64, linkIDs []int64, quotes func() *model.Builder[models.QuoteRequest]) Metrics {
 	return Metrics{workspaceID: workspaceID, linkIDs: linkIDs, quotes: quotes}
+}
+
+// WithRawScan returns a copy of Metrics that bypasses materialized daily
+// rollup tables and scans raw catalog_events and quote_requests directly.
+func (m Metrics) WithRawScan() Metrics {
+	m.rawScan = true
+	return m
+}
+
+// dayWindow returns the [fromDay, endDay) YYYY-MM-DD local calendar
+// bounds when rng's Start and End both sit on local midnight in
+// Location. When either bound is sub-day, ok is false so callers fall
+// back to raw timestamp scans.
+func dayWindow(rng Range) (fromDay, endDay string, ok bool) {
+	if rng.Start.IsZero() || rng.End.IsZero() {
+		return "", "", false
+	}
+	if !rng.Start.Equal(DayStart(rng.Start)) || !rng.End.Equal(DayStart(rng.End)) {
+		return "", "", false
+	}
+	loc := Location()
+	return rng.Start.In(loc).Format(time.DateOnly), rng.End.In(loc).Format(time.DateOnly), true
+}
+
+type quoteRollupScope struct {
+	supported   bool
+	repMemberID *int64
+}
+
+// quoteRollupScope inspects the caller's quote builder to determine if
+// it is a standard workspace-wide or single-rep visibility scope (as
+// built by models.QuoteRequestsVisibleTo). Any other custom predicate
+// returns supported=false so the caller falls back to the raw table.
+func (m Metrics) quoteRollupScope(ctx context.Context) quoteRollupScope {
+	if m.quotes == nil {
+		return quoteRollupScope{}
+	}
+	sqlStr, args, err := m.quotes().ToSQL(ctx)
+	if err != nil {
+		return quoteRollupScope{}
+	}
+	norm := strings.ToLower(strings.TrimSpace(sqlStr))
+	norm = strings.ReplaceAll(norm, `"`, "")
+	norm = strings.ReplaceAll(norm, "quote_requests.", "")
+	norm = strings.Join(strings.Fields(norm), " ")
+	switch {
+	case strings.HasSuffix(norm, " where workspace_id = ?") && len(args) == 1:
+		if wsID, ok := asInt64(args[0]); ok && wsID == m.workspaceID {
+			return quoteRollupScope{supported: true}
+		}
+	case strings.HasSuffix(norm, " where workspace_id = ? and rep_member_id = ?") && len(args) == 2:
+		wsID, ok1 := asInt64(args[0])
+		repID, ok2 := asInt64(args[1])
+		if ok1 && ok2 && wsID == m.workspaceID {
+			return quoteRollupScope{supported: true, repMemberID: &repID}
+		}
+	}
+	return quoteRollupScope{}
+}
+
+func asInt64(v any) (int64, bool) {
+	switch n := v.(type) {
+	case int64:
+		return n, true
+	case int:
+		return int64(n), true
+	case int32:
+		return int64(n), true
+	default:
+		return 0, false
+	}
 }
 
 func (m Metrics) events(rng Range) *model.Builder[models.CatalogEvent] {
@@ -194,10 +266,34 @@ type eventGroup struct {
 	Total         int64
 }
 
-// eventGroups scans the event range once, grouped by link, type, and
-// local day, so the totals, per-link opens, and daily series all fold
-// from this one scan instead of rescanning the range per rollup.
+// eventGroups reads the range grouped by link, type, and local day, so
+// the totals, per-link opens, and daily series all fold from one query.
+// Day-aligned ranges read from the materialized daily_event_counts table;
+// sub-day ranges fall back to scanning catalog_events.
 func (m Metrics) eventGroups(ctx context.Context, rng Range) ([]eventGroup, error) {
+	if len(m.linkIDs) == 0 {
+		return nil, nil
+	}
+	if !m.rawScan {
+		if fromDay, endDay, ok := dayWindow(rng); ok {
+			return db.Table("daily_event_counts").
+				Select("catalog_link_id").
+				Select("event_type").
+				SelectRaw("local_day as day").
+				SelectRaw("event_count as total").
+				WhereEq("workspace_id", m.workspaceID).
+				WhereIn("catalog_link_id", m.linkIDs).
+				WhereIn("event_type", analyticsEventTypes).
+				WhereGe("local_day", fromDay).
+				WhereLt("local_day", endDay).
+				WhereGt("event_count", 0).
+				Get[eventGroup](ctx)
+		}
+	}
+	return m.eventGroupsRaw(ctx, rng)
+}
+
+func (m Metrics) eventGroupsRaw(ctx context.Context, rng Range) ([]eventGroup, error) {
 	return db.Table("catalog_events").
 		Select("catalog_link_id").
 		Select("event_type").
@@ -240,16 +336,68 @@ func foldEventGroups(rows []eventGroup, series []DailyPoint, index map[string]in
 
 // sessions counts distinct buyer session hashes in a range.
 func (m Metrics) sessions(ctx context.Context, rng Range) (int64, error) {
+	if len(m.linkIDs) == 0 {
+		return 0, nil
+	}
+	if !m.rawScan {
+		if fromDay, endDay, ok := dayWindow(rng); ok {
+			n, err := db.Table("daily_sessions").
+				WhereEq("workspace_id", m.workspaceID).
+				WhereIn("catalog_link_id", m.linkIDs).
+				WhereGe("local_day", fromDay).
+				WhereLt("local_day", endDay).
+				WhereGt("event_count", 0).
+				CountDistinct(ctx, "session_hash")
+			return int64(n), err
+		}
+	}
 	n, err := m.events(rng).CountDistinct(ctx, "session_hash")
 	return int64(n), err
 }
 
+type productViewCount struct {
+	ProductID int64
+	Total     int64
+}
+
 func (m Metrics) productViews(ctx context.Context, rng Range) (map[int64]int64, error) {
-	type viewCount struct {
-		ProductID int64
-		Total     int64
+	if len(m.linkIDs) == 0 {
+		return map[int64]int64{}, nil
 	}
-	rows, err := db.Table("catalog_events").
+	var (
+		rows []productViewCount
+		err  error
+	)
+	if !m.rawScan {
+		if fromDay, endDay, ok := dayWindow(rng); ok {
+			rows, err = db.Table("daily_product_views").
+				Select("product_id").
+				SelectRaw("sum(view_count) as total").
+				WhereEq("workspace_id", m.workspaceID).
+				WhereIn("catalog_link_id", m.linkIDs).
+				WhereGe("local_day", fromDay).
+				WhereLt("local_day", endDay).
+				WhereGt("view_count", 0).
+				GroupBy("product_id").
+				Get[productViewCount](ctx)
+		} else {
+			rows, err = m.productViewsRaw(ctx, rng)
+		}
+	} else {
+		rows, err = m.productViewsRaw(ctx, rng)
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := map[int64]int64{}
+	for _, row := range rows {
+		out[row.ProductID] = row.Total
+	}
+	return out, nil
+}
+
+func (m Metrics) productViewsRaw(ctx context.Context, rng Range) ([]productViewCount, error) {
+	return db.Table("catalog_events").
 		Select("product_id").
 		SelectRaw("count(*) as total").
 		WhereEq("workspace_id", m.workspaceID).
@@ -259,15 +407,7 @@ func (m Metrics) productViews(ctx context.Context, rng Range) (map[int64]int64, 
 		WhereGe("occurred_at", rng.Start).
 		WhereLt("occurred_at", rng.End).
 		GroupBy("product_id").
-		Get[viewCount](ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := map[int64]int64{}
-	for _, row := range rows {
-		out[row.ProductID] = row.Total
-	}
-	return out, nil
+		Get[productViewCount](ctx)
 }
 
 // productActivity joins per-product views (scanned independently, see
@@ -356,7 +496,88 @@ type quoteStats struct {
 	ByDay map[string]int64
 }
 
-func (m Metrics) quoteTallies(ctx context.Context, rng Range) (quoteStats, error) {
+func (m Metrics) quoteTallies(ctx context.Context, rng Range, includeProducts bool) (quoteStats, error) {
+	stats := quoteStats{
+		ByLink:    map[int64]int64{},
+		ByRep:     map[int64]int64{},
+		ByProduct: map[int64]int64{},
+		ByDay:     map[string]int64{},
+	}
+	if len(m.linkIDs) == 0 {
+		return stats, nil
+	}
+	if !m.rawScan {
+		if fromDay, endDay, ok := dayWindow(rng); ok {
+			if scope := m.quoteRollupScope(ctx); scope.supported {
+				return m.quoteTalliesFromRollups(ctx, fromDay, endDay, scope, includeProducts)
+			}
+		}
+	}
+	return m.quoteTalliesRaw(ctx, rng)
+}
+
+func (m Metrics) quoteTalliesFromRollups(ctx context.Context, fromDay, endDay string, scope quoteRollupScope, includeProducts bool) (quoteStats, error) {
+	stats := quoteStats{
+		ByLink:    map[int64]int64{},
+		ByRep:     map[int64]int64{},
+		ByProduct: map[int64]int64{},
+		ByDay:     map[string]int64{},
+	}
+	type quoteRollupRow struct {
+		CatalogLinkID int64
+		RepMemberID   int64
+		LocalDay      string
+		Total         int64
+	}
+	q := db.Table("daily_quote_rollups").
+		Select("catalog_link_id", "rep_member_id", "local_day").
+		SelectRaw("sum(quote_count) as total").
+		WhereEq("workspace_id", m.workspaceID).
+		WhereIn("catalog_link_id", m.linkIDs).
+		WhereGe("local_day", fromDay).
+		WhereLt("local_day", endDay).
+		WhereGt("quote_count", 0)
+	if scope.repMemberID != nil {
+		q = q.WhereEq("rep_member_id", *scope.repMemberID)
+	}
+	rows, err := q.GroupBy("catalog_link_id", "rep_member_id", "local_day").Get[quoteRollupRow](ctx)
+	if err != nil {
+		return quoteStats{}, err
+	}
+	for _, row := range rows {
+		stats.Total += row.Total
+		stats.ByLink[row.CatalogLinkID] += row.Total
+		stats.ByRep[row.RepMemberID] += row.Total
+		stats.ByDay[row.LocalDay] += row.Total
+	}
+	if includeProducts {
+		type productQuoteRow struct {
+			ProductID int64
+			Total     int64
+		}
+		pq := db.Table("daily_product_quotes").
+			Select("product_id").
+			SelectRaw("sum(quote_count) as total").
+			WhereEq("workspace_id", m.workspaceID).
+			WhereIn("catalog_link_id", m.linkIDs).
+			WhereGe("local_day", fromDay).
+			WhereLt("local_day", endDay).
+			WhereGt("quote_count", 0)
+		if scope.repMemberID != nil {
+			pq = pq.WhereEq("rep_member_id", *scope.repMemberID)
+		}
+		prodRows, err := pq.GroupBy("product_id").Get[productQuoteRow](ctx)
+		if err != nil {
+			return quoteStats{}, err
+		}
+		for _, row := range prodRows {
+			stats.ByProduct[row.ProductID] = row.Total
+		}
+	}
+	return stats, nil
+}
+
+func (m Metrics) quoteTalliesRaw(ctx context.Context, rng Range) (quoteStats, error) {
 	stats := quoteStats{
 		ByLink:    map[int64]int64{},
 		ByRep:     map[int64]int64{},
@@ -427,24 +648,51 @@ func (m Metrics) weeklyEvents(ctx context.Context, from time.Time, weeks int) ([
 	for i := range out {
 		out[i].Start = from.AddDate(0, 0, 7*i)
 	}
+	if len(m.linkIDs) == 0 {
+		return out, nil
+	}
 	type dayCount struct {
 		EventType string
 		Day       string
 		Total     int64
 	}
-	rows, err := db.Table("catalog_events").
-		Select("event_type").
-		SelectRaw(localDayCaseExpr).
-		SelectRaw("count(*) as total").
-		WhereEq("workspace_id", m.workspaceID).
-		WhereIn("catalog_link_id", m.linkIDs).
-		WhereIn("event_type", []string{
-			string(models.EventLinkOpen), string(models.EventProductView),
-		}).
-		WhereGe("occurred_at", from).
-		WhereLt("occurred_at", from.AddDate(0, 0, 7*weeks)).
-		GroupBy("event_type", "day").
-		Get[dayCount](ctx)
+	var (
+		rows []dayCount
+		err  error
+	)
+	if !m.rawScan && from.Equal(DayStart(from)) {
+		loc := Location()
+		fromDay := from.In(loc).Format(time.DateOnly)
+		endDay := from.AddDate(0, 0, 7*weeks).In(loc).Format(time.DateOnly)
+		rows, err = db.Table("daily_event_counts").
+			Select("event_type").
+			SelectRaw("local_day as day").
+			SelectRaw("sum(event_count) as total").
+			WhereEq("workspace_id", m.workspaceID).
+			WhereIn("catalog_link_id", m.linkIDs).
+			WhereIn("event_type", []string{
+				string(models.EventLinkOpen), string(models.EventProductView),
+			}).
+			WhereGe("local_day", fromDay).
+			WhereLt("local_day", endDay).
+			WhereGt("event_count", 0).
+			GroupBy("event_type", "local_day").
+			Get[dayCount](ctx)
+	} else {
+		rows, err = db.Table("catalog_events").
+			Select("event_type").
+			SelectRaw(localDayCaseExpr).
+			SelectRaw("count(*) as total").
+			WhereEq("workspace_id", m.workspaceID).
+			WhereIn("catalog_link_id", m.linkIDs).
+			WhereIn("event_type", []string{
+				string(models.EventLinkOpen), string(models.EventProductView),
+			}).
+			WhereGe("occurred_at", from).
+			WhereLt("occurred_at", from.AddDate(0, 0, 7*weeks)).
+			GroupBy("event_type", "day").
+			Get[dayCount](ctx)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -629,7 +877,7 @@ func (m Metrics) Analytics(ctx context.Context, rng Range, links []models.Catalo
 	}()
 	go func() {
 		defer wg.Done()
-		tallies, quotesErr = m.quoteTallies(ctx, rng)
+		tallies, quotesErr = m.quoteTallies(ctx, rng, admin)
 		close(quotesDone)
 	}()
 	go func() {
@@ -886,6 +1134,34 @@ func dashboardWindowsFor(now time.Time) dashboardWindows {
 	}
 }
 
+type dailyQuoteRow struct {
+	CatalogLinkID    int64
+	RepMemberID      int64
+	LocalDay         string
+	Currency         string
+	Status           string
+	QuoteCount       int64
+	PricedQuoteCount int64
+	TotalCents       int64
+}
+
+func (m Metrics) quoteDashboardRollups(ctx context.Context, fromDay, endDay string, scope quoteRollupScope) ([]dailyQuoteRow, error) {
+	if len(m.linkIDs) == 0 {
+		return nil, nil
+	}
+	q := db.Table("daily_quote_rollups").
+		Select("catalog_link_id", "rep_member_id", "local_day", "currency", "status", "quote_count", "priced_quote_count", "total_cents").
+		WhereEq("workspace_id", m.workspaceID).
+		WhereIn("catalog_link_id", m.linkIDs).
+		WhereGe("local_day", fromDay).
+		WhereLt("local_day", endDay).
+		WhereGt("quote_count", 0)
+	if scope.repMemberID != nil {
+		q = q.WhereEq("rep_member_id", *scope.repMemberID)
+	}
+	return q.Get[dailyQuoteRow](ctx)
+}
+
 // Dashboard computes the home rollup as of now in currency over the
 // loaded links, whose titles and creators name the breakdown rows.
 // The four underlying reads are independent, so they run concurrently
@@ -893,23 +1169,38 @@ func dashboardWindowsFor(now time.Time) dashboardWindows {
 // sessions, weekly events).
 func (m Metrics) Dashboard(ctx context.Context, now time.Time, currency models.Currency, links []models.CatalogLink) (Dashboard, error) {
 	windows := dashboardWindowsFor(now)
+	quoteStart := earliestTime(windows.previousSeriesStart, windows.activityStart)
+	useQuoteRollups := !m.rawScan
+	var scope quoteRollupScope
+	if useQuoteRollups {
+		scope = m.quoteRollupScope(ctx)
+		useQuoteRollups = scope.supported
+	}
 
-	var wg sync.WaitGroup
-	var quotes []models.QuoteRequest
-	var quotesErr error
-	var sessionsNow int64
-	var sessionsNowErr error
-	var sessionsBefore int64
-	var sessionsBeforeErr error
-	var weekEvents []weekActivity
-	var weekEventsErr error
+	var (
+		wg                sync.WaitGroup
+		rawQuotes         []models.QuoteRequest
+		rollupQuotes      []dailyQuoteRow
+		quotesErr         error
+		sessionsNow       int64
+		sessionsNowErr    error
+		sessionsBefore    int64
+		sessionsBeforeErr error
+		weekEvents        []weekActivity
+		weekEventsErr     error
+	)
 
 	wg.Add(4)
 	go func() {
 		defer wg.Done()
-		quotes, quotesErr = m.quoteDashboardRows(db.Concurrent(ctx), Range{
-			Start: earliestTime(windows.previousSeriesStart, windows.activityStart), End: windows.tomorrow,
-		})
+		if useQuoteRollups {
+			loc := Location()
+			fromDay := quoteStart.In(loc).Format(time.DateOnly)
+			endDay := windows.tomorrow.In(loc).Format(time.DateOnly)
+			rollupQuotes, quotesErr = m.quoteDashboardRollups(db.Concurrent(ctx), fromDay, endDay, scope)
+			return
+		}
+		rawQuotes, quotesErr = m.quoteDashboardRows(db.Concurrent(ctx), Range{Start: quoteStart, End: windows.tomorrow})
 	}()
 	go func() {
 		defer wg.Done()
@@ -930,8 +1221,106 @@ func (m Metrics) Dashboard(ctx context.Context, now time.Time, currency models.C
 			return Dashboard{}, err
 		}
 	}
+
 	repNames, linkNames := dashboardNames(links)
-	return rollupDashboard(quotes, weekEvents, sessionsNow, sessionsBefore, currency, repNames, linkNames, windows), nil
+	if useQuoteRollups {
+		return rollupDashboardFromDaily(rollupQuotes, weekEvents, sessionsNow, sessionsBefore, currency, repNames, linkNames, windows), nil
+	}
+	return rollupDashboard(rawQuotes, weekEvents, sessionsNow, sessionsBefore, currency, repNames, linkNames, windows), nil
+}
+
+func rollupDashboardFromDaily(rows []dailyQuoteRow, weekEvents []weekActivity, sessionsNow, sessionsBefore int64, currency models.Currency, repNames, linkNames map[int64]string, windows dashboardWindows) Dashboard {
+	loc := Location()
+	weeks := make([]DashboardWeek, len(weekEvents))
+	for i, event := range weekEvents {
+		weeks[i].Start = event.Start.Format(time.DateOnly)
+		weeks[i].Opens = event.Opens
+		weeks[i].Views = event.Views
+	}
+
+	tomorrowDay := windows.tomorrow.In(loc).Format(time.DateOnly)
+	weekAgoDay := windows.weekAgo.In(loc).Format(time.DateOnly)
+	twoWeeksAgoDay := windows.twoWeeksAgo.In(loc).Format(time.DateOnly)
+	seriesStartDay := windows.seriesStart.In(loc).Format(time.DateOnly)
+	activityStartDay := windows.activityStart.In(loc).Format(time.DateOnly)
+
+	series := DashboardRevenue{Currency: currency, Points: make([]RevenuePoint, dashboardSeriesDays)}
+	seriesIndex := make(map[string]int, dashboardSeriesDays)
+	for i := range series.Points {
+		day := windows.seriesStart.AddDate(0, 0, i).Format(time.DateOnly)
+		series.Points[i].Date = day
+		seriesIndex[day] = i
+	}
+	activityWeekByDay := make(map[string]int, 7*len(weeks))
+	for i := range 7 * len(weeks) {
+		day := windows.activityStart.AddDate(0, 0, i).Format(time.DateOnly)
+		activityWeekByDay[day] = i / 7
+	}
+
+	var quotesNow, quotesBefore, valueNow, valueBefore, countedNow, countedBefore int64
+	statuses := map[models.QuoteStatus]int64{}
+	byRep := map[int64]int64{}
+	byLink := map[int64]int64{}
+	for _, row := range rows {
+		if row.LocalDay >= tomorrowDay {
+			continue
+		}
+		sameCurrency := models.Currency(row.Currency) == currency && row.TotalCents > 0
+
+		switch {
+		case row.LocalDay >= weekAgoDay:
+			quotesNow += row.QuoteCount
+			if sameCurrency {
+				valueNow += row.TotalCents
+				countedNow += row.PricedQuoteCount
+			}
+		case row.LocalDay >= twoWeeksAgoDay:
+			quotesBefore += row.QuoteCount
+			if sameCurrency {
+				valueBefore += row.TotalCents
+				countedBefore += row.PricedQuoteCount
+			}
+		}
+
+		if row.LocalDay >= activityStartDay {
+			if index, ok := activityWeekByDay[row.LocalDay]; ok {
+				weeks[index].Quotes += row.QuoteCount
+			}
+		}
+
+		if row.LocalDay < seriesStartDay {
+			if sameCurrency {
+				series.PreviousCents += row.TotalCents
+			}
+			continue
+		}
+		statuses[models.QuoteStatus(row.Status)] += row.QuoteCount
+		byRep[row.RepMemberID] += row.QuoteCount
+		byLink[row.CatalogLinkID] += row.QuoteCount
+		if sameCurrency {
+			series.TotalCents += row.TotalCents
+			if idx, ok := seriesIndex[row.LocalDay]; ok {
+				series.Points[idx].TotalCents += row.TotalCents
+			}
+		}
+	}
+
+	return Dashboard{
+		KPIs: DashboardKPIs{
+			Quotes:     KPI{Current: quotesNow, Previous: quotesBefore},
+			Conversion: KPI{Current: percent(quotesNow, sessionsNow), Previous: percent(quotesBefore, sessionsBefore)},
+			Average:    KPI{Current: average(valueNow, countedNow), Previous: average(valueBefore, countedBefore)},
+		},
+		Revenue: series,
+		Statuses: []Share{
+			{Label: string(models.QuoteNew), Quotes: statuses[models.QuoteNew]},
+			{Label: string(models.QuoteContacted), Quotes: statuses[models.QuoteContacted]},
+			{Label: string(models.QuoteClosed), Quotes: statuses[models.QuoteClosed]},
+		},
+		ByRep:    topShares(byRep, repNames),
+		ByLink:   topShares(byLink, linkNames),
+		Activity: weeks,
+	}
 }
 
 func dashboardNames(links []models.CatalogLink) (map[int64]string, map[int64]string) {

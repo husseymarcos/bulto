@@ -3,7 +3,6 @@ package intent
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -20,10 +19,6 @@ const maxRangeDays = 366
 // rangeUTCOffsetHours is rangeTimeZone's offset. Argentina has kept
 // UTC-3 year-round since 2009.
 const rangeUTCOffsetHours = -3
-
-func localDay(column string) string {
-	return fmt.Sprintf("date(%s, '%+d hours') as day", column, rangeUTCOffsetHours)
-}
 
 // rangeTimeZone is the calendar timezone for dashboard date ranges. The
 // page presets and timestamps use the same zone, so a day on screen is
@@ -439,7 +434,7 @@ func (m Metrics) weeklyEvents(ctx context.Context, from time.Time, weeks int) ([
 	}
 	rows, err := db.Table("catalog_events").
 		Select("event_type").
-		SelectRaw(localDay("occurred_at")).
+		SelectRaw(localDayCaseExpr).
 		SelectRaw("count(*) as total").
 		WhereEq("workspace_id", m.workspaceID).
 		WhereIn("catalog_link_id", m.linkIDs).
@@ -893,25 +888,47 @@ func dashboardWindowsFor(now time.Time) dashboardWindows {
 
 // Dashboard computes the home rollup as of now in currency over the
 // loaded links, whose titles and creators name the breakdown rows.
+// The four underlying reads are independent, so they run concurrently
+// with fixed error precedence (quotes, current sessions, previous
+// sessions, weekly events).
 func (m Metrics) Dashboard(ctx context.Context, now time.Time, currency models.Currency, links []models.CatalogLink) (Dashboard, error) {
 	windows := dashboardWindowsFor(now)
-	quotes, err := m.quoteDashboardRows(ctx, Range{
-		Start: earliestTime(windows.previousSeriesStart, windows.activityStart), End: windows.tomorrow,
-	})
-	if err != nil {
-		return Dashboard{}, err
-	}
-	sessionsNow, err := m.sessions(ctx, Range{Start: windows.weekAgo, End: windows.tomorrow})
-	if err != nil {
-		return Dashboard{}, err
-	}
-	sessionsBefore, err := m.sessions(ctx, Range{Start: windows.twoWeeksAgo, End: windows.weekAgo})
-	if err != nil {
-		return Dashboard{}, err
-	}
-	weekEvents, err := m.weeklyEvents(ctx, windows.activityStart, dashboardActivityWeeks)
-	if err != nil {
-		return Dashboard{}, err
+
+	var wg sync.WaitGroup
+	var quotes []models.QuoteRequest
+	var quotesErr error
+	var sessionsNow int64
+	var sessionsNowErr error
+	var sessionsBefore int64
+	var sessionsBeforeErr error
+	var weekEvents []weekActivity
+	var weekEventsErr error
+
+	wg.Add(4)
+	go func() {
+		defer wg.Done()
+		quotes, quotesErr = m.quoteDashboardRows(db.Concurrent(ctx), Range{
+			Start: earliestTime(windows.previousSeriesStart, windows.activityStart), End: windows.tomorrow,
+		})
+	}()
+	go func() {
+		defer wg.Done()
+		sessionsNow, sessionsNowErr = m.sessions(db.Concurrent(ctx), Range{Start: windows.weekAgo, End: windows.tomorrow})
+	}()
+	go func() {
+		defer wg.Done()
+		sessionsBefore, sessionsBeforeErr = m.sessions(db.Concurrent(ctx), Range{Start: windows.twoWeeksAgo, End: windows.weekAgo})
+	}()
+	go func() {
+		defer wg.Done()
+		weekEvents, weekEventsErr = m.weeklyEvents(db.Concurrent(ctx), windows.activityStart, dashboardActivityWeeks)
+	}()
+	wg.Wait()
+
+	for _, err := range []error{quotesErr, sessionsNowErr, sessionsBeforeErr, weekEventsErr} {
+		if err != nil {
+			return Dashboard{}, err
+		}
 	}
 	repNames, linkNames := dashboardNames(links)
 	return rollupDashboard(quotes, weekEvents, sessionsNow, sessionsBefore, currency, repNames, linkNames, windows), nil

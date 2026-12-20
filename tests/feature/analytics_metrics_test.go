@@ -1,9 +1,12 @@
 package feature_test
 
 import (
+	"os"
+	"strings"
 	"testing"
 	"time"
 
+	"go.laravel.com/db"
 	"go.laravel.com/model"
 
 	"app/database/factories"
@@ -311,5 +314,110 @@ func TestAnalyticsReportBucketsLocalMidnightBoundary(t *testing.T) {
 	if len(report.TopProducts) != 1 || report.TopProducts[0].ProductID != s.products[0].ID ||
 		report.TopProducts[0].Views != 2 || report.TopProducts[0].Quotes != 2 {
 		t.Fatalf("top products = %+v, want product 0 with 2 views and 2 quotes", report.TopProducts)
+	}
+}
+
+func TestAnalyticsAndDashboardIndexQueryPlans(t *testing.T) {
+	if os.Getenv("DATABASE_URL") != "" && !strings.HasPrefix(os.Getenv("DATABASE_URL"), "sqlite:") {
+		t.Skip("SQLite EXPLAIN QUERY PLAN check")
+	}
+
+	s := newLinksSetup(t)
+	ctx := s.client.Context()
+	repLink := s.createLink(t, func(link *models.CatalogLink) { link.Token = "plan-rep-link" })
+	otherLink := s.createLink(t, func(link *models.CatalogLink) {
+		link.Token = "plan-other-link"
+		link.CreatedByMemberID = s.otherRep.ID
+	})
+
+	type planRow struct {
+		ID     int    `db:"id"`
+		Parent int    `db:"parent"`
+		Notuse int    `db:"notused"`
+		Detail string `db:"detail"`
+	}
+	planText := func(query string, args ...any) string {
+		rows, err := db.Select[planRow](ctx, "EXPLAIN QUERY PLAN "+query, args...)
+		if err != nil {
+			t.Fatalf("EXPLAIN QUERY PLAN failed: %v", err)
+		}
+		var details []string
+		for _, r := range rows {
+			details = append(details, r.Detail)
+		}
+		return strings.Join(details, "\n")
+	}
+
+	start := "2026-05-16 03:00:00"
+	end := "2026-06-16 03:00:00"
+
+	recentPlan := planText(
+		`SELECT * FROM catalog_events
+		 WHERE workspace_id = ? AND catalog_link_id IN (?, ?)
+		   AND occurred_at >= ? AND occurred_at < ?
+		   AND event_type IN (?, ?)
+		 ORDER BY occurred_at DESC, id DESC LIMIT 20`,
+		s.workspace.ID, repLink.ID, otherLink.ID, start, end, "link_open", "product_view",
+	)
+	if !strings.Contains(recentPlan, "catalog_events_workspace_id_occurred_at_id_catalog_link_id_event_type_index") {
+		t.Errorf("recent() did not use the occurred_at+id index:\n%s", recentPlan)
+	}
+	if strings.Contains(recentPlan, "TEMP B-TREE") {
+		t.Errorf("recent() unexpectedly used a temp B-tree:\n%s", recentPlan)
+	}
+
+	dashQuotesPlan := planText(
+		`SELECT catalog_link_id, rep_member_id, currency, total_cents, status, created_at
+		 FROM quote_requests
+		 WHERE workspace_id = ? AND catalog_link_id IN (?, ?)
+		   AND created_at >= ? AND created_at < ?`,
+		s.workspace.ID, repLink.ID, otherLink.ID, start, end,
+	)
+	if !strings.Contains(dashQuotesPlan, "COVERING INDEX quote_requests_workspace_id_catalog_link_id_created_at_rep_member_id_currency_total_cents_status_index") ||
+		!strings.Contains(dashQuotesPlan, "created_at>?") {
+		t.Errorf("quoteDashboardRows() did not use the covering range index:\n%s", dashQuotesPlan)
+	}
+
+	tallyQuotesPlan := planText(
+		`SELECT catalog_link_id, rep_member_id, created_at, items_json
+		 FROM quote_requests
+		 WHERE workspace_id = ? AND catalog_link_id IN (?, ?)
+		   AND created_at >= ? AND created_at < ?`,
+		s.workspace.ID, repLink.ID, otherLink.ID, start, end,
+	)
+	if !strings.Contains(tallyQuotesPlan, "quote_requests_workspace_id_catalog_link_id_created_at_rep_member_id_currency_total_cents_status_index") ||
+		!strings.Contains(tallyQuotesPlan, "created_at>?") {
+		t.Errorf("quoteTallies() did not seek on created_at via the range index:\n%s", tallyQuotesPlan)
+	}
+}
+
+func TestDashboardWeeklyEventsBucketArgentinaMidnightBoundary(t *testing.T) {
+	s := newLinksSetup(t)
+	ctx := s.client.Context()
+	link := s.createLink(t, func(link *models.CatalogLink) { link.Token = "weekly-midnight-link" })
+
+	now := time.Date(2026, 6, 15, 12, 0, 0, 0, intent.Location())
+	tomorrow := intent.DayStart(now).AddDate(0, 0, 1)
+	weekAgo := tomorrow.AddDate(0, 0, -7)
+
+	// 02:59:59 UTC belongs to the final day of week 5; 03:00:00 UTC starts week 6.
+	seedIntentEvent(t, s, link, nil, models.EventLinkOpen, "w5-open", weekAgo.Add(-time.Second))
+	seedIntentEvent(t, s, link, &s.products[0], models.EventProductView, "w5-view", weekAgo.Add(-time.Second))
+	seedIntentEvent(t, s, link, nil, models.EventLinkOpen, "w6-open", weekAgo)
+	seedIntentEvent(t, s, link, &s.products[0], models.EventProductView, "w6-view", weekAgo)
+
+	metrics := intent.NewMetrics(s.workspace.ID, []int64{link.ID}, visibleQuotes(s.admin))
+	dash, err := metrics.Dashboard(ctx, now, models.ARS, []models.CatalogLink{link})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dash.Activity) != 7 {
+		t.Fatalf("activity weeks = %d, want 7", len(dash.Activity))
+	}
+	if dash.Activity[5].Opens != 1 || dash.Activity[5].Views != 1 {
+		t.Errorf("activity[5] = %+v, want 1 open and 1 view", dash.Activity[5])
+	}
+	if dash.Activity[6].Opens != 1 || dash.Activity[6].Views != 1 {
+		t.Errorf("activity[6] = %+v, want 1 open and 1 view", dash.Activity[6])
 	}
 }

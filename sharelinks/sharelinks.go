@@ -97,6 +97,9 @@ func (s Service) Create(ctx context.Context, in Input) (models.CatalogLink, erro
 	if err := s.replacePicks(ctx, link, picks); err != nil {
 		return models.CatalogLink{}, err
 	}
+	if err := models.BumpCatalogVersion(ctx, s.workspaceID); err != nil {
+		return models.CatalogLink{}, err
+	}
 	return link, nil
 }
 
@@ -125,6 +128,9 @@ func (s Service) Update(ctx context.Context, link models.CatalogLink, in Input) 
 	if err := s.replacePicks(ctx, link, picks); err != nil {
 		return models.CatalogLink{}, err
 	}
+	if err := models.BumpCatalogVersion(ctx, s.workspaceID); err != nil {
+		return models.CatalogLink{}, err
+	}
 	return link, nil
 }
 
@@ -135,7 +141,10 @@ func (s Service) Revoke(ctx context.Context, link models.CatalogLink) error {
 	if link.WorkspaceID != s.workspaceID {
 		return ErrLinkNotFound
 	}
-	return model.Update(ctx, &link, db.Values{"active": false})
+	if err := model.Update(ctx, &link, db.Values{"active": false}); err != nil {
+		return err
+	}
+	return models.BumpCatalogVersion(ctx, s.workspaceID)
 }
 
 // Picks lists a link's curated product IDs in pick order.

@@ -821,7 +821,7 @@ func (s *stagedBatch) flush(ctx context.Context) error {
 			si.CreatedAt, si.UpdatedAt = now, now
 		}
 	}
-	return nil
+	return models.BumpCatalogVersion(ctx, ws)
 }
 
 // commit folds the flushed plan back into the batch maps with real IDs,

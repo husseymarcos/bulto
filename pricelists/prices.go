@@ -181,9 +181,15 @@ func (s Service) SetPrice(ctx context.Context, listID, tierID int64, cents *int6
 		WhereEq("price_list_id", listID).WhereEq("packaging_tier_id", tierID).First(ctx)
 	if err == nil {
 		if cents == nil {
-			return model.Delete(ctx, &item)
+			if err := model.Delete(ctx, &item); err != nil {
+				return err
+			}
+			return models.BumpCatalogVersion(ctx, s.workspaceID)
 		}
-		return model.Update(ctx, &item, db.Values{"unit_price_cents": *cents})
+		if err := model.Update(ctx, &item, db.Values{"unit_price_cents": *cents}); err != nil {
+			return err
+		}
+		return models.BumpCatalogVersion(ctx, s.workspaceID)
 	}
 	if !db.IsNotFound(err) {
 		return err
@@ -195,5 +201,8 @@ func (s Service) SetPrice(ctx context.Context, listID, tierID int64, cents *int6
 		WorkspaceID: s.workspaceID, PriceListID: listID,
 		PackagingTierID: tierID, UnitPriceCents: *cents,
 	}
-	return model.Create(ctx, &item)
+	if err := model.Create(ctx, &item); err != nil {
+		return err
+	}
+	return models.BumpCatalogVersion(ctx, s.workspaceID)
 }

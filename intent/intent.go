@@ -168,6 +168,10 @@ func Record(ctx context.Context, link models.CatalogLink, buyer Buyer, e Event) 
 		}
 		metadata["query"] = query
 	}
+	recorded, err := alreadyRecorded(ctx, link, sessionHash, e.Type, productID, metadata["query"])
+	if err != nil || recorded {
+		return err
+	}
 	return db.Transaction(ctx, func(ctx context.Context) error {
 		if _, err := model.Query[models.CatalogLink]().LockForUpdate().Find(ctx, link.ID); err != nil {
 			return err

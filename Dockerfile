@@ -47,7 +47,8 @@ RUN apt-get update \
     && for lib in libwebp.so.7 libwebpdemux.so.2; do \
         path="$(find /usr/lib -name "$lib" -print -quit)"; \
         test -n "$path" && ln -sf "$path" "${path%.*}"; \
-    done
+    done \
+    && ldconfig
 WORKDIR /app
 COPY --from=build /out/app ./app
 COPY --from=build /src/public ./public

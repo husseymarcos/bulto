@@ -18,8 +18,11 @@ jobs:
         runs-on: ubuntu-latest
         env:
             DATABASE_URL: sqlite:storage/database.sqlite
+            BULTO_REQUIRE_NATIVE_WEBP: '1'
         steps:
             - uses: actions/checkout@v4
+            - name: Install native libwebp
+              run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebp-dev
             - uses: actions/setup-go@v5
               with:
                   go-version-file: go.mod

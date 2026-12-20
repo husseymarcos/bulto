@@ -330,6 +330,61 @@ func ParseImportRows(all [][]string) ([]ImportRow, []RowError, error) {
 	return rows, errs, nil
 }
 
+// ImportRowParser incrementally normalizes spreadsheet rows without requiring
+// the caller to materialize a full [][]string table first. Its output and
+// errors match ParseImportRows identically.
+type ImportRowParser struct {
+	columns    importColumnIdx
+	haveHeader bool
+	rows       []ImportRow
+	errs       []RowError
+	arenas     importArenas
+	hint       int
+}
+
+// NewImportRowParser creates a streaming parser with an optional row-count hint.
+func NewImportRowParser(hint int) *ImportRowParser {
+	return &ImportRowParser{hint: min(max(hint, 0), 1<<18)}
+}
+
+// Feed processes one 1-based spreadsheet row. The caller may reuse the cells
+// slice after Feed returns (its string elements must remain immutable).
+func (p *ImportRowParser) Feed(rowNumber int64, cells []string) error {
+	if !anyNonEmpty(cells) {
+		return nil
+	}
+	if !p.haveHeader {
+		cols, err := importColumnsFor(cells)
+		if err != nil {
+			return err
+		}
+		p.columns = cols
+		p.haveHeader = true
+		p.rows = make([]ImportRow, 0, p.hint)
+		p.arenas = newImportArenas(p.hint)
+		return nil
+	}
+	parsed, rowErr := parseImportRow(cells, p.columns, &p.arenas, rowNumber)
+	if rowErr != nil {
+		p.errs = append(p.errs, *rowErr)
+	} else {
+		p.rows = append(p.rows, parsed)
+	}
+	return nil
+}
+
+// Finish completes parsing and returns the normalized rows and row errors,
+// or an error if no header row was seen.
+func (p *ImportRowParser) Finish() ([]ImportRow, []RowError, error) {
+	if !p.haveHeader {
+		return nil, nil, fmt.Errorf("the file has no header row")
+	}
+	if len(p.rows) == 0 {
+		p.rows = nil
+	}
+	return p.rows, p.errs, nil
+}
+
 // importColumnsFor maps a header row to column indexes. A missing required
 // column is fatal, matching ParseImportRows.
 func importColumnsFor(header []string) (importColumnIdx, error) {
@@ -643,25 +698,19 @@ var csvParallelThreshold = 1 << 20
 var csvNewline = []byte{'\n'}
 
 // ParseImportCSV parses CSV bytes straight into import rows, with the same
-// output and errors as ReadCSVRows followed by ParseImportRows. Data with
-// any quote character falls back to that exact pipeline (encoding/csv), so
-// quoted fields keep their semantics; unquoted data — the common Excel
-// export shape — splits in one pass without materializing every cell, and
-// large inputs parse in parallel line ranges merged in file order, so the
-// result is identical for any worker count. data must not be mutated
+// output and errors as ReadCSVRows followed by ParseImportRows. Both
+// unquoted and single-line quoted records parse in one pass without
+// materializing a [][]string table, and large inputs split across parallel
+// line ranges merged in file order so the result is identical for any
+// worker count. Inputs with multiline quoted fields or CSV syntax errors
+// fall back to streaming encoding/csv so every edge case and error message
+// matches the standard library exactly. data must not be mutated
 // afterwards: returned strings reference it.
 func ParseImportCSV(data []byte) ([]ImportRow, []RowError, error) {
 	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
 	delim := byte(',')
 	if first, _, _ := bytes.Cut(data, []byte("\n")); bytes.Count(first, []byte(";")) > bytes.Count(first, []byte(",")) {
 		delim = ';'
-	}
-	if bytes.IndexByte(data, '"') >= 0 {
-		raw, err := ReadCSVRows(bytes.NewReader(data))
-		if err != nil {
-			return nil, nil, err
-		}
-		return ParseImportRows(raw)
 	}
 	if len(data) == 0 {
 		return nil, nil, fmt.Errorf("the file is empty")
@@ -673,6 +722,7 @@ func ParseImportCSV(data []byte) ([]ImportRow, []RowError, error) {
 	recordsSeen := 0
 	dataStart := -1
 	fields := make([]string, 0, 16)
+	var slab quoteSlab
 	for pos := 0; pos < len(data) && dataStart < 0; {
 		lineEnd, next := csvLineBounds(data, pos, len(data))
 		if lineEnd == pos {
@@ -680,13 +730,22 @@ func ParseImportCSV(data []byte) ([]ImportRow, []RowError, error) {
 			continue
 		}
 		recordsSeen++
-		fields = splitCSVLine(data, text, delim, pos, lineEnd, fields[:0])
+		var ok bool
+		fields, ok = splitCSVLineAny(data, text, delim, pos, lineEnd, fields[:0], &slab)
+		if !ok {
+			return parseImportCSVFallback(data, delim)
+		}
 		if !anyNonEmpty(fields) {
 			pos = next
 			continue
 		}
 		cols, err := importColumnsFor(fields)
 		if err != nil {
+			if bytes.IndexByte(data[next:], '"') >= 0 {
+				if csvErr := validateCSV(data, delim); csvErr != nil {
+					return nil, nil, csvErr
+				}
+			}
 			return nil, nil, err
 		}
 		columns = cols
@@ -702,7 +761,10 @@ func ParseImportCSV(data []byte) ([]ImportRow, []RowError, error) {
 	// Phase 2: parse the data lines, in one range or parallel ranges.
 	starts := csvRangeStarts(data, dataStart)
 	if len(starts) == 1 {
-		rows, errs, _ := parseImportCSVRange(data, text, delim, columns, dataStart, len(data))
+		rows, errs, _, ok := parseImportCSVRange(data, text, delim, columns, dataStart, len(data))
+		if !ok {
+			return parseImportCSVFallback(data, delim)
+		}
 		offsetImportRows(rows, errs, headerRecords)
 		if len(rows) == 0 {
 			rows = nil
@@ -713,6 +775,7 @@ func ParseImportCSV(data []byte) ([]ImportRow, []RowError, error) {
 		rows    []ImportRow
 		errs    []RowError
 		records int64
+		ok      bool
 	}
 	results := make([]rangeResult, len(starts))
 	var wg sync.WaitGroup
@@ -724,11 +787,16 @@ func ParseImportCSV(data []byte) ([]ImportRow, []RowError, error) {
 		wg.Add(1)
 		go func(i, start, end int) {
 			defer wg.Done()
-			rows, errs, records := parseImportCSVRange(data, text, delim, columns, start, end)
-			results[i] = rangeResult{rows, errs, records}
+			rows, errs, records, ok := parseImportCSVRange(data, text, delim, columns, start, end)
+			results[i] = rangeResult{rows, errs, records, ok}
 		}(i, start, end)
 	}
 	wg.Wait()
+	for _, r := range results {
+		if !r.ok {
+			return parseImportCSVFallback(data, delim)
+		}
+	}
 	totalRows, totalErrs := 0, 0
 	for _, r := range results {
 		totalRows += len(r.rows)
@@ -750,6 +818,187 @@ func ParseImportCSV(data []byte) ([]ImportRow, []RowError, error) {
 		rows = nil
 	}
 	return rows, errs, nil
+}
+
+// parseImportCSVFallback streams data through encoding/csv directly into
+// parseImportRow without materializing a [][]string table. Used when the
+// input contains multiline quoted fields or CSV syntax errors.
+func parseImportCSVFallback(data []byte, delim byte) ([]ImportRow, []RowError, error) {
+	reader := csv.NewReader(bytes.NewReader(data))
+	reader.FieldsPerRecord = -1
+	reader.TrimLeadingSpace = true
+	reader.Comma = rune(delim)
+	reader.ReuseRecord = true
+
+	var (
+		columns    importColumnIdx
+		haveHeader bool
+		records    int64
+		rows       []ImportRow
+		errs       []RowError
+		arenas     importArenas
+	)
+	for {
+		rec, err := reader.Read()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		records++
+		if !haveHeader {
+			if !anyNonEmpty(rec) {
+				continue
+			}
+			cols, err := importColumnsFor(rec)
+			if err != nil {
+				for {
+					if _, rerr := reader.Read(); rerr == io.EOF {
+						return nil, nil, err
+					} else if rerr != nil {
+						return nil, nil, rerr
+					}
+				}
+			}
+			columns = cols
+			haveHeader = true
+			hint := min(bytes.Count(data, csvNewline)+1, 1<<18)
+			rows = make([]ImportRow, 0, hint)
+			arenas = newImportArenas(hint)
+			continue
+		}
+		if !anyNonEmpty(rec) {
+			continue
+		}
+		parsed, rowErr := parseImportRow(rec, columns, &arenas, records)
+		if rowErr != nil {
+			errs = append(errs, *rowErr)
+		} else {
+			rows = append(rows, parsed)
+		}
+	}
+	if records == 0 {
+		return nil, nil, fmt.Errorf("the file is empty")
+	}
+	if !haveHeader {
+		return nil, nil, fmt.Errorf("the file has no header row")
+	}
+	if len(rows) == 0 {
+		rows = nil
+	}
+	return rows, errs, nil
+}
+
+// validateCSV drains data through encoding/csv to surface any CSV syntax
+// error that ReadAll would report before ParseImportRows inspects the header.
+func validateCSV(data []byte, delim byte) error {
+	reader := csv.NewReader(bytes.NewReader(data))
+	reader.FieldsPerRecord = -1
+	reader.TrimLeadingSpace = true
+	reader.Comma = rune(delim)
+	reader.ReuseRecord = true
+	for {
+		_, err := reader.Read()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+// quoteSlab backs unescaped quoted fields (those containing doubled quotes "")
+// in fixed-capacity byte slabs so previously returned strings are never
+// invalidated by slice growth.
+type quoteSlab struct {
+	buf []byte
+}
+
+func (s *quoteSlab) unescape(src []byte) string {
+	// Upper bound on unescaped length is len(src).
+	if cap(s.buf)-len(s.buf) < len(src) {
+		size := max(64<<10, len(src))
+		s.buf = make([]byte, 0, size)
+	}
+	start := len(s.buf)
+	for i := 0; i < len(src); i++ {
+		c := src[i]
+		s.buf = append(s.buf, c)
+		if c == '"' {
+			i++ // skip the second quote of ""
+		}
+	}
+	out := s.buf[start:len(s.buf)]
+	return unsafe.String(unsafe.SliceData(out), len(out))
+}
+
+// splitCSVLineAny splits a line that may contain single-line quoted fields.
+// Lines without any '"' go straight to splitCSVLine. Returns ok=false when
+// the line has a multiline/unclosed quote, a bare quote in an unquoted field,
+// or trailing characters after a closing quote.
+func splitCSVLineAny(data []byte, text string, delim byte, start, lineEnd int, fields []string, slab *quoteSlab) ([]string, bool) {
+	if bytes.IndexByte(data[start:lineEnd], '"') < 0 {
+		return splitCSVLine(data, text, delim, start, lineEnd, fields), true
+	}
+	return splitCSVLineQuoted(data, text, delim, start, lineEnd, fields, slab)
+}
+
+// splitCSVLineQuoted splits one line containing at least one '"' according to
+// encoding/csv rules (TrimLeadingSpace=true, LazyQuotes=false).
+func splitCSVLineQuoted(data []byte, text string, delim byte, start, lineEnd int, fields []string, slab *quoteSlab) ([]string, bool) {
+	for {
+		fs := start
+		if fs < lineEnd && (data[fs] <= ' ' || data[fs] >= 0x80) {
+			fs = trimLeadingSpace(data, start, lineEnd)
+		}
+		if fs < lineEnd && data[fs] == '"' {
+			contentStart := fs + 1
+			hasEscaped := false
+			i := contentStart
+			for {
+				q := bytes.IndexByte(data[i:lineEnd], '"')
+				if q < 0 {
+					// Unclosed quote (multiline field or ErrQuote).
+					return fields, false
+				}
+				q += i
+				if q+1 < lineEnd && data[q+1] == '"' {
+					hasEscaped = true
+					i = q + 2
+					continue
+				}
+				// Closing quote at q: must be followed by delim or lineEnd.
+				if q+1 < lineEnd && data[q+1] != delim {
+					return fields, false
+				}
+				if hasEscaped {
+					fields = append(fields, slab.unescape(data[contentStart:q]))
+				} else {
+					fields = append(fields, text[contentStart:q])
+				}
+				if q+1 == lineEnd {
+					return fields, true
+				}
+				start = q + 2
+				break
+			}
+			continue
+		}
+		end := lineEnd
+		if i := bytes.IndexByte(data[fs:lineEnd], delim); i >= 0 {
+			end = fs + i
+		}
+		if bytes.IndexByte(data[fs:end], '"') >= 0 {
+			return fields, false
+		}
+		fields = append(fields, text[fs:end])
+		if end == lineEnd {
+			return fields, true
+		}
+		start = end + 1
+	}
 }
 
 // offsetImportRows shifts locally numbered rows/errors to file row numbers.
@@ -831,14 +1080,17 @@ func csvRangeStarts(data []byte, start int) []int {
 
 // parseImportCSVRange parses data lines in [start, end) into import rows
 // numbered locally from 1; the caller offsets them to file row numbers.
-// It also returns the range's record count (non-blank lines).
-func parseImportCSVRange(data []byte, text string, delim byte, columns importColumnIdx, start, end int) ([]ImportRow, []RowError, int64) {
+// It also returns the range's record count (non-blank lines) and ok=false
+// when a line requires the encoding/csv fallback (multiline quote or syntax
+// error).
+func parseImportCSVRange(data []byte, text string, delim byte, columns importColumnIdx, start, end int) ([]ImportRow, []RowError, int64, bool) {
 	hint := min(bytes.Count(data[start:end], csvNewline)+1, 1<<18)
 	rows := make([]ImportRow, 0, hint)
 	arenas := newImportArenas(hint)
 	var errs []RowError
 	var records int64
 	fields := make([]string, 0, 16)
+	var slab quoteSlab
 	for pos := start; pos < end; {
 		lineEnd, next := csvLineBounds(data, pos, end)
 		if lineEnd == pos {
@@ -846,7 +1098,11 @@ func parseImportCSVRange(data []byte, text string, delim byte, columns importCol
 			continue
 		}
 		records++
-		fields = splitCSVLine(data, text, delim, pos, lineEnd, fields[:0])
+		var ok bool
+		fields, ok = splitCSVLineAny(data, text, delim, pos, lineEnd, fields[:0], &slab)
+		if !ok {
+			return nil, nil, 0, false
+		}
 		if !anyNonEmpty(fields) {
 			pos = next
 			continue
@@ -859,7 +1115,7 @@ func parseImportCSVRange(data []byte, text string, delim byte, columns importCol
 		}
 		pos = next
 	}
-	return rows, errs, records
+	return rows, errs, records, true
 }
 
 // ReadCSVRows reads a CSV file, sniffing a semicolon delimiter from the

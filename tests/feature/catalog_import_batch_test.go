@@ -29,8 +29,8 @@ func TestImportJobChunksPreserveRowErrorsAcrossBoundaries(t *testing.T) {
 	}
 	// First row fails on its category; a later row for the same SKU works.
 	add("FIRSTBAD,Primero,!!!,Unidad,1,1,\"9,99\"")
-	for i := 2; i <= 260; i++ {
-		sku := fmt.Sprintf("SKU-%03d", i)
+	for i := 2; i <= 1010; i++ {
+		sku := fmt.Sprintf("SKU-%04d", i)
 		name := fmt.Sprintf("Producto %d", i)
 		category := "Bazar"
 		if i%2 == 0 {
@@ -46,10 +46,10 @@ func TestImportJobChunksPreserveRowErrorsAcrossBoundaries(t *testing.T) {
 			line = "SKU-DUP,Duplicado,Bazar,Caja x12,12,1,\"2,00\""
 		case 22:
 			line = "SKU-DUP,Duplicado,Bazar,Unidad,1,1,\"3,00\""
-		case 250:
+		case 1000:
 			// Last row of the first chunk still fails on its category.
 			line = "BOUNDARY,En el borde,!!!,Unidad,1,1,\"9,99\""
-		case 251:
+		case 1001:
 			// First row of the next chunk adds a tier to SKU-010.
 			line = "SKU-010,Producto 10,Bazar,Caja x12,12,1,\"55,00\""
 		}

@@ -353,3 +353,29 @@ func TestParseImportCSVParallelMatchesPipeline(t *testing.T) {
 	}
 	assertSameImport(t, b.String())
 }
+
+func TestParseImportCSVParallelQuotedMatchesPipeline(t *testing.T) {
+	old := csvParallelThreshold
+	csvParallelThreshold = 1
+	defer func() { csvParallelThreshold = old }()
+
+	var b strings.Builder
+	b.WriteString("\ufeffSKU,Nombre,Descripción,Categoría,Stock,Activo,Precio\r\n")
+	for i := 0; i < 3000; i++ {
+		switch {
+		case i%113 == 0 && i > 0:
+			b.WriteString("\r\n")
+		case i%97 == 0 && i > 0:
+			fmt.Fprintf(&b, "ART-%d,\"Prod \"\"Especial\"\", #%d\",\"Desc, con coma\",Bazar,in_stock,sí,\"1,%03d.%02d\"\r\n", i, i, (i%900)+100, i%100)
+		case i%101 == 0 && i > 0:
+			fmt.Fprintf(&b, "ART-%d,\"Malo\",,Bazar,in_stock,true,\"no-es-precio\"\r\n", i)
+		default:
+			fmt.Fprintf(&b, "ART-%d,Prod %d,Desc %d,Bazar,low_stock,true,\"%d,%03d.%02d\"\r\n", i, i, i, 1+i%9, (i*7)%1000, i%100)
+		}
+	}
+	assertSameImport(t, b.String())
+
+	// Multiline quoted field triggers streaming encoding/csv fallback and matches identically.
+	b.WriteString("ART-MULTI,\"Nombre\ncon salto\",\"Desc \"\"doble\"\"\nlinea 2\",Bazar,in_stock,true,\"1,234.56\"\r\n")
+	assertSameImport(t, b.String())
+}

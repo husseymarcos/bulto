@@ -40,6 +40,16 @@ func New(link models.CatalogLink, priceList models.PriceList) Offer {
 	return Offer{link: link, priceList: priceList}
 }
 
+// ForPriceList is what a full-catalog link on this price list would
+// offer, without needing a link: a member checking prices sees exactly
+// the products, tiers and prices a buyer would.
+func ForPriceList(priceList models.PriceList) Offer {
+	return Offer{
+		link:      models.CatalogLink{WorkspaceID: priceList.WorkspaceID, Scope: models.ScopeFull},
+		priceList: priceList,
+	}
+}
+
 // Tier is one packaging tier as buyers see it. UnitPriceCents is the
 // per-unit price in minor units, as a string; it is nil when the price
 // list hides prices.

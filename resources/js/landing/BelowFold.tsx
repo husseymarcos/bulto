@@ -8,6 +8,7 @@ import lavandina from '../../images/landing/lavandina.webp';
 import taper from '../../images/landing/taper.webp';
 import tornillo from '../../images/landing/tornillo.webp';
 import vaso from '../../images/landing/vaso.webp';
+import { WhatsAppIcon } from '../components/Catalog';
 import { PalletStack } from './PalletStack';
 import { Roll } from './Roll';
 import { CTA, focus } from './chrome';
@@ -28,7 +29,7 @@ const products = [
     { sku: 'AND-015', name: 'Cinta adhesiva 48 mm', photo: cinta, cents: 139000 },
 ];
 
-export default function BelowFold() {
+export default function BelowFold({ contactUrl }: { contactUrl: string | null }) {
     return (
         <>
             <Belt />
@@ -52,8 +53,8 @@ export default function BelowFold() {
                 </p>
                 <RepBoard />
             </section>
-            <Faq />
-            <Close />
+            <Faq contactUrl={contactUrl} />
+            <Close contactUrl={contactUrl} />
         </>
     );
 }
@@ -298,7 +299,25 @@ function Ripple() {
     );
 }
 
+/** Opens a WhatsApp chat with Bulto. */
+function ContactLink({ href, className = '' }: { href: string; className?: string }) {
+    return (
+        <a
+            href={href}
+            target="_blank"
+            rel="noreferrer"
+            className={`inline-flex h-11 items-center justify-center gap-2 rounded-lg text-[15px] font-medium transition active:translate-y-px ${focus} ${className}`}
+        >
+            <WhatsAppIcon /> Escribinos por WhatsApp
+        </a>
+    );
+}
+
 const questions = [
+    {
+        q: '¿Cuánto cuesta?',
+        a: 'Nada durante la beta, y no pedimos tarjeta. Antes de que haya un plan pago te avisamos.',
+    },
     {
         q: '¿Mi comprador necesita crear una cuenta?',
         a: 'No. Abre el link que le mandaste y arma el pedido. Si activaste el PIN, lo ingresa una vez.',
@@ -321,15 +340,23 @@ const questions = [
     },
 ];
 
-function Faq() {
+function Faq({ contactUrl }: { contactUrl: string | null }) {
     return (
         <section
             id="preguntas"
             className="mx-auto grid max-w-6xl scroll-mt-8 gap-10 px-6 pt-32 lg:grid-cols-[1fr_1.6fr]"
         >
-            <h2 className="text-4xl font-semibold tracking-[-0.04em] text-balance text-white">
-                Lo que suelen preguntar
-            </h2>
+            <div>
+                <h2 className="text-4xl font-semibold tracking-[-0.04em] text-balance text-white">
+                    Lo que suelen preguntar
+                </h2>
+                {contactUrl && (
+                    <ContactLink
+                        href={contactUrl}
+                        className="gloss-raised mt-8 px-5 text-neutral-100 hover:brightness-125"
+                    />
+                )}
+            </div>
             <div className="divide-y divide-white/10 border-y border-white/10">
                 {questions.map(({ q, a }) => (
                     <details key={q} className="group">
@@ -347,7 +374,7 @@ function Faq() {
     );
 }
 
-function Close() {
+function Close({ contactUrl }: { contactUrl: string | null }) {
     const [ref, seen] = useSeen<HTMLDivElement>();
     return (
         <section className="px-3 pt-36 pb-6 sm:px-6">
@@ -362,12 +389,15 @@ function Close() {
                     <p className="mt-6 max-w-sm text-[17px] text-[#064e3b]">
                         Cargá tu catálogo, creá la primera lista y compartila hoy.
                     </p>
-                    <div className="mt-8 [--color-emerald-400:#022c22]">
+                    <div className="mt-8 flex flex-wrap gap-2 [--color-emerald-400:#022c22]">
                         <CTA href="/register" size="lg" look="ghost">
                             <span className="-mx-5 inline-flex h-11 items-center rounded-lg bg-[#022c22] px-6 text-[#ecfdf5]">
                                 Crear cuenta
                             </span>
                         </CTA>
+                        {contactUrl && (
+                            <ContactLink href={contactUrl} className="px-4 text-[#022c22] hover:bg-[#022c22]/10" />
+                        )}
                     </div>
                 </div>
                 <div className="mx-auto w-full max-w-sm lg:max-w-none">

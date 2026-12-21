@@ -1,227 +1,298 @@
-import { ChevronDown, CircleDollarSign, EyeOff, FileSpreadsheet, Lock, PackageCheck, Smartphone } from 'lucide-react';
-import type { ReactNode } from 'react';
-import { CTA, Heading, focus } from './chrome';
-import {
-    BuyerPhone,
-    ImportResult,
-    IncomingOrder,
-    IntentBoard,
-    LinkSettings,
-    PackSnap,
-    PriceUpdate,
-    RepBoard,
-    SharePreview,
-    Well,
-} from './visuals';
+import { Check, ChevronDown, Minus, Plus, TriangleAlert } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import cinta from '../../images/landing/cinta.webp';
+import cuaderno from '../../images/landing/cuaderno.webp';
+import esponja from '../../images/landing/esponja.webp';
+import guante from '../../images/landing/guante.webp';
+import lavandina from '../../images/landing/lavandina.webp';
+import taper from '../../images/landing/taper.webp';
+import tornillo from '../../images/landing/tornillo.webp';
+import vaso from '../../images/landing/vaso.webp';
+import { PalletStack } from './PalletStack';
+import { Roll } from './Roll';
+import { CTA, focus } from './chrome';
+import { money, unitPrice } from './pricing';
+import { BuyerPhone, RepBoard } from './visuals';
+
+const title = 'text-4xl font-semibold tracking-[-0.04em] text-balance text-white sm:text-5xl';
+const lead = 'mt-4 max-w-md text-[15px] leading-relaxed text-neutral-400';
+
+const products = [
+    { sku: 'AND-009', name: 'Vaso térmico 350 ml', photo: vaso, cents: 450000 },
+    { sku: 'AND-005', name: 'Lavandina concentrada 1 L', photo: lavandina, cents: 89000 },
+    { sku: 'AND-007', name: 'Esponja doble uso', photo: esponja, cents: 32000 },
+    { sku: 'AND-001', name: 'Tornillo autoperforante 8x1"', photo: tornillo, cents: 4500 },
+    { sku: 'AND-014', name: 'Cuaderno tapa dura 84 hojas', photo: cuaderno, cents: 245000 },
+    { sku: 'AND-004', name: 'Guante de nitrilo talle M', photo: guante, cents: 210000 },
+    { sku: 'AND-011', name: 'Taper hermético 1,5 L', photo: taper, cents: 320000 },
+    { sku: 'AND-015', name: 'Cinta adhesiva 48 mm', photo: cinta, cents: 139000 },
+];
 
 export default function BelowFold() {
     return (
         <>
-            <Problem />
-            <HowItWorks />
-            <Buyer />
-            <Features />
-            <Reps />
-            <Intent />
+            <Belt />
+            <Snap />
+            <Ripple />
+            <section className="mx-auto grid max-w-6xl items-center gap-14 px-6 pt-40 lg:grid-cols-2">
+                <div className="lg:order-2">
+                    <h2 className={title}>Y tu comprador arma el pedido solo.</h2>
+                    <p className={lead}>
+                        El link abre dentro de WhatsApp, sin cuenta ni descarga. Elige empaque y cantidad, y le llega a
+                        su vendedor de siempre. Probalo.
+                    </p>
+                </div>
+                <BuyerPhone />
+            </section>
+            <section id="vendedores" className="mx-auto max-w-6xl scroll-mt-8 px-6 pt-40">
+                <h2 className={`${title} max-w-2xl`}>Cada vendedor con su link y sus pedidos.</h2>
+                <p className={`${lead} mb-10`}>
+                    Los pedidos llegan a su WhatsApp y quedan a su nombre. No ve costos, márgenes ni los clientes de
+                    otros.
+                </p>
+                <RepBoard />
+            </section>
             <Faq />
             <Close />
         </>
     );
 }
 
-function Problem() {
-    const rows = [
-        ['Un PDF de 40 MB por WhatsApp', 'Un link que abre en el celular'],
-        ['Precios viejos a los tres días', 'Cambiás un precio y se actualizan todos los links'],
-        ['La lista mayorista circula entre clientes finales', 'Cada comprador ve solo su lista, o ninguna'],
-        ['Pedidos sueltos en veinte chats', 'Una bandeja con estado: nuevo, contactado, cerrado'],
-    ];
+/** Latches to true once the element has scrolled into view. */
+function useSeen<T extends Element>() {
+    const ref = useRef<T>(null);
+    const [seen, setSeen] = useState(false);
+    useEffect(() => {
+        const element = ref.current;
+        if (!element) return;
+        const observer = new IntersectionObserver(
+            ([entry]) => {
+                if (!entry.isIntersecting) return;
+                setSeen(true);
+                observer.disconnect();
+            },
+            { rootMargin: '0px 0px -20% 0px' },
+        );
+        observer.observe(element);
+        return () => observer.disconnect();
+    }, []);
+    return [ref, seen] as const;
+}
+
+// The product whose spreadsheet row arrives with an error.
+const BROKEN = 3;
+
+/** Two copies of the same moving track, each clipped to one side of the gate. */
+function Belt() {
+    const items = [0, 1, 2].flatMap((copy) => products.map((product, i) => ({ product, i, key: `${copy}-${i}` })));
     return (
-        <section className="mx-auto max-w-6xl px-6 pt-32">
-            <Heading
-                eyebrow="Del PDF al link"
-                title="Tu lista de precios ya está vieja cuando la mandás."
-                lead="Bulto reemplaza el PDF y la planilla sin cambiar cómo vendés: el comprador sigue pidiendo por WhatsApp, a su vendedor de siempre."
-            />
-            <div className="gloss mt-10 overflow-hidden rounded-xl bg-neutral-900">
-                <div className="hidden grid-cols-2 border-b border-white/5 text-xs text-neutral-500 sm:grid">
-                    <span className="px-6 py-3">Hoy</span>
-                    <span className="border-l border-white/5 px-6 py-3">Con Bulto</span>
+        <section id="como-funciona" className="scroll-mt-8 pt-28">
+            <div className="mx-auto max-w-6xl px-6">
+                <h2 className={`${title} max-w-2xl`}>Entra tu Excel. Sale tu catálogo.</h2>
+                <p className={lead}>
+                    Subís la planilla que ya tenés. Si una fila tiene un error, te dice cuál y por qué, y el resto pasa
+                    igual.
+                </p>
+            </div>
+            <div className="landing-belt relative mx-auto mt-14 h-[20rem] max-w-[1900px] overflow-hidden">
+                <div className="absolute inset-0 [clip-path:inset(0_50%_0_0)]">
+                    <ul className="landing-track" aria-hidden>
+                        {items.map(({ product, i, key }) => (
+                            <li
+                                key={key}
+                                className="grid h-full w-58 shrink-0 content-center font-mono text-[11.5px] text-neutral-400"
+                            >
+                                {[
+                                    ['A', product.sku],
+                                    ['B', product.name],
+                                    ['C', '12'],
+                                    ['D', i === BROKEN ? '' : money(unitPrice(product.cents, 1))],
+                                    ['E', '48'],
+                                    ['F', money(unitPrice(product.cents, 2))],
+                                ].map(([column, value]) => (
+                                    <span
+                                        key={column}
+                                        className="-mt-px flex h-9 items-center border border-white/10 bg-neutral-900"
+                                    >
+                                        <span className="grid h-full w-8 shrink-0 place-items-center border-r border-white/10 text-neutral-600">
+                                            {column}
+                                        </span>
+                                        <span className="truncate px-2.5">{value}</span>
+                                    </span>
+                                ))}
+                            </li>
+                        ))}
+                    </ul>
                 </div>
-                <ul className="divide-y divide-white/5">
-                    {rows.map(([before, after]) => (
-                        <li key={before} className="grid sm:grid-cols-2">
-                            <span className="px-6 pt-4 text-sm text-neutral-500 line-through decoration-white/15 sm:py-4">
-                                {before}
-                            </span>
-                            <span className="px-6 pt-1 pb-4 text-sm text-white sm:border-l sm:border-white/5 sm:py-4">
-                                {after}
-                            </span>
-                        </li>
-                    ))}
-                </ul>
+                <div className="absolute inset-0 [clip-path:inset(0_0_0_50%)]">
+                    <ul className="landing-track">
+                        {items.map(({ product, i, key }) => (
+                            <li key={key} className="grid h-full w-58 shrink-0 content-center">
+                                {i === BROKEN ? (
+                                    <div className="grid h-[17.5rem] content-center justify-items-center gap-3 rounded-xl border border-dashed border-red-400/50 px-6 text-center">
+                                        <TriangleAlert className="size-6 text-red-400" strokeWidth={1.75} />
+                                        <p className="text-sm font-medium text-white">Fila 5 con error</p>
+                                        <p className="font-mono text-xs text-red-300">Precio vacío en Caja x12</p>
+                                    </div>
+                                ) : (
+                                    <div className="gloss h-[17.5rem] overflow-hidden rounded-xl bg-neutral-900">
+                                        <img
+                                            src={product.photo}
+                                            alt=""
+                                            width={480}
+                                            height={480}
+                                            className="h-48 w-full object-cover"
+                                        />
+                                        <div className="px-4 py-3">
+                                            <p className="truncate text-sm font-medium text-white">{product.name}</p>
+                                            <p className="mt-1 font-mono text-xs text-neutral-400">
+                                                Caja x12 · {money(unitPrice(product.cents, 1))} c/u
+                                            </p>
+                                        </div>
+                                    </div>
+                                )}
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+                <div aria-hidden className="landing-gate" />
             </div>
         </section>
     );
 }
 
-function HowItWorks() {
-    const steps: { title: string; body: string; visual: ReactNode }[] = [
-        {
-            title: 'Subí tu Excel',
-            body: 'SKU, presentaciones, mínimos y precios. Si una fila tiene un error, te dice cuál y por qué.',
-            visual: <ImportResult />,
-        },
-        {
-            title: 'Mandá un link',
-            body: 'Cada comprador recibe su link privado, con la vista previa lista para WhatsApp.',
-            visual: <SharePreview />,
-        },
-        {
-            title: 'Recibí el pedido armado',
-            body: 'Llega a tu WhatsApp con cantidades por empaque y total, y queda guardado en la bandeja.',
-            visual: <IncomingOrder />,
-        },
-    ];
+function Snap() {
+    const [asked, setAsked] = useState(20);
+    const boxes = Math.ceil(asked / 12);
+    const sent = boxes * 12;
+    const price = unitPrice(products[1].cents, 1);
     return (
-        <section id="como-funciona" className="mx-auto max-w-6xl scroll-mt-8 px-6 pt-32">
-            <Heading eyebrow="Cómo funciona" title="Tres pasos, sin cambiar de canal." />
-            <ol className="mt-10 grid gap-4 md:grid-cols-3">
-                {steps.map((step, i) => (
-                    <li key={step.title} className="gloss flex flex-col rounded-xl bg-neutral-900 p-6">
-                        <Well className="grid min-h-40 content-center">{step.visual}</Well>
-                        <p className="mt-6 font-mono text-xs text-neutral-600">0{i + 1}</p>
-                        <h3 className="mt-1 font-medium text-white">{step.title}</h3>
-                        <p className="mt-1.5 text-sm text-neutral-400">{step.body}</p>
-                    </li>
-                ))}
-            </ol>
-        </section>
-    );
-}
-
-function Buyer() {
-    const points = [
-        { icon: Smartphone, text: 'Abre dentro de WhatsApp, sin descargar nada ni crear cuenta.' },
-        { icon: PackageCheck, text: 'Elige unidad, caja o bulto. Los mínimos se respetan solos.' },
-        { icon: CircleDollarSign, text: 'Ve el precio unitario y el subtotal de cada empaque, en ARS o USD.' },
-    ];
-    return (
-        <section className="mx-auto grid max-w-6xl items-center gap-14 px-6 pt-32 lg:grid-cols-2">
+        <section className="mx-auto grid max-w-6xl items-center gap-12 px-6 pt-40 lg:grid-cols-[1fr_1.4fr]">
             <div>
-                <Heading
-                    eyebrow="Lo que ve tu comprador"
-                    title="Un catálogo que se usa con el pulgar."
-                    lead="Probalo: cambiá el empaque y las cantidades. Es la misma lógica que usa la app."
-                />
-                <ul className="mt-8 grid gap-4">
-                    {points.map(({ icon: Icon, text }) => (
-                        <li key={text} className="flex gap-3 text-sm text-neutral-300">
-                            <span className="gloss-raised grid size-8 shrink-0 place-items-center rounded-lg">
-                                <Icon className="size-4 text-neutral-300" strokeWidth={1.75} />
-                            </span>
-                            <span className="pt-1.5">{text}</span>
-                        </li>
-                    ))}
-                </ul>
+                <h2 className={title}>Te piden 20. Salen dos cajas.</h2>
+                <p className={lead}>
+                    Lo que va por caja se vende por caja. Mové el pedido y mirá cómo se redondea al empaque que cierra.
+                </p>
+                <label className="mt-10 block">
+                    <span className="flex items-baseline justify-between text-sm text-neutral-300">
+                        Unidades que pide
+                        <span className="font-mono text-2xl text-white tabular-nums">{asked}</span>
+                    </span>
+                    <input
+                        type="range"
+                        min={1}
+                        max={60}
+                        value={asked}
+                        onChange={(event) => setAsked(Number(event.target.value))}
+                        className={`mt-3 w-full cursor-pointer accent-emerald-400 ${focus}`}
+                    />
+                </label>
             </div>
-            <BuyerPhone />
-        </section>
-    );
-}
-
-function Features() {
-    const cards: { title: string; body: string; visual: ReactNode }[] = [
-        {
-            title: 'Una lista por link',
-            body: 'Mayorista, Revendedores o Sin precios. El comprador nunca ve las otras.',
-            visual: <LinkSettings />,
-        },
-        {
-            title: 'Precios que se redondean solos',
-            body: 'Si piden 20 unidades de algo que va por caja de 12, se ajusta a 2 cajas.',
-            visual: <PackSnap />,
-        },
-        {
-            title: 'Un precio, todos los links',
-            body: 'Llegó el contenedor o subió el dólar: cambiás el precio una vez.',
-            visual: <PriceUpdate />,
-        },
-    ];
-    const extras = [
-        { icon: Lock, text: 'Links privados con PIN opcional' },
-        { icon: EyeOff, text: 'Fuera de Google: nada es público' },
-        { icon: FileSpreadsheet, text: 'Importación desde Excel o CSV' },
-    ];
-    return (
-        <section className="mx-auto max-w-6xl px-6 pt-32">
-            <Heading eyebrow="Precios" title="Hecho para vender por caja y por bulto." />
-            <div className="mt-10 grid gap-4 md:grid-cols-3">
-                {cards.map((card) => (
-                    <article key={card.title} className="gloss flex flex-col rounded-xl bg-neutral-900 p-6">
-                        <Well className="grid min-h-32 content-center">{card.visual}</Well>
-                        <h3 className="mt-6 font-medium text-white">{card.title}</h3>
-                        <p className="mt-1.5 text-sm text-neutral-400">{card.body}</p>
-                    </article>
-                ))}
-            </div>
-            <ul className="mt-4 grid gap-4 sm:grid-cols-3">
-                {extras.map(({ icon: Icon, text }) => (
-                    <li key={text} className="flex items-center gap-3 px-2 py-3 text-sm text-neutral-400">
-                        <Icon className="size-4 text-neutral-500" strokeWidth={1.75} />
-                        {text}
-                    </li>
-                ))}
-            </ul>
-        </section>
-    );
-}
-
-function Reps() {
-    const points = [
-        'Cada vendedor entra con su usuario y arma links para sus clientes.',
-        'No ve costos, márgenes ni los clientes de otros vendedores.',
-        'Los pedidos de su link llegan a su WhatsApp y quedan a su nombre.',
-    ];
-    return (
-        <section
-            id="vendedores"
-            className="mx-auto grid max-w-6xl scroll-mt-8 gap-14 px-6 pt-32 lg:grid-cols-[1fr_1.3fr] lg:items-center"
-        >
             <div>
-                <Heading
-                    eyebrow="Vendedores"
-                    title="Cada vendedor con su link y sus pedidos."
-                    lead="Tus vendedores independientes siguen cerrando por WhatsApp. Vos ves quién abre, quién pide y cuánto."
-                />
-                <ul className="mt-8 grid gap-3">
-                    {points.map((point) => (
-                        <li key={point} className="flex gap-3 border-b border-white/5 pb-3 text-sm text-neutral-300">
-                            <span className="pt-1.5">
-                                <span className="block size-1.5 rounded-full bg-neutral-500" />
-                            </span>
-                            {point}
-                        </li>
+                <div className="grid grid-cols-3 gap-3 sm:grid-cols-5" aria-hidden>
+                    {Array.from({ length: 5 }, (_, box) => (
+                        <div key={box} className="landing-box" data-on={box < boxes || undefined}>
+                            {Array.from({ length: 12 }, (_, cell) => {
+                                const n = box * 12 + cell;
+                                return (
+                                    <span key={cell} data-kind={n < asked ? 'asked' : n < sent ? 'added' : undefined} />
+                                );
+                            })}
+                        </div>
                     ))}
-                </ul>
+                </div>
+                <div className="mt-6 flex flex-wrap items-baseline justify-between gap-x-8 gap-y-2 border-t border-white/10 pt-4 font-mono text-sm text-neutral-400">
+                    <span aria-live="polite">
+                        Se envía{' '}
+                        <span className="text-white">
+                            {boxes} × Caja x12 = {sent} u.
+                        </span>
+                        {sent > asked && <span className="text-emerald-400"> (+{sent - asked})</span>}
+                    </span>
+                    <span className="text-white">
+                        <Roll value={money(sent * price)} />
+                    </span>
+                </div>
             </div>
-            <RepBoard />
         </section>
     );
 }
 
-function Intent() {
+const clients = [
+    'Ferretería El Tornillo',
+    'Almacén Don Pepe',
+    'Librería Arcoíris',
+    'Distribuidora Cuyo',
+    'Kiosco La Esquina',
+    'Bazar Mitre',
+    'Autoservicio Norte',
+    'Pinturería Roca',
+    'Limpieza Total',
+    'Papelera del Sur',
+    'Mercadito Belgrano',
+    'Corralón San Juan',
+];
+
+function Ripple() {
+    const [percent, setPercent] = useState(0);
+    const [ref, seen] = useSeen<HTMLDivElement>();
+    const base = unitPrice(products[4].cents, 1);
+    const price = Math.round((base * (100 + percent)) / 100);
+    const button = `gloss-raised grid size-12 cursor-pointer place-items-center rounded-xl text-white transition hover:brightness-125 active:translate-y-px disabled:cursor-default disabled:opacity-40 ${focus}`;
     return (
-        <section className="mx-auto grid max-w-6xl gap-14 px-6 pt-32 lg:grid-cols-[1.3fr_1fr] lg:items-center">
-            <div className="lg:order-2">
-                <Heading
-                    eyebrow="Analítica"
-                    title="Lo que miran y no piden."
-                    lead="Vistas y pedidos por producto, link y vendedor. Un producto muy visto que nadie pide suele ser un precio o un faltante."
-                />
+        <section className="mx-auto max-w-6xl px-6 pt-40">
+            <div className="flex flex-col gap-8 md:flex-row md:items-end md:justify-between">
+                <div>
+                    <h2 className={`${title} max-w-xl`}>Subió el dólar. Cambiás un precio.</h2>
+                    <p className={lead}>
+                        Todos los links que ya mandaste se actualizan. Nadie pide con la lista de la semana pasada.
+                    </p>
+                </div>
+                <div className="flex items-center gap-4">
+                    <button
+                        type="button"
+                        className={button}
+                        aria-label="Bajar 5%"
+                        disabled={percent <= -20}
+                        onClick={() => setPercent((p) => p - 5)}
+                    >
+                        <Minus className="size-5" />
+                    </button>
+                    <span className="w-24 text-center font-mono text-3xl text-white tabular-nums" aria-live="polite">
+                        {percent > 0 ? '+' : ''}
+                        {percent}%
+                    </span>
+                    <button
+                        type="button"
+                        className={button}
+                        aria-label="Subir 5%"
+                        disabled={percent >= 40}
+                        onClick={() => setPercent((p) => p + 5)}
+                    >
+                        <Plus className="size-5" />
+                    </button>
+                </div>
             </div>
-            <div className="lg:order-1">
-                <IntentBoard />
+            <div
+                ref={ref}
+                data-in={seen || undefined}
+                className="landing-settle mt-12 grid grid-cols-2 overflow-hidden rounded-xl border-t border-l border-white/10 md:grid-cols-3 lg:grid-cols-4"
+            >
+                {clients.map((client, i) => (
+                    <div key={client} className="relative border-r border-b border-white/10 p-4 sm:p-5">
+                        <span
+                            key={percent}
+                            aria-hidden
+                            className={percent === 0 ? 'hidden' : 'landing-flash'}
+                            style={{ animationDelay: `${i * 45}ms` }}
+                        />
+                        <p className="relative truncate text-sm text-neutral-400">{client}</p>
+                        <p className="relative mt-3 flex items-center justify-between font-mono text-[15px] text-white tabular-nums sm:text-lg">
+                            <Roll value={money(price)} delay={i * 45} />
+                            <Check className="hidden size-4 text-emerald-400 sm:block" />
+                        </p>
+                    </div>
+                ))}
             </div>
         </section>
     );
@@ -252,18 +323,23 @@ const questions = [
 
 function Faq() {
     return (
-        <section id="preguntas" className="mx-auto max-w-3xl scroll-mt-8 px-6 pt-32">
-            <Heading eyebrow="Preguntas" title="Lo que suelen preguntar." centered />
-            <div className="gloss mt-10 divide-y divide-white/5 rounded-xl bg-neutral-900">
+        <section
+            id="preguntas"
+            className="mx-auto grid max-w-6xl scroll-mt-8 gap-10 px-6 pt-32 lg:grid-cols-[1fr_1.6fr]"
+        >
+            <h2 className="text-4xl font-semibold tracking-[-0.04em] text-balance text-white">
+                Lo que suelen preguntar
+            </h2>
+            <div className="divide-y divide-white/10 border-y border-white/10">
                 {questions.map(({ q, a }) => (
                     <details key={q} className="group">
                         <summary
-                            className={`flex cursor-pointer list-none items-center justify-between gap-4 rounded-xl px-6 py-4 text-sm font-medium text-white [&::-webkit-details-marker]:hidden ${focus}`}
+                            className={`flex cursor-pointer list-none items-center justify-between gap-4 rounded-md py-5 font-medium text-white [&::-webkit-details-marker]:hidden ${focus}`}
                         >
                             {q}
                             <ChevronDown className="size-4 shrink-0 text-neutral-500 transition-transform duration-200 ease-out group-open:rotate-180" />
                         </summary>
-                        <p className="px-6 pb-5 text-sm leading-relaxed text-neutral-400">{a}</p>
+                        <p className="max-w-xl pb-6 text-[15px] leading-relaxed text-neutral-400">{a}</p>
                     </details>
                 ))}
             </div>
@@ -272,26 +348,30 @@ function Faq() {
 }
 
 function Close() {
+    const [ref, seen] = useSeen<HTMLDivElement>();
     return (
-        <section className="mx-auto max-w-6xl px-6 py-32">
-            <div className="gloss relative overflow-hidden rounded-2xl bg-neutral-900 px-6 py-20 text-center">
-                <div
-                    aria-hidden
-                    className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_50%_60%_at_50%_100%,rgb(52_211_153/0.08),transparent_70%)]"
-                />
-                <h2 className="relative mx-auto max-w-2xl text-4xl font-semibold tracking-[-0.03em] text-balance text-white sm:text-5xl">
-                    Mandá el link en vez del PDF.
-                </h2>
-                <p className="relative mx-auto mt-4 max-w-md text-[15px] text-neutral-400">
-                    Cargá tu catálogo, creá la primera lista y compartila hoy.
-                </p>
-                <div className="relative mt-8 flex justify-center gap-2">
-                    <CTA href="/register" size="lg">
-                        Crear cuenta
-                    </CTA>
-                    <CTA href="/login" look="secondary" size="lg">
-                        Ingresar
-                    </CTA>
+        <section className="px-3 pt-36 pb-6 sm:px-6">
+            <div
+                ref={ref}
+                className="landing-mint mx-auto grid max-w-7xl items-center gap-6 overflow-hidden rounded-3xl px-6 pt-14 sm:px-14 lg:grid-cols-[1.4fr_1fr] lg:pt-0"
+            >
+                <div className="lg:py-24">
+                    <h2 className="text-5xl leading-[0.95] font-semibold tracking-[-0.055em] text-[#022c22] sm:text-7xl">
+                        Mandá el link en vez del PDF.
+                    </h2>
+                    <p className="mt-6 max-w-sm text-[17px] text-[#064e3b]">
+                        Cargá tu catálogo, creá la primera lista y compartila hoy.
+                    </p>
+                    <div className="mt-8 [--color-emerald-400:#022c22]">
+                        <CTA href="/register" size="lg" look="ghost">
+                            <span className="-mx-5 inline-flex h-11 items-center rounded-lg bg-[#022c22] px-6 text-[#ecfdf5]">
+                                Crear cuenta
+                            </span>
+                        </CTA>
+                    </div>
+                </div>
+                <div className="mx-auto w-full max-w-sm lg:max-w-none">
+                    <PalletStack tier={seen ? 2 : 0} />
                 </div>
             </div>
         </section>

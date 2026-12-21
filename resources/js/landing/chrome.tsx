@@ -90,29 +90,6 @@ export function Footer() {
     );
 }
 
-/** Section opener: a small mono label, a heading and an optional lead. */
-export function Heading({
-    eyebrow,
-    title,
-    lead,
-    centered = false,
-}: {
-    eyebrow: string;
-    title: string;
-    lead?: string;
-    centered?: boolean;
-}) {
-    return (
-        <div className={centered ? 'mx-auto max-w-2xl text-center' : 'max-w-xl'}>
-            <p className="font-mono text-xs tracking-wide text-neutral-500 uppercase">{eyebrow}</p>
-            <h2 className="mt-3 text-3xl font-semibold tracking-[-0.03em] text-balance text-white sm:text-4xl">
-                {title}
-            </h2>
-            {lead && <p className="mt-4 text-[15px] leading-relaxed text-neutral-400">{lead}</p>}
-        </div>
-    );
-}
-
 /** Staggered hero entrance; app.css turns it off under reduced motion. */
 export function rise(step: number): { className: string; style: CSSProperties } {
     return { className: 'landing-rise', style: { animationDelay: `${step * 70}ms` } };

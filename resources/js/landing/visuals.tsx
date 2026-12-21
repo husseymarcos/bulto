@@ -1,12 +1,8 @@
-import { Check, Minus, Plus, Send, X } from 'lucide-react';
+import { Check, Minus, Plus, Send } from 'lucide-react';
 import { useState } from 'react';
-import { Logo } from '../components/Logo';
-import { Badge, Count, SegmentedControl, StatusDot, Switch } from '../components/ui';
-import { formatMoney } from '../lib/money';
+import { Badge, Count, SegmentedControl } from '../components/ui';
 import { focus } from './chrome';
-
-// Every number on the landing is illustrative demo data, kept in integer cents like the app.
-const money = (cents: number) => formatMoney(cents, 'ARS');
+import { money } from './pricing';
 
 type Tier = { name: string; units: number; unitCents: number; minPacks: number };
 
@@ -39,124 +35,6 @@ const products: { sku: string; name: string; tiers: Tier[] }[] = [
         ],
     },
 ];
-
-/** The inset well that holds a card's illustration. */
-export function Well({ children, className = '' }: { children: React.ReactNode; className?: string }) {
-    return <div className={`gloss-inset rounded-lg p-4 ${className}`}>{children}</div>;
-}
-
-export function ImportResult() {
-    const rows = [
-        { row: 2, sku: 'AND-001', ok: true },
-        { row: 3, sku: 'AND-002', ok: true },
-        { row: 4, sku: 'AND-0O3', ok: false, error: 'Precio vacío en Caja x12' },
-        { row: 5, sku: 'AND-004', ok: true },
-    ];
-    return (
-        <div className="grid gap-2 font-mono text-[11.5px]">
-            <div className="flex justify-between text-neutral-500">
-                <span>catalogo-marzo.xlsx</span>
-                <span>312 filas</span>
-            </div>
-            {rows.map((r) => (
-                <div key={r.row} className="flex items-center gap-2">
-                    <span className="w-5 text-neutral-600">{r.row}</span>
-                    {r.ok ? <Check className="size-3.5 text-neutral-400" /> : <X className="size-3.5 text-red-400" />}
-                    <span className={`shrink-0 ${r.ok ? 'text-neutral-300' : 'text-red-300'}`}>{r.sku}</span>
-                    {r.error && <span className="truncate text-red-400/80">{r.error}</span>}
-                </div>
-            ))}
-        </div>
-    );
-}
-
-export function SharePreview() {
-    return (
-        <div className="rounded-lg [--color-white:#fff] bg-[#0b141a] p-2.5">
-            <div className="ml-auto max-w-[15rem] rounded-lg rounded-tr-sm bg-[#005c4b] p-1.5">
-                <div className="flex gap-2.5 rounded-md bg-black/25 p-2">
-                    <Logo className="size-10" />
-                    <div className="min-w-0">
-                        <p className="truncate text-xs font-medium text-white">Distribuidora Andina</p>
-                        <p className="truncate text-[11px] text-white/60">Lista Mayorista · 148 productos</p>
-                        <p className="truncate text-[11px] text-white/40">bulto.app/c/7Kq2…</p>
-                    </div>
-                </div>
-                <p className="px-1 pt-1.5 text-xs text-[#e9edef]">Hola Martín, te paso la lista actualizada 👇</p>
-            </div>
-        </div>
-    );
-}
-
-export function IncomingOrder() {
-    return (
-        <div className="rounded-lg bg-[#0b141a] p-2.5">
-            <div className="max-w-[16rem] rounded-lg rounded-tl-sm bg-[#202c33] p-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-line text-[#e9edef]">
-                {[
-                    '*Nuevo pedido* de Martín Gómez',
-                    '1. AND-001 · 2 × Caja x12',
-                    '2. AND-002 · 1 × Bulto x48',
-                    `*Total: ${money(1649760)}*`,
-                ].join('\n')}
-            </div>
-        </div>
-    );
-}
-
-export function LinkSettings() {
-    const [prices, setPrices] = useState(true);
-    const [pin, setPin] = useState(false);
-    return (
-        <div className="grid gap-3 text-sm">
-            <label className="flex items-center justify-between text-neutral-300">
-                Mostrar precios
-                <Switch label="Mostrar precios" checked={prices} onChange={setPrices} />
-            </label>
-            <label className="flex items-center justify-between text-neutral-300">
-                Pedir PIN
-                <Switch label="Pedir PIN" checked={pin} onChange={setPin} />
-            </label>
-        </div>
-    );
-}
-
-export function PackSnap() {
-    return (
-        <div className="grid gap-2 font-mono text-xs">
-            <div className="flex justify-between text-neutral-500">
-                <span>Pidió</span>
-                <span>20 u.</span>
-            </div>
-            <div className="flex justify-between text-white">
-                <span>Se envía</span>
-                <span>2 × Caja x12 = 24 u.</span>
-            </div>
-            <div className="mt-1 flex justify-between border-t border-white/5 pt-2 text-neutral-300">
-                <span>Subtotal</span>
-                <span>{money(99360)}</span>
-            </div>
-        </div>
-    );
-}
-
-export function PriceUpdate() {
-    return (
-        <div className="grid gap-2 font-mono text-xs">
-            <div className="flex justify-between text-neutral-300">
-                <span>Bulto x48</span>
-                <span>
-                    <span className="text-neutral-600 line-through">{money(3825)}</span> {money(3990)}
-                </span>
-            </div>
-            <div className="flex items-center justify-between border-t border-white/5 pt-2 text-neutral-500">
-                <span>Links actualizados</span>
-                <span className="flex items-center gap-1.5 text-neutral-200">
-                    <StatusDot tone="accent" /> 23 de 23
-                </span>
-            </div>
-        </div>
-    );
-}
 
 type Line = { tier: number; packs: number };
 
@@ -324,61 +202,6 @@ export function RepBoard() {
                     </tbody>
                 </table>
             </div>
-        </div>
-    );
-}
-
-const intent = [
-    { sku: 'AND-014', name: 'Cuaderno tapa dura 84 hojas', views: 412, orders: 0, note: 'Sin stock' },
-    { sku: 'AND-008', name: 'Bolsa de residuos 60x90', views: 356, orders: 2, note: 'Precio alto' },
-    { sku: 'AND-001', name: 'Tornillo autoperforante 8x1"', views: 298, orders: 41 },
-    { sku: 'AND-012', name: 'Resma A4 75 g', views: 251, orders: 37 },
-    { sku: 'AND-005', name: 'Lavandina concentrada 1 L', views: 187, orders: 22 },
-];
-
-export function IntentBoard() {
-    const max = intent[0].views;
-    return (
-        <div className="gloss rounded-xl bg-neutral-900 p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-medium text-white">Más vistos · esta semana</h3>
-                <span className="flex items-center gap-4 text-xs text-neutral-500">
-                    <span className="flex items-center gap-1.5">
-                        <span className="size-2 rounded-sm bg-neutral-600" /> Vistas
-                    </span>
-                    <span className="flex items-center gap-1.5">
-                        <span className="size-2 rounded-sm bg-neutral-200" /> Pedidos
-                    </span>
-                </span>
-            </div>
-            <ul className="mt-5 grid gap-4">
-                {intent.map((p) => (
-                    <li key={p.sku} className="grid gap-1.5">
-                        <div className="flex flex-col gap-1 text-sm sm:flex-row sm:items-baseline sm:justify-between sm:gap-3">
-                            <span className="text-neutral-200 sm:truncate">
-                                <span className="mr-2 font-mono text-xs text-neutral-600">{p.sku}</span>
-                                {p.name}
-                            </span>
-                            <span className="flex shrink-0 items-center gap-2">
-                                {p.note && <Badge tone="accent">{p.note}</Badge>}
-                                <span className="ml-auto font-mono text-xs text-neutral-400 tabular-nums">
-                                    {p.views} / {p.orders}
-                                </span>
-                            </span>
-                        </div>
-                        <div className="relative h-1.5 rounded-full bg-white/5">
-                            <span
-                                className="absolute inset-y-0 left-0 rounded-full bg-neutral-600"
-                                style={{ width: `${(p.views / max) * 100}%` }}
-                            />
-                            <span
-                                className="absolute inset-y-0 left-0 rounded-full bg-neutral-200"
-                                style={{ width: `${(p.orders / max) * 100}%` }}
-                            />
-                        </div>
-                    </li>
-                ))}
-            </ul>
         </div>
     );
 }

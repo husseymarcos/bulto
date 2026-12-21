@@ -31,6 +31,8 @@ for (const path of PAGES) {
                     ),
                 );
             });
+            // The landing hero packs itself from one unit to a full bulto on load.
+            if (path === '/') await page.getByRole('button', { name: 'y bulto.', pressed: true }).waitFor();
             await expect(page).toHaveScreenshot({
                 fullPage: true,
                 animations: 'disabled',

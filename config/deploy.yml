@@ -33,8 +33,8 @@ proxy:
 registry:
     server: ghcr.io
     username: husseymarcos
-    # CI logs in with the run's GITHUB_TOKEN; a manual deploy uses the personal
-    # access token in .env.production.
+    # CI logs in with the run's GITHUB_TOKEN; a manual deploy uses `gh auth token`
+    # (see .kamal/secrets).
     password:
         - KAMAL_REGISTRY_PASSWORD
 

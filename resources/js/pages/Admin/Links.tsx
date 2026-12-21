@@ -11,7 +11,7 @@ import {
     type Page,
     type Workspace,
 } from '../../components/Admin';
-import { WhatsAppIcon } from '../../components/Catalog';
+import { ShareButtons } from '../../components/ShareButtons';
 import { Badge, Button, buttonClass, Select, TextInput, type Tone } from '../../components/ui';
 
 type PriceList = { id: number; name: string; currency: string; show_prices: boolean };
@@ -27,48 +27,6 @@ type CatalogLink = {
     price_list_id: number;
     price_list?: PriceList;
 };
-
-function ShareButtons({ token, title }: { token: string; title: string }) {
-    const [origin, setOrigin] = useState('');
-    const [copied, setCopied] = useState(false);
-    const [showUrl, setShowUrl] = useState(false);
-    useEffect(() => setOrigin(window.location.origin), []);
-    const url = `${origin}/c/${token}`;
-    const copy = async () => {
-        const absolute = `${window.location.origin}/c/${token}`;
-        try {
-            await navigator.clipboard.writeText(absolute);
-            setCopied(true);
-        } catch {
-            setCopied(false);
-            setShowUrl(true);
-        }
-    };
-    return (
-        <span className="admin-actions">
-            <Button variant="secondary" type="button" onClick={copy}>
-                {copied ? '¡Copiado!' : 'Copiar link'}
-            </Button>
-            <a
-                className={buttonClass('secondary')}
-                href={`https://wa.me/?text=${encodeURIComponent(`${title}: ${url}`)}`}
-                target="_blank"
-                rel="noreferrer"
-            >
-                <WhatsAppIcon className="size-4" />
-                Compartir por WhatsApp
-            </a>
-            {showUrl && (
-                <TextInput
-                    readOnly
-                    value={url}
-                    aria-label="Link del catálogo"
-                    onFocus={(event) => event.currentTarget.select()}
-                />
-            )}
-        </span>
-    );
-}
 
 function statusOf(link: CatalogLink) {
     if (!link.active) return 'Revocado';

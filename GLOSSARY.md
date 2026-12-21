@@ -9,6 +9,7 @@ Domain terms used in Bulto's code, and what the UI (Spanish) calls them. Module 
 - **Product**: an item in the workspace catalog. It has a SKU, a category, stock, and photos (`productimages`).
 - **Tier**: a way a product is sold (`PackagingTier`): a label, units per pack, and a minimum number of packs. The UI calls it *presentación*. Within a product, a label matches the first tier by `(sort_order, id)`.
 - **Price list**: a named set of unit prices per tier, in one currency (`pricelists`). A workspace has exactly one default list. A list's currency is locked once it holds prices, and a list cannot be deleted while a share link uses it. One cap, `pricelists.MaxUnitPriceCents`, applies wherever a price is stored.
+- **Price book**: a read-only view of the active products as one price list prices them (`handlers/pricebook`, `offers.ForPriceList`). Reps use it to look up a price without opening a share link. The UI calls it *Productos*.
 - **Catalog writer**: the one module that writes catalog rows (`catalogwrite`). Spreadsheet import rows go through `Batch.ApplyRows` only. A bad row is reported as a `RowError` while the rest of the chunk applies.
 
 ## Buyers

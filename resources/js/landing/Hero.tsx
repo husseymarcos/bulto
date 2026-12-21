@@ -50,14 +50,17 @@ export function Hero() {
                 <p {...rise(4)} className="landing-rise mt-8 max-w-md text-lg text-pretty text-neutral-400">
                     Un catálogo privado por comprador, con el precio de cada empaque, y los pedidos por WhatsApp.
                 </p>
-                <div {...rise(5)} className="landing-rise mt-8 flex gap-2">
+                <div {...rise(5)} className="landing-rise mt-8 flex flex-wrap gap-2">
                     <CTA href="/register" size="lg">
                         Crear cuenta
                     </CTA>
-                    <CTA href="/login" look="secondary" size="lg">
-                        Ingresar
+                    <CTA href="/demo" look="secondary" size="lg">
+                        Ver catálogo de ejemplo
                     </CTA>
                 </div>
+                <p {...rise(6)} className="landing-rise mt-4 text-sm text-neutral-500">
+                    Gratis durante la beta, sin tarjeta.
+                </p>
             </div>
             <div>
                 <PalletStack tier={tier} />

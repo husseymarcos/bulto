@@ -5,7 +5,7 @@ import { Hero } from '../landing/Hero';
 
 const BelowFold = lazy(() => import('../landing/BelowFold'));
 
-export default function Welcome() {
+export default function Welcome({ contact_url }: { contact_url: string | null }) {
     return (
         <div className="relative min-h-screen overflow-x-clip bg-neutral-950 text-neutral-100">
             <Head title="Bulto · Catálogos privados para mayoristas">
@@ -17,7 +17,7 @@ export default function Welcome() {
             <Nav />
             <main>
                 <Hero />
-                <DeferredBelowFold />
+                <DeferredBelowFold contactUrl={contact_url} />
             </main>
             <Footer />
         </div>
@@ -26,7 +26,7 @@ export default function Welcome() {
 
 // Below-fold sections mount when scrolled near, or once the hero's packing intro
 // is over, keeping their render cost out of the initial load (mobile TBT).
-function DeferredBelowFold() {
+function DeferredBelowFold({ contactUrl }: { contactUrl: string | null }) {
     const sentinelRef = useRef<HTMLDivElement>(null);
     const [show, setShow] = useState(false);
 
@@ -55,7 +55,7 @@ function DeferredBelowFold() {
     if (show) {
         return (
             <Suspense fallback={null}>
-                <BelowFold />
+                <BelowFold contactUrl={contactUrl} />
             </Suspense>
         );
     }

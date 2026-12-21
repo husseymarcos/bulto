@@ -15,6 +15,7 @@ import (
 	"app/handlers/catalog"
 	buyerquotes "app/handlers/catalog/quotes"
 	"app/handlers/dashboard"
+	"app/handlers/demo"
 	"app/handlers/designsystem"
 	"app/handlers/feedback"
 	"app/handlers/imports"
@@ -42,6 +43,7 @@ import (
 
 func Web(route *routing.Router, cfg *config.Config) {
 	route.Get("/", welcome.Show)
+	route.Get("/demo", demo.Show).Name("demo")
 
 	route.Middleware(auth.RedirectIfAuthenticated{}).Group(func(route *routing.Router) {
 		route.Get("/login", sessions.Create).Name("login")

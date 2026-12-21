@@ -71,6 +71,9 @@ env:
         MAIL_MAILER: resend
         MAIL_FROM_ADDRESS: no-reply@mail.bulto.click
         MAIL_FROM_NAME: Bulto
+        # Public number for the landing's WhatsApp buttons, digits only.
+        # The buttons stay hidden while it is empty.
+        CONTACT_WHATSAPP: '5491132781938'
     secret:
         - APP_KEY
         - RESEND_API_KEY

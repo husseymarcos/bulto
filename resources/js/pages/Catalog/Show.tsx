@@ -12,6 +12,7 @@ import {
     focus,
 } from '../../components/Catalog';
 import { Button, TextInput, Textarea } from '../../components/ui';
+import type { DemoOrder } from '../../demo/message';
 import { formatMoney } from '../../lib/money';
 import { buildTierIndex, cents, deriveCart, packCents } from './cart';
 import {
@@ -198,6 +199,7 @@ export default function Show({
     locked,
     products,
     categories,
+    onDemoOrder,
 }: {
     workspace: { id: number; name: string; slug: string };
     link: { token: string; title: string; scope: string };
@@ -207,7 +209,16 @@ export default function Show({
     locked: boolean;
     products?: Product[];
     categories?: Category[];
+    /** Set by /demo: orders come here and nothing is tracked or sent to the server. */
+    onDemoOrder?: (order: DemoOrder) => void;
 }) {
+    const demo = onDemoOrder !== undefined;
+    const report = useCallback(
+        (...event: [eventType: string, extra?: { product_id?: number; query?: string }]) => {
+            if (!demo) track(link.token, ...event);
+        },
+        [demo, link.token],
+    );
     const all = products ?? [];
     const cats = categories ?? [];
     const [query, setQuery] = useState('');
@@ -406,8 +417,8 @@ export default function Show({
     }, []);
 
     useEffect(() => {
-        track(link.token, 'link_open');
-    }, [link.token]);
+        report('link_open');
+    }, [report]);
 
     useEffect(() => {
         if (locked) return;
@@ -425,7 +436,7 @@ export default function Show({
                     seenViews.current.add(id);
                     observer.unobserve(entry.target);
                     observedCardsRef.current.delete(id);
-                    track(link.token, 'product_view', { product_id: id });
+                    report('product_view', { product_id: id });
                 }
             },
             { threshold: 0.25 },
@@ -442,26 +453,26 @@ export default function Show({
             observer.disconnect();
             viewObserverRef.current = null;
         };
-    }, [link.token, locked]);
+    }, [report, locked]);
 
     useEffect(() => {
         if (locked) return;
         const term = query.trim();
         if (term.length < 2) return;
-        const timer = setTimeout(() => track(link.token, 'search', { query: term }), 600);
+        const timer = setTimeout(() => report('search', { query: term }), 600);
         return () => clearTimeout(timer);
-    }, [link.token, locked, query]);
+    }, [report, locked, query]);
 
     useEffect(() => {
         if (locked) return;
         const previous = cartProductsRef.current;
         for (const [productID, packs] of productPacks) {
             if (packs > 0 && !((previous.get(productID) ?? 0) > 0)) {
-                track(link.token, 'add_to_cart', { product_id: productID });
+                report('add_to_cart', { product_id: productID });
             }
         }
         cartProductsRef.current = productPacks;
-    }, [link.token, locked, productPacks]);
+    }, [report, locked, productPacks]);
 
     const initials = workspace.name
         .split(/\s+/)
@@ -775,6 +786,14 @@ export default function Show({
                                 buyer_note: values.buyer_note || null,
                                 items: lines.map((line) => ({ tier_id: line.tier.id, packs: line.packs })),
                             })}
+                            onBefore={(visit) => {
+                                if (!onDemoOrder) return;
+                                const { buyer_name, buyer_note } = visit.data as Record<string, string | null>;
+                                onDemoOrder({ buyerName: buyer_name ?? '', buyerNote: buyer_note ?? '', lines });
+                                setCart({});
+                                setCartOpen(false);
+                                return false;
+                            }}
                             onSuccess={(page) => {
                                 const flashed = (page.flash ?? {}) as { quote?: Receipt };
                                 clearStoredCart(link.token);
@@ -838,6 +857,7 @@ export default function Show({
                                                 maxLength={120}
                                                 autoComplete="organization"
                                                 placeholder="Ej.: Ferretería San Martín"
+                                                defaultValue={demo ? 'Ferretería San Martín' : undefined}
                                                 aria-invalid={errors.buyer_name ? true : undefined}
                                             />
                                             {errors.buyer_name && (
@@ -855,6 +875,7 @@ export default function Show({
                                                 maxLength={40}
                                                 autoComplete="tel"
                                                 placeholder="11 5555-5555"
+                                                defaultValue={demo ? '11 5555-5555' : undefined}
                                                 aria-invalid={errors.buyer_phone ? true : undefined}
                                             />
                                             {errors.buyer_phone && (
@@ -894,10 +915,12 @@ export default function Show({
                                         className={`flex h-12 cursor-pointer items-center justify-center gap-2 rounded-xl bg-emerald-400 text-[15px] font-semibold text-neutral-950 shadow-[inset_0_1px_0_rgb(255_255_255/0.3),0_1px_2px_rgb(0_0_0/0.3)] transition-[filter,transform] duration-150 ease-out hover:brightness-105 active:scale-[0.98] disabled:cursor-default disabled:opacity-60 ${focus}`}
                                     >
                                         <WhatsAppIcon className="size-5" />
-                                        Enviar pedido por WhatsApp
+                                        {demo ? 'Ver el mensaje de WhatsApp' : 'Enviar pedido por WhatsApp'}
                                     </button>
                                     <p className="-mt-1 text-center text-xs text-neutral-500">
-                                        Guardamos tu pedido y lo abrimos en WhatsApp para tu vendedor.
+                                        {demo
+                                            ? 'Es un ejemplo: no se guarda ni se envía nada.'
+                                            : 'Guardamos tu pedido y lo abrimos en WhatsApp para tu vendedor.'}
                                     </p>
                                 </>
                             )}

@@ -7,10 +7,12 @@ import (
 	"io"
 	"path"
 	"strings"
+	"unicode/utf8"
 
 	"go.laravel.com/db"
 	"go.laravel.com/model"
 	"go.laravel.com/storage"
+	"golang.org/x/text/encoding/charmap"
 
 	"app/catalogwrite"
 	"app/internal/catalog"
@@ -129,6 +131,14 @@ func readStored(ctx context.Context, storagePath string) ([]byte, error) {
 func parseStoredImport(data []byte, storagePath string) ([]catalog.ImportRow, []catalog.RowError, error) {
 	if strings.EqualFold(path.Ext(storagePath), ".xlsx") {
 		return parseXLSXStream(data)
+	}
+	// Excel on Windows saves CSV as Windows-1252 unless asked for UTF-8.
+	if !utf8.Valid(data) {
+		decoded, err := charmap.Windows1252.NewDecoder().Bytes(data)
+		if err != nil {
+			return nil, nil, err
+		}
+		data = decoded
 	}
 	return catalog.ParseImportCSV(data)
 }

@@ -24,8 +24,10 @@ type Workspace struct {
 	BrandColor      *string    `json:"brand_color"`
 	OnboardedAt     *time.Time `json:"onboarded_at"`
 	CatalogVersion  int64      `json:"-"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
+	// ReferredByWorkspaceID is the workspace whose catalog brought this one in.
+	ReferredByWorkspaceID *int64    `json:"-"`
+	CreatedAt             time.Time `json:"created_at"`
+	UpdatedAt             time.Time `json:"updated_at"`
 
 	Members      []WorkspaceMember `json:"members,omitzero" model:"has_many"`
 	Categories   []Category        `json:"categories,omitzero" model:"has_many"`

@@ -95,12 +95,21 @@ func Create(r *web.Request) *web.Response {
 	if err != nil {
 		return onboarding.Fail(err)
 	}
-	props := inertia.Props{"workspace": access.Workspace, "product": nil, "prices": map[int64]int64{}}
-	product, err := admin.Scoped[models.Product](access).OrderBy("id").First(r)
+	props := inertia.Props{
+		"workspace": access.Workspace, "product": nil, "prices": map[int64]int64{}, "import": nil,
+	}
+	latest, err := admin.Scoped[models.CatalogImport](access).OrderByDesc("id").First(r)
 	if err != nil && !db.IsNotFound(err) {
 		return web.Fail(err)
 	}
 	if err == nil {
+		props["import"] = latest
+	}
+	product, err := typedProduct(r, access)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if product.ID != 0 {
 		product.PackagingTiers, err = admin.Scoped[models.PackagingTier](access).
 			WhereEq("product_id", product.ID).OrderBy("sort_order").OrderBy("id").Get(r)
 		if err != nil {
@@ -148,9 +157,24 @@ func Store(r *web.Request) *web.Response {
 	return web.RedirectRoute("onboarding.link")
 }
 
-func saveProduct(ctx context.Context, access admin.Access, form productForm, tiers []tier, list models.PriceList) error {
+// typedProduct is the product this step created and may still edit, or a
+// zero Product. Once a spreadsheet brought rows in, the oldest product is
+// no longer known to be the typed one, so nothing is edited in place.
+func typedProduct(ctx context.Context, access admin.Access) (models.Product, error) {
+	imported, err := admin.Scoped[models.CatalogImport](access).Where("imported_rows", ">", 0).Exists(ctx)
+	if err != nil || imported {
+		return models.Product{}, err
+	}
 	product, err := admin.Scoped[models.Product](access).OrderBy("id").First(ctx)
-	if err != nil && !db.IsNotFound(err) {
+	if db.IsNotFound(err) {
+		return models.Product{}, nil
+	}
+	return product, err
+}
+
+func saveProduct(ctx context.Context, access admin.Access, form productForm, tiers []tier, list models.PriceList) error {
+	product, err := typedProduct(ctx, access)
+	if err != nil {
 		return err
 	}
 	writes := catalogwrite.New(access.Workspace.ID)

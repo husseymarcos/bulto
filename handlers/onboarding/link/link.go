@@ -26,6 +26,9 @@ func Show(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	product, err := admin.Scoped[models.Product](access).OrderBy("id").First(r)
+	if db.IsNotFound(err) {
+		return web.RedirectRoute("onboarding.product")
+	}
 	if err != nil {
 		return web.Fail(err)
 	}

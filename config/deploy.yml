@@ -33,11 +33,14 @@ proxy:
 registry:
     server: ghcr.io
     username: husseymarcos
+    # CI logs in with the run's GITHUB_TOKEN; a manual deploy uses the personal
+    # access token in .env.production.
     password:
         - KAMAL_REGISTRY_PASSWORD
 
-# The image is built on the deploy machine and pushed to GHCR; the VPS only
-# pulls the amd64 image (bulbasaur is x86_64 with limited RAM/disk headroom).
+# The image is built wherever `kamal deploy` runs (the CI runner, for merges to
+# main) and pushed to GHCR; the VPS only pulls the amd64 image (bulbasaur is
+# x86_64 with limited RAM/disk headroom).
 builder:
     arch: amd64
 

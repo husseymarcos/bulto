@@ -153,6 +153,18 @@ func TestDemoSeedFillsTheDashboard(t *testing.T) {
 			t.Errorf("%s = %d, want a positive number", prop, n)
 		}
 	}
+
+	products, err := model.Query[models.Product]().WhereEq("workspace_id", workspace.ID).Count(client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	photographed, err := model.Query[models.ProductImage]().WhereEq("workspace_id", workspace.ID).Count(client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if products == 0 || photographed != products {
+		t.Errorf("demo seed attached %d photos to %d products, want one each", photographed, products)
+	}
 }
 
 func TestWorkspaceSwitcherShowsOnlyForMembersOfSeveralWorkspaces(t *testing.T) {

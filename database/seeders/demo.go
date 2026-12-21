@@ -123,6 +123,9 @@ func demo(ctx context.Context) error {
 		if err := model.Create(ctx, &product); err != nil {
 			return err
 		}
+		if err := attachDemoImage(ctx, product); err != nil {
+			return err
+		}
 
 		item := priced{product: product, cents: entry.cents}
 		for order, tier := range []struct {

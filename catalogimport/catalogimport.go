@@ -1,0 +1,51 @@
+// Package catalogimport accepts an uploaded price-list spreadsheet and
+// queues the job that applies it. The admin importer and the setup wizard
+// both start imports here.
+package catalogimport
+
+import (
+	"fmt"
+
+	"go.laravel.com/db"
+	"go.laravel.com/model"
+	"go.laravel.com/queue"
+	"go.laravel.com/storage"
+	"go.laravel.com/validation/rule"
+	"go.laravel.com/web"
+
+	"app/jobs"
+	"app/models"
+)
+
+// MaxKilobytes caps an uploaded spreadsheet.
+const MaxKilobytes = 10240
+
+// Spreadsheet requires an uploaded .csv or .xlsx. Excel in Spanish separates
+// CSV columns with semicolons, which content detection reports as plain text,
+// so the filename has to tell those apart from other text files.
+func Spreadsheet(file **web.Upload) rule.FieldRules {
+	return rule.Field(file, rule.Required, rule.Extensions("csv", "xlsx"),
+		rule.Mimes("csv", "txt", "xlsx"), rule.Max(MaxKilobytes))
+}
+
+// Start stores the spreadsheet and queues its import into the price list,
+// which the caller has checked belongs to the member's workspace.
+func Start(r *web.Request, member models.WorkspaceMember, priceListID int64, file *web.Upload) error {
+	storagePath, err := file.Store(r, storage.From(r), fmt.Sprintf("imports/%d", member.WorkspaceID))
+	if err != nil {
+		return err
+	}
+	imp := models.CatalogImport{
+		WorkspaceID: member.WorkspaceID, PriceListID: priceListID, ImportedByMemberID: member.ID,
+		Filename: file.Name, StoragePath: storagePath, Status: models.ImportQueued,
+	}
+	if err := model.Create(r, &imp); err != nil {
+		_ = storage.Delete(r, storagePath)
+		return err
+	}
+	if _, err := queue.Dispatch(r, jobs.ImportCatalog{ImportID: imp.ID}); err != nil {
+		_ = model.Update(r, &imp, db.Values{"status": models.ImportFailed})
+		return err
+	}
+	return nil
+}

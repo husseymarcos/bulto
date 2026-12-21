@@ -17,6 +17,7 @@ import (
 	"app/catalogwrite"
 	"app/mails"
 	"app/models"
+	"app/referral"
 )
 
 type SignUp struct {
@@ -53,6 +54,11 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	referredBy, err := referral.WorkspaceID(r, referral.Slug(r))
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	user := models.User{Name: form.Name, Email: form.Email, Password: hashed}
 	err = db.Transaction(r, func(ctx context.Context) error {
 		if err := model.Create(ctx, &user); err != nil {
@@ -62,6 +68,8 @@ func Store(r *web.Request) *web.Response {
 			Name:            form.Company,
 			Slug:            slugPrefix(form.Company) + "-" + strings.ToLower(str.Random(6)),
 			DefaultCurrency: models.ARS,
+
+			ReferredByWorkspaceID: referredBy,
 		}
 		if err := model.Create(ctx, &workspace); err != nil {
 			return err

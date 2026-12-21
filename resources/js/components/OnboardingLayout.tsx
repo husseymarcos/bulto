@@ -2,7 +2,7 @@ import { Head, Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 import { Logo } from './Logo';
 
-const steps = ['Empresa', 'Producto', 'Compartir'];
+const steps = ['Empresa', 'Productos', 'Compartir'];
 
 export function OnboardingLayout({
     step,

@@ -33,4 +33,5 @@ var All = []db.Migration{
 	{Name: "2026_12_20_100200_add_catalog_links_listing_indexes", Run: addCatalogLinksListingIndexes},
 	{Name: "2026_12_20_100300_create_analytics_daily_rollups_tables", Run: createAnalyticsDailyRollupsTables},
 	{Name: "2026_12_20_100400_add_catalog_version_to_workspaces_table", Run: addCatalogVersionToWorkspacesTable},
+	{Name: "2026_12_21_100000_add_referred_by_workspace_id_to_workspaces_table", Run: addReferredByWorkspaceIDToWorkspacesTable},
 }

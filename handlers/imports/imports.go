@@ -1,20 +1,14 @@
 package imports
 
 import (
-	"fmt"
-
-	"go.laravel.com/db"
 	"go.laravel.com/inertia"
-	"go.laravel.com/model"
-	"go.laravel.com/queue"
-	"go.laravel.com/storage"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/catalogimport"
 	"app/handlers/admin"
 	"app/httperr"
-	"app/jobs"
 	"app/models"
 )
 
@@ -25,7 +19,7 @@ type importForm struct {
 
 func (f *importForm) Rules() validation.Rules {
 	return validation.For(f,
-		rule.Field(&f.File, rule.Required, rule.Mimes("csv", "xlsx"), rule.Max(10240)),
+		catalogimport.Spreadsheet(&f.File),
 		rule.Field(&f.PriceListID, rule.Required, rule.Min(1)),
 	)
 }
@@ -56,7 +50,6 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	workspace := access.Workspace
-	member := access.Member
 	form, err := r.Validate[importForm]()
 	if err != nil {
 		return web.Fail(err)
@@ -68,21 +61,7 @@ func Store(r *web.Request) *web.Response {
 	if !exists {
 		return web.Fail(httperr.Invalid("price_list_id", "Elegí una lista de precios de esta empresa."))
 	}
-	dir := fmt.Sprintf("imports/%d", workspace.ID)
-	storagePath, err := form.File.Store(r, storage.From(r), dir)
-	if err != nil {
-		return web.Fail(err)
-	}
-	imp := models.CatalogImport{
-		WorkspaceID: workspace.ID, PriceListID: form.PriceListID, ImportedByMemberID: member.ID,
-		Filename: form.File.Name, StoragePath: storagePath, Status: models.ImportQueued,
-	}
-	if err := model.Create(r, &imp); err != nil {
-		_ = storage.Delete(r, storagePath)
-		return web.Fail(err)
-	}
-	if _, err := queue.Dispatch(r, jobs.ImportCatalog{ImportID: imp.ID}); err != nil {
-		_ = model.Update(r, &imp, db.Values{"status": models.ImportFailed})
+	if err := catalogimport.Start(r, access.Member, form.PriceListID, form.File); err != nil {
 		return web.Fail(err)
 	}
 	return web.RedirectRoute("admin.imports.index", "workspace", workspace.ID).

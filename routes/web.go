@@ -23,6 +23,7 @@ import (
 	"app/handlers/onboarding"
 	"app/handlers/onboarding/company"
 	"app/handlers/onboarding/completion"
+	"app/handlers/onboarding/importing"
 	"app/handlers/onboarding/link"
 	"app/handlers/onboarding/product"
 	"app/handlers/pricebook"
@@ -70,6 +71,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Put("/bienvenida/empresa", company.Update)
 		route.Get("/bienvenida/producto", product.Create).Name("onboarding.product")
 		route.Post("/bienvenida/producto", product.Store)
+		route.Post("/bienvenida/importar", importing.Store).Name("onboarding.import")
 		route.Get("/bienvenida/enlace", link.Show).Name("onboarding.link")
 		route.Post("/bienvenida/listo", completion.Store).Name("onboarding.completion")
 

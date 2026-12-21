@@ -199,7 +199,7 @@ export default function Show({
     products,
     categories,
 }: {
-    workspace: { id: number; name: string };
+    workspace: { id: number; name: string; slug: string };
     link: { token: string; title: string; scope: string };
     price_list: { currency: string; show_prices: boolean };
     currency: string;
@@ -640,6 +640,18 @@ export default function Show({
                     </>
                 )}
             </main>
+
+            <footer className="mx-auto max-w-6xl px-4 pt-12 text-center text-xs text-neutral-500">
+                Hecho con Bulto ·{' '}
+                <a
+                    href={`/?ref=${encodeURIComponent(workspace.slug)}`}
+                    target="_blank"
+                    rel="noopener"
+                    className={`rounded font-medium text-neutral-300 underline underline-offset-4 hover:text-white ${focus}`}
+                >
+                    Creá el tuyo
+                </a>
+            </footer>
 
             {!locked && (
                 <Sheet open={productOpen} onClose={closeProduct} label={selected?.name ?? 'Producto'}>

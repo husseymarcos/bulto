@@ -20,6 +20,11 @@ Domain terms used in Bulto's code, and what the UI (Spanish) calls them. Module 
 - **Quote**: a priced cart a buyer sends (`QuoteRequest`), handed to the rep over WhatsApp. The UI calls it *pedido*.
 - **Phone**: a normalized WhatsApp number (`internal/phone`). Every stored number goes through `phone.Parse`. Argentine numbers become `549` plus ten national digits, and other numbers must carry their country code.
 
+## Growth
+
+- **Catalog signature**: the "Hecho con Bulto" line under every buyer catalog. Its link carries the workspace slug as `ref`.
+- **Referral**: the workspace whose signature brought a new account in (`referral`, `Workspace.ReferredByWorkspaceID`).
+
 ## Buyer intent
 
 - **Buyer intent**: what buyers do on share links: opens, product views, searches and quotes (`intent`, `CatalogEvent`).

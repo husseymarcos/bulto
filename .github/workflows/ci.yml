@@ -4,10 +4,14 @@ on:
     push:
         branches: [main]
     pull_request:
+    # Redeploy main without a new commit: Actions > CI > Run workflow.
+    workflow_dispatch:
 
+# Pull requests cancel superseded runs. Runs on main never do: one cancelled
+# halfway through the deploy would leave Kamal's lock on bulbasaur.
 concurrency:
     group: ci-${{ github.ref }}
-    cancel-in-progress: true
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
     contents: read
@@ -58,3 +62,17 @@ jobs:
             - run: npm run types:check
             - run: npm run check
             - run: npm run build
+
+    # Every green run on main deploys to bulbasaur. Solarbeam
+    # (husseymarcos/solarbeam) runs `kamal deploy` with this repo's secrets.
+    deploy:
+        name: Deploy
+        needs: [backend, frontend]
+        if: github.ref == 'refs/heads/main'
+        permissions:
+            contents: read
+            packages: write
+        uses: husseymarcos/solarbeam/.github/workflows/deploy.yml@main
+        with:
+            optional-secrets: FEEDBACK_TO_EMAIL
+        secrets: inherit

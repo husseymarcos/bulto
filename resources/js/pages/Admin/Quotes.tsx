@@ -1,7 +1,15 @@
-import { Link, useForm } from '@inertiajs/react';
+import { Link, useForm, usePage } from '@inertiajs/react';
 import { ChevronDown, Link2, ShoppingCart } from 'lucide-react';
 import { useState } from 'react';
-import { AdminShell, EmptyState, Pagination, adminUrl, type Page, type Workspace } from '../../components/Admin';
+import {
+    AdminShell,
+    EmptyState,
+    Pagination,
+    adminUrl,
+    type Page,
+    type Shared,
+    type Workspace,
+} from '../../components/Admin';
 import { WhatsAppIcon } from '../../components/Catalog';
 import { formatMoney } from '../../lib/money';
 import { Count, IconButton, Select, buttonClass } from '../../components/ui';
@@ -50,7 +58,7 @@ const filters: { value: '' | Quote['status']; label: string; count: keyof Status
     { value: 'closed', label: 'Cerrados', count: 'closed' },
 ];
 
-function QuoteRow({ quote, url }: { quote: Quote; url: string }) {
+function QuoteRow({ quote, url, showRep }: { quote: Quote; url: string; showRep: boolean }) {
     const [expanded, setExpanded] = useState(false);
     const form = useForm({ status: quote.status });
     const detailId = `quote-${quote.id}-detail`;
@@ -81,7 +89,8 @@ function QuoteRow({ quote, url }: { quote: Quote; url: string }) {
                         {quote.buyer_name} <span className="font-normal text-neutral-500">#{quote.id}</span>
                     </strong>
                     <small>
-                        {quote.catalog_link?.title ?? 'Link'} · Vendedor: {quote.rep_member?.user?.name ?? '—'} ·{' '}
+                        {quote.catalog_link?.title ?? 'Link'} ·{' '}
+                        {showRep && <>Vendedor: {quote.rep_member?.user?.name ?? '—'} · </>}
                         {new Date(quote.created_at).toLocaleString('es-AR')}
                     </small>
                 </div>
@@ -159,6 +168,7 @@ export default function Quotes({
     counts: StatusCounts;
 }) {
     const url = adminUrl(workspace, 'quotes');
+    const { member_role } = usePage<Shared>().props;
 
     return (
         <AdminShell workspace={workspace} section="quotes" title="Pedidos">
@@ -201,7 +211,7 @@ export default function Quotes({
             ) : (
                 <ul className="admin-quotes">
                     {quotes.data.map((quote) => (
-                        <QuoteRow key={quote.id} quote={quote} url={url} />
+                        <QuoteRow key={quote.id} quote={quote} url={url} showRep={member_role !== 'rep'} />
                     ))}
                 </ul>
             )}

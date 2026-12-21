@@ -184,6 +184,7 @@ func TestWorkspaceAccessMatrix(t *testing.T) {
 		{"prices", fmt.Sprintf("%s/price-lists/%d/prices", base, priceList.ID), ok, forbidden, forbidden, notFound, notFound},
 		{"members", base + "/members", ok, forbidden, forbidden, notFound, notFound},
 		{"imports", base + "/imports", ok, forbidden, forbidden, notFound, notFound},
+		{"price book", base + "/price-book", ok, ok, ok, notFound, notFound},
 		{"links", base + "/links", ok, ok, ok, notFound, notFound},
 		{"own link edit", fmt.Sprintf("%s/links/%d/edit", base, repLink.ID), ok, ok, notFound, notFound, notFound},
 		{"quotes", base + "/quotes", ok, ok, ok, notFound, notFound},

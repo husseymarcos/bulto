@@ -205,6 +205,7 @@ func TestWorkspaceHandlersResolveAccess(t *testing.T) {
 		"handlers/links",
 		"handlers/quotes",
 		"handlers/analytics",
+		"handlers/pricebook",
 	}
 
 	checkPkg := func(rel string, requireAdminOnly bool) {

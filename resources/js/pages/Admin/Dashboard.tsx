@@ -2,6 +2,7 @@ import { ArrowDown, ArrowUp, Info } from 'lucide-react';
 import { useId, useState, type PointerEvent, type ReactNode } from 'react';
 import { usePage } from '@inertiajs/react';
 import { AdminShell, type Shared, type Workspace } from '../../components/Admin';
+import { SellingShortcuts, type Selling } from '../../components/SellingShortcuts';
 import { Tooltip } from '../../components/Tooltip';
 import { formatCompactMoney, formatMoney, formatMoneyWhole } from '../../lib/money';
 
@@ -42,6 +43,7 @@ export default function Dashboard({
     by_rep,
     by_link,
     activity,
+    selling,
 }: {
     workspace: Workspace;
     kpis: { quotes: Kpi; conversion: Kpi; average: Kpi };
@@ -50,11 +52,14 @@ export default function Dashboard({
     by_rep: Share[];
     by_link: Share[];
     activity: Week[];
+    /** Only sent to reps. */
+    selling?: Selling;
 }) {
     const { member_role } = usePage<Shared>().props;
     return (
         <AdminShell workspace={workspace} section="dashboard" title="Dashboard">
             <div className="grid gap-4">
+                {selling && <SellingShortcuts workspace={workspace} selling={selling} />}
                 <div className="grid gap-4 md:grid-cols-3">
                     <StatCard label="Pedidos" kpi={kpis.quotes} format={(n) => String(n)} />
                     <StatCard

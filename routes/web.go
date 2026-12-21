@@ -27,6 +27,7 @@ import (
 	"app/handlers/onboarding/importing"
 	"app/handlers/onboarding/link"
 	"app/handlers/onboarding/product"
+	"app/handlers/pricebook"
 	"app/handlers/pricelists"
 	"app/handlers/pricelists/prices"
 	"app/handlers/products"
@@ -100,6 +101,8 @@ func Web(route *routing.Router, cfg *config.Config) {
 		manage.Delete("/price-lists/{list}", pricelists.Destroy)
 		manage.Get("/price-lists/{list}/prices", prices.Index).Name("prices.index")
 		manage.Put("/price-lists/{list}/prices/{tier}", prices.Update)
+
+		manage.Get("/price-book", pricebook.Index).Name("price-book.index")
 
 		manage.Get("/members", members.Index).Name("members.index")
 		manage.Post("/members", members.Store)

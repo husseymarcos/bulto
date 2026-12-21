@@ -51,6 +51,7 @@ export const adminSections: Section[] = [
 ];
 
 export const repSections: Section[] = [
+    { path: 'price-book', label: 'Productos' },
     { path: 'links', label: 'Links' },
     { path: 'quotes', label: 'Pedidos' },
     { path: 'analytics', label: 'Analítica' },
@@ -59,6 +60,7 @@ export const repSections: Section[] = [
 const icons: Record<string, LucideIcon> = {
     '': LayoutDashboard,
     products: Boxes,
+    'price-book': Boxes,
     categories: FolderTree,
     'price-lists': Tags,
     links: Link2,
@@ -346,7 +348,7 @@ function Sidebar({
             )}
 
             {auth?.user && (
-                <div className={`grid gap-2 ${narrow ? 'justify-items-center' : ''}`}>
+                <div className={`grid grid-cols-[minmax(0,1fr)] gap-2 ${narrow ? 'justify-items-center' : ''}`}>
                     <Tooltip content={narrow ? 'Feedback y ayuda' : undefined} side="right">
                         <button
                             ref={feedbackButtonRef}

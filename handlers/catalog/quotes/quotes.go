@@ -25,8 +25,8 @@ type quoteForm struct {
 
 func (f *quoteForm) Rules() validation.Rules {
 	return validation.For(f,
-		rule.Field(&f.BuyerName, rule.Required, rule.Max(120)),
-		rule.Field(&f.BuyerPhone, rule.Required, rule.Min(6), rule.Max(40)),
+		rule.Field(&f.BuyerName, rule.Max(120)),
+		rule.Field(&f.BuyerPhone, rule.Max(40)),
 		rule.Field(&f.BuyerNote, rule.Max(1000)),
 		rule.Field(&f.Items, rule.Required, rule.Max(100)),
 	)
@@ -59,22 +59,24 @@ func Store(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	buyerName := strings.TrimSpace(form.BuyerName)
-	if buyerName == "" {
-		return web.Fail(httperr.Invalid("buyer_name", "Ingresá tu nombre o comercio."))
+	buyerPhone := ""
+	if strings.TrimSpace(form.BuyerPhone) != "" {
+		parsed, err := phone.Parse(form.BuyerPhone)
+		if err != nil {
+			return web.Fail(httperr.Invalid("buyer_phone", "Ingresá un teléfono de contacto válido."))
+		}
+		buyerPhone = parsed.Digits()
 	}
-	parsedPhone, err := phone.Parse(form.BuyerPhone)
-	if err != nil {
-		return web.Fail(httperr.Invalid("buyer_phone", "Ingresá un teléfono de contacto válido."))
-	}
-	buyerPhone := parsedPhone.Digits()
 	lines := make([]offers.Line, 0, len(form.Items))
 	for _, item := range form.Items {
 		lines = append(lines, offers.Line{TierID: item.TierID, Packs: item.Packs})
 	}
 	saved, err := visit.PlaceQuote(r, buyervisit.QuoteInput{
-		BuyerName: buyerName, BuyerPhone: buyerPhone, BuyerNote: form.BuyerNote, Lines: lines,
+		BuyerName: strings.TrimSpace(form.BuyerName), BuyerPhone: buyerPhone, BuyerNote: form.BuyerNote, Lines: lines,
 	})
+	if errors.Is(err, buyervisit.ErrPhoneRequired) {
+		return web.Fail(httperr.Invalid("buyer_phone", "Dejá un teléfono para que tu vendedor pueda contactarte."))
+	}
 	if err != nil {
 		return buyervisit.Fail(quoteFieldError(err))
 	}

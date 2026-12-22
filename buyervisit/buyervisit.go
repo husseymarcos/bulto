@@ -22,6 +22,9 @@ var (
 	// unlocked it.
 	ErrLocked   = errors.New("buyervisit: link is locked for this buyer")
 	ErrWrongPIN = errors.New("buyervisit: incorrect PIN")
+	// ErrPhoneRequired means the quote opens no WhatsApp chat, so without
+	// a phone the rep could never answer the buyer.
+	ErrPhoneRequired = errors.New("buyervisit: buyer phone is required")
 )
 
 type Visit struct {

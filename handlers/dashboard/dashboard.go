@@ -73,7 +73,7 @@ type shareLink struct {
 
 type newQuote struct {
 	ID               int64           `json:"id"`
-	BuyerName        string          `json:"buyer_name"`
+	BuyerLabel       string          `json:"buyer_label"`
 	BuyerWhatsAppURL string          `json:"buyer_whatsapp_url"`
 	LinkTitle        string          `json:"link_title"`
 	Currency         models.Currency `json:"currency"`
@@ -86,10 +86,10 @@ func sellingFor(r *web.Request, access admin.Access, links []models.CatalogLink)
 	out := selling{Links: []shareLink{}, NewQuotes: []newQuote{}}
 
 	now := time.Now()
-	titles := make(map[int64]string, len(links))
+	byID := make(map[int64]models.CatalogLink, len(links))
 	open := make([]models.CatalogLink, 0, len(links))
 	for _, link := range links {
-		titles[link.ID] = link.Title
+		byID[link.ID] = link
 		if link.AvailableAt(now) {
 			open = append(open, link)
 		}
@@ -114,10 +114,11 @@ func sellingFor(r *web.Request, access admin.Access, links []models.CatalogLink)
 		return selling{}, err
 	}
 	for _, quote := range quotes {
+		link := byID[quote.CatalogLinkID]
 		_, whatsapp := phone.DisplayAndURL(quote.BuyerPhone)
 		out.NewQuotes = append(out.NewQuotes, newQuote{
-			ID: quote.ID, BuyerName: quote.BuyerName, BuyerWhatsAppURL: whatsapp,
-			LinkTitle: titles[quote.CatalogLinkID], Currency: quote.Currency, TotalCents: quote.TotalCents,
+			ID: quote.ID, BuyerLabel: quote.BuyerLabel(link.ClientLabel), BuyerWhatsAppURL: whatsapp,
+			LinkTitle: link.Title, Currency: quote.Currency, TotalCents: quote.TotalCents,
 			PricesHidden: slices.ContainsFunc(quote.Items.V, func(item models.QuoteItem) bool { return item.PricesHidden }),
 			CreatedAt:    quote.CreatedAt,
 		})

@@ -29,7 +29,7 @@ type QuoteItem = {
 
 type Quote = {
     id: number;
-    buyer_name: string;
+    buyer_label: string;
     buyer_phone: string;
     buyer_phone_display: string;
     buyer_whatsapp_url: string;
@@ -86,7 +86,7 @@ function QuoteRow({ quote, url, showRep }: { quote: Quote; url: string; showRep:
                 </IconButton>
                 <div className="min-w-40 flex-1">
                     <strong className="text-sm text-white">
-                        {quote.buyer_name} <span className="font-normal text-neutral-500">#{quote.id}</span>
+                        {quote.buyer_label} <span className="font-normal text-neutral-500">#{quote.id}</span>
                     </strong>
                     <small>
                         {quote.catalog_link?.title ?? 'Link'} ·{' '}
@@ -118,7 +118,7 @@ function QuoteRow({ quote, url, showRep }: { quote: Quote; url: string; showRep:
                         href={quote.buyer_whatsapp_url}
                         target="_blank"
                         rel="noreferrer"
-                        aria-label={`Abrir WhatsApp con ${quote.buyer_name}`}
+                        aria-label={`Abrir WhatsApp con ${quote.buyer_label}`}
                     >
                         <WhatsAppIcon /> WhatsApp
                     </a>
@@ -131,10 +131,12 @@ function QuoteRow({ quote, url, showRep }: { quote: Quote; url: string; showRep:
             )}
             {expanded && (
                 <div id={detailId} className="grid gap-2 border-t border-white/5 px-4 py-3">
-                    <small>
-                        Teléfono: <a href={`tel:${quote.buyer_phone}`}>{quote.buyer_phone_display}</a>
-                        {quote.buyer_note && <> · Nota: {quote.buyer_note}</>}
-                    </small>
+                    {quote.buyer_phone && (
+                        <small>
+                            Teléfono: <a href={`tel:${quote.buyer_phone}`}>{quote.buyer_phone_display}</a>
+                        </small>
+                    )}
+                    {quote.buyer_note && <small>Nota: {quote.buyer_note}</small>}
                     <ul className="admin-quote-items">
                         {quote.items.map((item) => (
                             <li key={item.packaging_tier_id}>

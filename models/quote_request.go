@@ -50,6 +50,18 @@ type QuoteRequest struct {
 	RepMember   *WorkspaceMember `json:"rep_member,omitzero" model:"belongs_to"`
 }
 
+// BuyerLabel is how members see the buyer: the name they gave, or else the
+// client the share link was made for.
+func (q QuoteRequest) BuyerLabel(clientLabel *string) string {
+	if q.BuyerName != "" {
+		return q.BuyerName
+	}
+	if clientLabel != nil && *clientLabel != "" {
+		return *clientLabel
+	}
+	return "Sin nombre"
+}
+
 // QuoteRequestsVisibleTo limits a query to the quotes a member may see: every
 // quote in the workspace for admins, and only quotes attributed to them for reps.
 func QuoteRequestsVisibleTo(member WorkspaceMember) func(*model.Builder[QuoteRequest]) *model.Builder[QuoteRequest] {

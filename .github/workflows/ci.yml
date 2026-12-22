@@ -1,17 +1,14 @@
 name: CI
 
 on:
-    push:
-        branches: [main]
     pull_request:
-    # Redeploy main without a new commit: Actions > CI > Run workflow.
-    workflow_dispatch:
+    # cd.yml runs these checks before a manual redeploy.
+    workflow_call:
 
-# Pull requests cancel superseded runs. Runs on main never do: one cancelled
-# halfway through the deploy would leave Kamal's lock on bulbasaur.
+# A new push to a pull request cancels its superseded run.
 concurrency:
     group: ci-${{ github.ref }}
-    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    cancel-in-progress: true
 
 permissions:
     contents: read
@@ -19,7 +16,6 @@ permissions:
 jobs:
     backend:
         name: Go
-        if: github.event_name != 'push'
         runs-on: ubuntu-latest
         env:
             DATABASE_URL: sqlite:storage/database.sqlite
@@ -52,7 +48,6 @@ jobs:
 
     frontend:
         name: Frontend
-        if: github.event_name != 'push'
         runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@v4
@@ -64,21 +59,3 @@ jobs:
             - run: npm run types:check
             - run: npm run check
             - run: npm run build
-
-    # Merges to main deploy immediately (PRs already ran Go + Frontend).
-    # Manual workflow_dispatch runs Go + Frontend first, then deploys if green.
-    deploy:
-        name: Deploy
-        needs: [backend, frontend]
-        if: >-
-            always() &&
-            github.ref == 'refs/heads/main' &&
-            !contains(needs.*.result, 'failure') &&
-            !contains(needs.*.result, 'cancelled')
-        permissions:
-            contents: read
-            packages: write
-        uses: husseymarcos/solarbeam/.github/workflows/deploy.yml@main
-        with:
-            optional-secrets: FEEDBACK_TO_EMAIL
-        secrets: inherit

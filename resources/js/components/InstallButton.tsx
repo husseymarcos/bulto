@@ -2,10 +2,17 @@ import { Download, Ellipsis, Share, SquarePlus, X } from 'lucide-react';
 import { useId, useRef, type RefObject } from 'react';
 import { promptInstall, useInstallMode } from '../lib/install';
 import { Tooltip } from './Tooltip';
-import { Button } from './ui';
 
 /** Installs Bulto on the device. Renders nothing when it is installed or the browser cannot install it. */
-export function InstallButton({ placement, narrow = false }: { placement: 'topbar' | 'sidebar'; narrow?: boolean }) {
+export function InstallButton({
+    placement,
+    narrow = false,
+    className,
+}: {
+    placement: 'sheet' | 'sidebar';
+    narrow?: boolean;
+    className?: string;
+}) {
     const mode = useInstallMode();
     const dialog = useRef<HTMLDialogElement>(null);
     if (!mode) return null;
@@ -14,10 +21,10 @@ export function InstallButton({ placement, narrow = false }: { placement: 'topba
 
     return (
         <>
-            {placement === 'topbar' ? (
-                <Button icon={<Download className="size-4" aria-hidden />} onClick={install}>
-                    Instalar
-                </Button>
+            {placement === 'sheet' ? (
+                <button type="button" onClick={install} aria-label="Instalar Bulto" className={className}>
+                    <Download className="size-5" strokeWidth={1.75} />
+                </button>
             ) : (
                 <Tooltip content={narrow ? 'Instalar Bulto' : undefined} side="right">
                     <button

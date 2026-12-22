@@ -213,7 +213,7 @@ html[data-theme='dark'] {
     }
 
     .admin-table-wrap {
-        @apply gloss overflow-x-auto rounded-xl bg-neutral-900;
+        @apply gloss relative overflow-x-auto rounded-xl bg-neutral-900;
     }
     .admin-table {
         @apply w-full min-w-[34rem] text-left text-sm;
@@ -658,6 +658,63 @@ html[data-theme='dark'] {
     from {
         opacity: 0;
         transform: translateY(12px);
+    }
+}
+/* The admin's phone menu (components/MobileNav.tsx). Browsers without discrete transitions just skip the exit. */
+.nav-sheet {
+    width: 100%;
+    max-width: 28rem;
+    max-height: 100dvh;
+    margin: auto auto 0;
+    padding: 0;
+    border-radius: 1.5rem 1.5rem 0 0;
+    background: var(--color-neutral-900);
+    color: inherit;
+    overflow-y: auto;
+    touch-action: none;
+    user-select: none;
+    transform: translateY(100%);
+    transition:
+        transform 220ms cubic-bezier(0.32, 0.72, 0, 1),
+        display 220ms allow-discrete,
+        overlay 220ms allow-discrete;
+}
+.nav-sheet[open] {
+    transform: none;
+    transition-duration: 320ms;
+}
+.nav-sheet::backdrop {
+    background: rgb(0 0 0 / 0.5);
+    opacity: 0;
+    transition:
+        opacity 200ms ease-out,
+        display 200ms allow-discrete,
+        overlay 200ms allow-discrete;
+}
+.nav-sheet[open]::backdrop {
+    opacity: 1;
+}
+@starting-style {
+    .nav-sheet[open] {
+        transform: translateY(100%);
+    }
+    .nav-sheet[open]::backdrop {
+        opacity: 0;
+    }
+}
+html:has(.nav-sheet[open]) {
+    overflow: hidden;
+}
+/* Too short to fit the menu: scrolling it matters more than dragging it. */
+@media (max-height: 560px) {
+    .nav-sheet {
+        touch-action: pan-y;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .nav-sheet,
+    .nav-sheet::backdrop {
+        transition: none;
     }
 }
 .sheet-in {

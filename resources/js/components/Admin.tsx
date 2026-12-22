@@ -8,7 +8,6 @@ import {
     LayoutDashboard,
     Link2,
     LogOut,
-    Menu,
     MessageSquare,
     PanelLeft,
     Plus,
@@ -17,13 +16,13 @@ import {
     Tags,
     Upload,
     Users,
-    X,
     type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { FeedbackDialog } from './FeedbackDialog';
 import { InstallButton } from './InstallButton';
 import { Logo } from './Logo';
+import { MobileNav, type NavAction, type NavTile } from './MobileNav';
 import { Tooltip } from './Tooltip';
 import { Button } from './ui';
 
@@ -37,6 +36,8 @@ export type Shared = {
     status?: string;
     member_role?: 'admin' | 'rep' | null;
     many_workspaces?: boolean;
+    /** Unanswered quotes the member can see. Null outside a workspace. */
+    new_quotes?: number | null;
     auth?: { user: { name: string; email: string } | null };
 };
 
@@ -84,8 +85,7 @@ export function AdminShell({
     action?: ReactNode;
     children: ReactNode;
 }) {
-    const { status } = usePage<Shared>().props;
-    const [open, setOpen] = useState(false);
+    const { status, auth, member_role, many_workspaces, new_quotes } = usePage<Shared>().props;
     const [feedbackOpen, setFeedbackOpen] = useState(false);
     const [collapsed, setCollapsed] = useState(() => readCollapsed());
     const menuButtonRef = useRef<HTMLButtonElement>(null);
@@ -104,53 +104,48 @@ export function AdminShell({
     };
 
     return (
-        <div className="relative min-h-screen bg-neutral-950 text-neutral-100 lg:flex" lang="es-AR">
+        <div className="min-h-screen bg-neutral-950 text-neutral-100 lg:flex" lang="es-AR">
             <Head title={title} />
-
-            <div className="flex items-center justify-between border-b border-white/5 px-4 py-3 lg:hidden">
-                <Brand />
-                <div className="flex items-center gap-2">
-                    <InstallButton placement="topbar" />
-                    <button
-                        ref={menuButtonRef}
-                        type="button"
-                        className="rounded-lg p-2 text-neutral-300 hover:bg-white/5"
-                        onClick={() => setOpen(true)}
-                        aria-label="Abrir menú"
-                    >
-                        <Menu className="size-5" />
-                    </button>
-                </div>
-            </div>
-
-            {/* Absolute, not fixed: iOS tints the status bar with a fixed backdrop's color and keeps it after closing. */}
-            {open && (
-                <div
-                    className="absolute inset-0 z-40 bg-black/60 lg:hidden"
-                    onClick={() => setOpen(false)}
-                    aria-hidden
-                />
-            )}
 
             <Sidebar
                 workspace={workspace}
                 section={section}
-                open={open}
                 collapsed={collapsed}
-                onClose={() => setOpen(false)}
                 onToggle={toggleCollapsed}
                 feedbackButtonRef={feedbackButtonRef}
                 onOpenFeedback={() => {
-                    returnFocusRef.current = open ? menuButtonRef.current : feedbackButtonRef.current;
-                    setOpen(false);
+                    returnFocusRef.current = feedbackButtonRef.current;
+                    setFeedbackOpen(true);
+                }}
+            />
+            <MobileNav
+                tiles={navTiles(workspace, section, member_role !== 'rep', many_workspaces, new_quotes ?? 0)}
+                actions={workspace ? navActions(workspace, member_role !== 'rep') : []}
+                user={auth?.user}
+                workspaceName={workspace?.name}
+                menuButtonRef={menuButtonRef}
+                onOpenFeedback={() => {
+                    returnFocusRef.current = menuButtonRef.current;
                     setFeedbackOpen(true);
                 }}
             />
 
             <div className="min-w-0 flex-1 lg:py-2 lg:pr-2">
-                <main className="admin-main min-h-full bg-neutral-900/60 px-4 py-6 sm:px-6 lg:gloss lg:rounded-xl lg:px-8">
+                <main className="admin-main min-h-full bg-neutral-900/60 px-4 py-6 max-lg:pt-4 max-lg:pb-28 sm:px-6 lg:gloss lg:rounded-xl lg:px-8">
                     <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-                        <h1 className="text-xl font-semibold tracking-tight text-white">{title}</h1>
+                        <div className="flex min-w-0 items-center gap-3">
+                            <Link href="/admin" aria-label="Bulto" className="shrink-0 lg:hidden">
+                                <Logo className="size-9" />
+                            </Link>
+                            <div className="min-w-0">
+                                <h1 className="text-xl font-semibold tracking-tight [overflow-wrap:anywhere] text-white max-lg:leading-6">
+                                    {title}
+                                </h1>
+                                {workspace && (
+                                    <p className="truncate text-xs text-neutral-500 lg:hidden">{workspace.name}</p>
+                                )}
+                            </div>
+                        </div>
                         {action}
                     </div>
                     {status && (
@@ -176,6 +171,58 @@ export function AdminShell({
     );
 }
 
+// The sections people open all day come first on a phone, where the thumb lands.
+const daily = ['', 'quotes', 'products', 'price-book', 'links'];
+
+function navTiles(
+    workspace: Workspace | undefined,
+    section: string | undefined,
+    isAdmin: boolean,
+    manyWorkspaces: boolean | undefined,
+    newQuotes: number,
+): NavTile[] {
+    const sections = workspace ? [{ path: '', label: 'Dashboard' }, ...(isAdmin ? adminSections : repSections)] : [];
+    const rank = (path: string) => (daily.includes(path) ? daily.indexOf(path) : daily.length);
+    const tiles: NavTile[] = sections
+        .sort((a, b) => rank(a.path) - rank(b.path))
+        .map(({ path, label }) => ({
+            href: adminUrl(workspace!, path),
+            label,
+            Icon: icons[path] ?? LayoutDashboard,
+            current: path === (section === 'dashboard' ? '' : section),
+            badge: path === 'quotes' ? newQuotes : 0,
+        }));
+    if (manyWorkspaces || !workspace) {
+        tiles.push({ href: '/admin', label: 'Empresas', Icon: Building2, current: !workspace });
+    }
+    return tiles;
+}
+
+function navActions(workspace: Workspace, isAdmin: boolean): NavAction[] {
+    const link = {
+        href: `${adminUrl(workspace, 'links')}#nuevo-link`,
+        label: 'Nuevo link',
+        detail: 'Para mandarle el catálogo a un cliente',
+        Icon: Link2,
+    };
+    if (!isAdmin) return [link];
+    return [
+        {
+            href: adminUrl(workspace, 'products/create'),
+            label: 'Nuevo producto',
+            detail: 'Nombre, precio y foto',
+            Icon: Boxes,
+        },
+        link,
+        {
+            href: adminUrl(workspace, 'imports'),
+            label: 'Importar catálogo',
+            detail: 'Desde una planilla CSV',
+            Icon: Upload,
+        },
+    ];
+}
+
 function readCollapsed() {
     try {
         return typeof localStorage !== 'undefined' && localStorage.getItem('bulto.sidebar') === 'collapsed';
@@ -196,18 +243,14 @@ function Brand({ collapsed = false }: { collapsed?: boolean }) {
 function Sidebar({
     workspace,
     section,
-    open,
-    collapsed,
-    onClose,
+    collapsed: narrow,
     onToggle,
     feedbackButtonRef,
     onOpenFeedback,
 }: {
     workspace?: Workspace;
     section?: string;
-    open: boolean;
     collapsed: boolean;
-    onClose: () => void;
     onToggle: () => void;
     feedbackButtonRef: RefObject<HTMLButtonElement | null>;
     onOpenFeedback: () => void;
@@ -233,31 +276,21 @@ function Sidebar({
         return () => window.removeEventListener('keydown', focus);
     }, []);
 
-    const narrow = collapsed && !open;
-
     return (
         <aside
-            className={`fixed inset-y-0 left-0 z-50 flex w-72 flex-col gap-6 bg-neutral-950 px-4 py-5 transition-[translate,visibility] lg:visible lg:sticky lg:top-0 lg:z-auto lg:h-screen lg:translate-x-0 ${
-                open ? 'translate-x-0' : 'invisible -translate-x-full'
-            } ${narrow ? 'lg:w-20 lg:items-center' : 'lg:w-64'}`}
+            className={`sticky top-0 flex h-screen flex-col gap-6 bg-neutral-950 px-4 py-5 max-lg:hidden ${
+                narrow ? 'w-20 items-center' : 'w-64'
+            }`}
         >
-            <div className={`flex items-center justify-between gap-2 ${narrow ? 'lg:flex-col' : ''}`}>
+            <div className={`flex items-center justify-between gap-2 ${narrow ? 'flex-col' : ''}`}>
                 <Brand collapsed={narrow} />
                 <button
                     type="button"
-                    className="hidden rounded-lg p-1.5 text-neutral-400 hover:bg-white/5 hover:text-white lg:block"
+                    className="rounded-lg p-1.5 text-neutral-400 hover:bg-white/5 hover:text-white"
                     onClick={onToggle}
-                    aria-label={collapsed ? 'Expandir menú' : 'Contraer menú'}
+                    aria-label={narrow ? 'Expandir menú' : 'Contraer menú'}
                 >
                     <PanelLeft className="size-5" />
-                </button>
-                <button
-                    type="button"
-                    className="rounded-lg p-1.5 text-neutral-400 hover:bg-white/5 lg:hidden"
-                    onClick={onClose}
-                    aria-label="Cerrar menú"
-                >
-                    <X className="size-5" />
                 </button>
             </div>
 
@@ -289,7 +322,6 @@ function Sidebar({
                                 <Tooltip key={path} content={narrow ? label : undefined} side="right">
                                     <Link
                                         href={adminUrl(workspace, path)}
-                                        onClick={onClose}
                                         aria-current={current ? 'page' : undefined}
                                         className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${
                                             current
@@ -313,7 +345,6 @@ function Sidebar({
                         <Tooltip content={narrow ? 'Empresas' : undefined} side="right">
                             <Link
                                 href="/admin"
-                                onClick={onClose}
                                 aria-current={!workspace ? 'page' : undefined}
                                 className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm ${
                                     !workspace
@@ -358,9 +389,7 @@ function Sidebar({
 
             {auth?.user && (
                 <div className={`grid grid-cols-[minmax(0,1fr)] gap-2 ${narrow ? 'justify-items-center' : ''}`}>
-                    <div className="max-lg:hidden empty:hidden">
-                        <InstallButton placement="sidebar" narrow={narrow} />
-                    </div>
+                    <InstallButton placement="sidebar" narrow={narrow} />
                     <Tooltip content={narrow ? 'Feedback y ayuda' : undefined} side="right">
                         <button
                             ref={feedbackButtonRef}
@@ -376,7 +405,7 @@ function Sidebar({
                         </button>
                     </Tooltip>
                     <div
-                        className={`gloss flex items-center gap-3 rounded-xl bg-neutral-900 p-2.5 ${narrow ? 'lg:flex-col' : ''}`}
+                        className={`gloss flex items-center gap-3 rounded-xl bg-neutral-900 p-2.5 ${narrow ? 'flex-col' : ''}`}
                     >
                         <span className="gloss-raised grid size-9 shrink-0 place-items-center rounded-lg text-sm font-semibold text-neutral-100">
                             {initials(auth.user.name)}

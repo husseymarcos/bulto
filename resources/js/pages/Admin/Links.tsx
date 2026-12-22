@@ -182,6 +182,7 @@ function LinkForm({
         setSelected((current) => (checked ? [...current, id] : current.filter((value) => value !== id)));
     return (
         <Form
+            id={link ? undefined : 'nuevo-link'}
             action={link ? `${url}/${link.id}` : url}
             method={link ? 'put' : 'post'}
             className="admin-panel"

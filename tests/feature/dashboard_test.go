@@ -48,6 +48,7 @@ func TestDashboardComparesThisWeekAndScopesRepsToTheirQuotes(t *testing.T) {
 	}
 
 	s.client.ActingAs(s.admin.User).Get(s.base).AssertOK().AssertInertia("Admin/Dashboard").
+		AssertProp("new_quotes", 3).
 		AssertProp("kpis.quotes.current", 4).
 		AssertProp("kpis.quotes.previous", 1).
 		AssertProp("kpis.conversion.current", 100).
@@ -59,6 +60,7 @@ func TestDashboardComparesThisWeekAndScopesRepsToTheirQuotes(t *testing.T) {
 
 	s.repClient().Get(s.base).AssertOK().
 		AssertProp("member_role", "rep").
+		AssertProp("new_quotes", 2).
 		AssertProp("kpis.quotes.current", 3).
 		AssertProp("kpis.conversion.current", 75).
 		AssertProp("kpis.average.current", 20_000).

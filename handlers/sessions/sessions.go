@@ -20,8 +20,11 @@ type Login struct {
 
 func (f *Login) Rules() validation.Rules {
 	return validation.For(f,
-		rule.Field(&f.Email, rule.Required, rule.Email),
-		rule.Field(&f.Password, rule.Required),
+		rule.Field(&f.Email,
+			rule.Required.Message("Escribí tu email."),
+			rule.Email.Message("Revisá el email, parece incompleto."),
+		),
+		rule.Field(&f.Password, rule.Required.Message("Escribí tu contraseña.")),
 	)
 }
 
@@ -39,13 +42,16 @@ func Store(r *web.Request) *web.Response {
 	key := "login:" + strings.ToLower(form.Email) + "|" + r.IP()
 	if _, err := rate.Check(r, key, limit); err != nil {
 		if tooMany, ok := errors.AsType[*rate.TooManyAttemptsError](err); ok {
-			return web.Fail(tooMany.On("email", "Demasiados intentos. Probá de nuevo en un minuto."))
+			return web.Fail(tooMany.On("password", "Demasiados intentos. Probá de nuevo en un minuto."))
 		}
 		return web.Fail(err)
 	}
 
 	if err := auth.Attempt(r, form.Email, form.Password, form.Remember); err != nil {
 		_ = rate.Hit(r, key, limit)
+		if _, ok := errors.AsType[*web.InputError](err); ok {
+			return web.Invalid("password", "El email o la contraseña no coinciden.")
+		}
 		return web.Fail(err)
 	}
 	_ = rate.Clear(r, key)

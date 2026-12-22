@@ -6,7 +6,7 @@ Admins and reps sign in with an email and password to reach their workspace dash
 
 - `login-admin` takes `admin@bulto.test` to `/admin/1`, with the full admin nav.
 - `login-rep` takes `vendedor@bulto.test` to `/admin/1` with the rep's view.
-- `login-invalid` keeps a wrong password on `/login` with an error under `Email`.
+- `login-invalid` keeps a wrong password on `/login` with an error under the password.
 - `logout` makes the `Cerrar sesión` button end the session.
 
 ## How to get to it (user POV)
@@ -22,11 +22,11 @@ Preconditions:
 
 Steps:
 
-- **Open login.** Call `preview_open` with `url: "$BASE/login"` and `reuseExistingTab: false`. The heading reads `¡Bienvenido de vuelta!`.
-- **Admin login.** `type` `admin@bulto.test` into `role=textbox[name="Email"]` and `password` into `role=textbox[name="Contraseña"]`, then `press` `Enter`. Call `preview_wait_for` with `urlIncludes: "/admin/1"`. The heading `Dashboard` and the nav links `Productos`, `Links`, `Pedidos`, `Analítica`, `Miembros` and `Importar` are present.
+- **Open login.** Call `preview_open` with `url: "$BASE/login"` and `reuseExistingTab: false`. The page asks one question at a time and starts with `¿Con qué email ingresás?`.
+- **Admin login.** `type` `admin@bulto.test` into `#email` and `press` `Enter`, then `type` `password` into `#password` and `press` `Enter`. Call `preview_wait_for` with `urlIncludes: "/admin/1"`. The heading `Dashboard` and the nav links `Productos`, `Links`, `Pedidos`, `Analítica`, `Miembros` and `Importar` are present.
 - **Logout.** Click `role=button[name="Cerrar sesión"]`. The URL returns to `/login`.
 - **Rep login.** Repeat the login with `vendedor@bulto.test`. Compare the nav links with the admin's and record the difference.
-- **Bad password.** Log in with `admin@bulto.test` and `wrong`. The URL stays `/login` and an error text appears under the email field.
+- **Bad password.** Log in with `admin@bulto.test` and `wrong`. The URL stays `/login` and `El email o la contraseña no coinciden.` appears under the password field.
 - **HTTP cross-check.** Run `$V login admin@bulto.test password`. It prints `page: Admin/Dashboard url: /admin/1 user: admin@bulto.test`.
 - **Proof.** Save a screenshot of the dashboard after login (`sign-in-admin.png`) and of the error state (`sign-in-invalid.png`) in `$EVIDENCE`.
 

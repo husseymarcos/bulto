@@ -37,8 +37,6 @@ for (const path of PAGES) {
                 fullPage: true,
                 animations: 'disabled',
                 maxDiffPixelRatio: 0.001,
-                // DitherDragon on /login renders a continuous requestAnimationFrame canvas animation.
-                mask: [page.locator('canvas')],
             });
         });
     }

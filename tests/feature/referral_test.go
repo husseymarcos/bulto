@@ -19,7 +19,7 @@ func TestSignUpsAreCreditedToTheCatalogThatBroughtThem(t *testing.T) {
 		t.Helper()
 		browser.PostJSON("/register", map[string]any{
 			"name": "Ana", "company": company, "email": email,
-			"password": "secreto-largo", "password_confirmation": "secreto-largo",
+			"password": "secreto-largo",
 		}).AssertRedirect("/bienvenida/empresa")
 		workspace, err := model.Query[models.Workspace]().WhereEq("name", company).Sole(client.Context())
 		if err != nil {

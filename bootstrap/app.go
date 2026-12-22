@@ -63,12 +63,14 @@ func Options() laravel.Options {
 }
 
 func share(r *web.Request) (inertia.Props, error) {
+	role, newQuotes := workspaceNav(r)
 	return inertia.Props{
 		"name":            config.From(r).App.Name,
 		"status":          r.Session().Get("status"),
 		"auth":            map[string]any{"user": models.CurrentUser(r)},
-		"member_role":     workspaceRole(r),
+		"member_role":     role,
 		"many_workspaces": belongsToManyWorkspaces(r),
+		"new_quotes":      newQuotes,
 	}, nil
 }
 
@@ -84,21 +86,27 @@ func belongsToManyWorkspaces(r *web.Request) bool {
 	return err == nil && count > 1
 }
 
-// workspaceRole is the signed-in member's role in the route workspace, or
-// nil outside workspace routes and for non-members. Handlers re-check
-// membership themselves; this only drives navigation.
-func workspaceRole(r *web.Request) any {
+// workspaceNav is the signed-in member's role in the route workspace and how
+// many unanswered quotes they can see there, or nils outside workspace routes
+// and for non-members. Handlers re-check membership themselves; this only
+// drives navigation.
+func workspaceNav(r *web.Request) (role, newQuotes any) {
 	user := models.CurrentUser(r)
 	if user == nil {
-		return nil
+		return nil, nil
 	}
 	workspaceID, err := r.PathInt("workspace")
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	member, err := models.ActiveMember(r, user.ID, workspaceID)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
-	return member.Role
+	count, err := models.QuoteRequestsVisibleTo(member)(model.Query[models.QuoteRequest]()).
+		WhereEq("status", models.QuoteNew).Count(r)
+	if err != nil {
+		return member.Role, nil
+	}
+	return member.Role, count
 }

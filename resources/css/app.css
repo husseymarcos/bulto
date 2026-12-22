@@ -597,8 +597,20 @@ html[data-theme='dark'] {
     }
 }
 
+/* Going back to an earlier auth question (components/AuthSteps.tsx). */
+.auth-step-back {
+    animation: auth-step-back-in 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+@keyframes auth-step-back-in {
+    from {
+        opacity: 0;
+        transform: translateX(-16px);
+    }
+}
+
 @media (prefers-reduced-motion: reduce) {
-    .onboarding-step {
+    .onboarding-step,
+    .auth-step-back {
         animation: none;
     }
 }

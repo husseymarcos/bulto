@@ -23,7 +23,7 @@ func TestNewAccountsVerifyTheirEmailBeforeUsingTheAdmin(t *testing.T) {
 
 	client.PostJSON("/register", map[string]any{
 		"name": "Ana", "company": "Distribuidora", "email": "ana@example.com",
-		"password": "secret123", "password_confirmation": "secret123",
+		"password": "secret123",
 	})
 	user, err := model.Query[models.User]().WhereEq("email", "ana@example.com").First(client.Context())
 	if err != nil {
@@ -75,7 +75,8 @@ func TestBrokenVerificationLinksSendUsersBackToTheNotice(t *testing.T) {
 	client.ActingAs(&user).Post("/email/verification-notification", nil)
 	link := verificationPath(t, emails)
 
-	client.ActingAs(&user).Get(link + "x").AssertRedirect("/email/verify")
+	client.ActingAs(&user).Get(link+"x").AssertRedirect("/email/verify").
+		AssertProp("error", "El enlace venció o no es válido. Pedí uno nuevo.")
 	client.ActingAs(&other).Get(link).AssertRedirect("/email/verify")
 
 	client.Travel(2 * time.Hour)

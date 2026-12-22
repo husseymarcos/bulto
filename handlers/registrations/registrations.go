@@ -29,10 +29,19 @@ type SignUp struct {
 
 func (f *SignUp) Rules() validation.Rules {
 	return validation.For(f,
-		rule.Field(&f.Name, rule.Required, rule.Max(255)),
-		rule.Field(&f.Company, rule.Required, rule.Max(255)),
-		rule.Field(&f.Email, rule.Required, rule.Email, rule.Max(255), model.Unique[models.User]()),
-		rule.Field(&f.Password, rule.Required, rule.Min(8), hash.Password, rule.Confirmed),
+		rule.Field(&f.Name, rule.Required.Message("Escribí tu nombre."), rule.Max(255).Message("Usá un nombre más corto.")),
+		rule.Field(&f.Company, rule.Required.Message("Escribí el nombre de tu empresa."), rule.Max(255).Message("Usá un nombre más corto.")),
+		rule.Field(&f.Email,
+			rule.Required.Message("Escribí tu email."),
+			rule.Email.Message("Revisá el email, parece incompleto."),
+			rule.Max(255).Message("Ese email es demasiado largo."),
+			model.Unique[models.User]().Message("Ya hay una cuenta con ese email."),
+		),
+		rule.Field(&f.Password,
+			rule.Required.Message("Escribí tu contraseña."),
+			rule.Min(8).Message("Usá 8 caracteres o más."),
+			hash.Password.Message("Usá una contraseña más corta."),
+		),
 	)
 }
 

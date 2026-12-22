@@ -75,7 +75,7 @@ Run doctor first whenever a page 404s, looks stale, or a step fails unexpectedly
 - For text inputs, use `preview_act` `type`, which fills without needing the element to be stable.
 - Use `preview_wait_for` with `urlIncludes` or `text` after every navigation or submit, never a fixed sleep.
 - Use `preview_evaluate` to read the DOM text of a region, for example `document.querySelector('[role=dialog]').innerText`. To read a page's Inertia props, fetch the same path with `$V http GET <path>`, which returns `{component, props, url}`.
-- Sign in: go to `$BASE/login`, `type` into `role=textbox[name="Email"]` and `role=textbox[name="Contraseña"]`, then `press` `Enter`. Wait for `urlIncludes: "/admin/"`.
+- Sign in: go to `$BASE/login`, `type` into `#email`, `press` `Enter`, `type` into `#password`, and `press` `Enter` again (one question per screen). Wait for `urlIncludes: "/admin/"`.
 
 **Secondary: HTTP through the helper**, for setup, cross-checks, or when no browser is available. It sends the same Inertia XHRs the React client sends, with a per-run cookie jar, the `X-XSRF-TOKEN` header and the current `X-Inertia-Version`:
 

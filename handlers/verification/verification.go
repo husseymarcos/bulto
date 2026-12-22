@@ -18,7 +18,10 @@ func Notice(r *web.Request) *web.Response {
 		return auth.RedirectIntendedRoute("dashboard")
 	}
 
-	return inertia.Render("Auth/VerifyEmail", inertia.Props{"email": user.Email})
+	return inertia.Render("Auth/VerifyEmail", inertia.Props{
+		"email": user.Email,
+		"error": r.Session().Get("error"),
+	})
 }
 
 func Resend(r *web.Request) *web.Response {
@@ -40,7 +43,7 @@ func Verify(r *web.Request) *web.Response {
 	case errors.Is(err, urls.ErrExpired), errors.Is(err, urls.ErrInvalidSignature),
 		errors.Is(err, auth.ErrInvalidVerificationLink):
 		return web.RedirectRoute("verification.notice").
-			With("status", "El enlace venció o no es válido. Pedí uno nuevo.")
+			With("error", "El enlace venció o no es válido. Pedí uno nuevo.")
 	case err != nil:
 		return web.Fail(err)
 	}

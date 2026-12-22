@@ -27,7 +27,7 @@ func TestUsersLogInAndOut(t *testing.T) {
 	client.Create(factories.User, func(user *models.User) { user.Email = "ana@example.com" })
 
 	client.PostJSON("/login", map[string]any{"email": "ana@example.com", "password": "wrong"}).
-		AssertUnprocessable()
+		AssertUnprocessable().AssertInvalidMessage("password", "El email o la contraseña no coinciden.")
 	client.Get("/admin").AssertRedirect("/login")
 
 	client.PostJSON("/login", map[string]any{"email": "ANA@example.com", "password": "password"}).
@@ -44,16 +44,16 @@ func TestRegistrationOpensAnAccountWithItsOwnWorkspace(t *testing.T) {
 
 	client.PostJSON("/register", map[string]any{
 		"name": "Ana", "company": "Distribuidora", "email": "taken@example.com",
-		"password": "secret123", "password_confirmation": "secret123",
-	}).AssertUnprocessable()
+		"password": "secret123",
+	}).AssertUnprocessable().AssertInvalidMessage("email", "Ya hay una cuenta con ese email.")
 	client.PostJSON("/register", map[string]any{
 		"name": "Ana", "company": "Distribuidora", "email": "ana@example.com",
-		"password": "secret123", "password_confirmation": "different",
-	}).AssertUnprocessable()
+		"password": "corta",
+	}).AssertUnprocessable().AssertInvalidMessage("password", "Usá 8 caracteres o más.")
 
 	response := client.PostJSON("/register", map[string]any{
 		"name": "Ana", "company": "Distribuidora Ñandú", "email": "Ana@Example.com",
-		"password": "secret123", "password_confirmation": "secret123",
+		"password": "secret123",
 	})
 
 	user, err := model.Query[models.User]().WhereEq("email", "ana@example.com").First(client.Context())

@@ -14,6 +14,7 @@ import {
     Plus,
     Search,
     ShoppingCart,
+    Store,
     Tags,
     Upload,
     Users,
@@ -49,9 +50,10 @@ export const adminSections: Section[] = [
     { path: 'links', label: 'Links' },
     { path: 'quotes', label: 'Pedidos' },
     { path: 'analytics', label: 'Analítica' },
+    { path: 'imports', label: 'Importar' },
     { path: 'members', label: 'Miembros' },
     { path: 'brand', label: 'Marca' },
-    { path: 'imports', label: 'Importar' },
+    { path: 'company', label: 'Empresa' },
 ];
 
 export const repSections: Section[] = [
@@ -72,6 +74,7 @@ const icons: Record<string, LucideIcon> = {
     analytics: BarChart3,
     members: Users,
     brand: Palette,
+    company: Store,
     imports: Upload,
 };
 
@@ -364,7 +367,7 @@ function Sidebar({
             </nav>
 
             {workspace && !narrow && (
-                <div className="gloss rounded-xl bg-neutral-900 p-4">
+                <div className="gloss rounded-xl bg-neutral-900 p-4 [@media(max-height:55rem)]:hidden">
                     <p className="mb-3 text-xs font-medium text-neutral-500">Accesos rápidos</p>
                     <ul className="grid gap-2 border-l border-white/10 pl-3 text-sm">
                         {isAdmin && (

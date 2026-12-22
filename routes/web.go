@@ -15,6 +15,7 @@ import (
 	"app/handlers/brand"
 	"app/handlers/catalog"
 	buyerquotes "app/handlers/catalog/quotes"
+	admincompany "app/handlers/company"
 	"app/handlers/dashboard"
 	"app/handlers/demo"
 	"app/handlers/designsystem"
@@ -125,6 +126,9 @@ func Web(route *routing.Router, cfg *config.Config) {
 		manage.Put("/brand", brand.Update).
 			Middleware(middleware.ThrottlePerMinute(20).WithBucket("brand-update"))
 		manage.Delete("/brand", brand.Destroy)
+
+		manage.Get("/company", admincompany.Edit).Name("company.edit")
+		manage.Put("/company", admincompany.Update)
 
 		manage.Get("/imports", imports.Index).Name("imports.index")
 		manage.Post("/imports", imports.Store)

@@ -303,7 +303,9 @@ func TestProductUpdateRemovesItsOwnPhotoOnly(t *testing.T) {
 	if _, err := model.Find[models.ProductImage](client.Context(), image.ID); err != nil {
 		t.Fatalf("saving without touching the photo lost it: %v", err)
 	}
-	form["remove_image"] = true
+	form["remove_image_id"] = otherImage.ID
+	adminClient.PutJSON(fmt.Sprintf("%s/%d", products, product.ID), form).AssertRedirect(products)
+	form["remove_image_id"] = image.ID
 	adminClient.PutJSON(fmt.Sprintf("%s/%d", products, product.ID), form).AssertRedirect(products)
 	if _, err := model.Find[models.ProductImage](client.Context(), image.ID); !db.IsNotFound(err) {
 		t.Fatalf("photo still exists after removing it: %v", err)

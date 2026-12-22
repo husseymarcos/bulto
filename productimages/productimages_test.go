@@ -178,8 +178,11 @@ func TestReplaceCoverPutsTheNewPhotoFirstAndKeepsTheRest(t *testing.T) {
 	}
 	s.missing(t, "products/cover.jpg")
 
-	if err := s.svc.RemoveCover(ctx, s.product); err != nil {
-		t.Fatal(err)
+	// The second removal is a retry of the same save.
+	for range 2 {
+		if err := s.svc.RemoveFrom(ctx, s.product, replaced.ID); err != nil {
+			t.Fatal(err)
+		}
 	}
 	s.missing(t, replaced.StoragePath)
 	images, err = s.svc.Images(ctx, s.product.ID)

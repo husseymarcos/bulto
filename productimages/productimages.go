@@ -155,16 +155,17 @@ func (s Service) ReplaceCover(ctx context.Context, product models.Product, uploa
 	})
 }
 
-// RemoveCover deletes the product's first photo, if it has one.
-func (s Service) RemoveCover(ctx context.Context, product models.Product) error {
-	cover, err := s.cover(ctx, product.ID)
+// RemoveFrom deletes one photo of a product. A photo that is already gone
+// is fine: it names the photo so a repeated save never takes the next one.
+func (s Service) RemoveFrom(ctx context.Context, product models.Product, imageID int64) error {
+	image, err := s.scoped().WhereEq("product_id", product.ID).WhereEq("id", imageID).First(ctx)
 	if db.IsNotFound(err) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	return s.Remove(ctx, cover)
+	return s.Remove(ctx, image)
 }
 
 func (s Service) cover(ctx context.Context, productID int64) (models.ProductImage, error) {

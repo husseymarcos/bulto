@@ -177,15 +177,16 @@ export default function ProductEditor({
         active: product?.active ?? true,
         tiers: initialTiers.map(toTierInput),
         image: null as File | null,
-        remove_image: false,
+        remove_image_id: null as number | null,
     });
     const { data, errors, setData, processing } = form;
 
+    const saved = images?.[0];
     const [preview, setPreview] = useState<string | null>(null);
     const [preparing, setPreparing] = useState(false);
     const latestPick = useRef(0);
     const formElement = useRef<HTMLFormElement>(null);
-    const photo = preview ?? (data.remove_image ? null : (images?.[0]?.thumb_url ?? null));
+    const photo = preview ?? (data.remove_image_id ? null : (saved?.thumb_url ?? null));
 
     useEffect(
         () => () => {
@@ -201,14 +202,18 @@ export default function ProductEditor({
         if (pick !== latestPick.current) return;
         setPreparing(false);
         setPreview(URL.createObjectURL(light));
-        setData((current) => ({ ...current, image: light, remove_image: false }));
+        setData((current) => ({ ...current, image: light, remove_image_id: null }));
         form.clearErrors('image');
     }
 
     /** Drops a photo that was just picked, back to the saved one; only then does it remove the saved one. */
     function removePhoto() {
         setPreview(null);
-        setData((current) => ({ ...current, image: null, remove_image: !current.image }));
+        setData((current) => ({
+            ...current,
+            image: null,
+            remove_image_id: current.image ? null : (saved?.id ?? null),
+        }));
         form.clearErrors('image');
     }
 

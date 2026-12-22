@@ -28,9 +28,9 @@ type productForm struct {
 	Active      *bool              `json:"active"`
 	Tiers       []tierForm         `json:"tiers"`
 	// Image is the photo buyers see. On an existing product it takes the
-	// place of the current one; RemoveImage deletes that one instead.
-	Image       *web.Upload `json:"image"`
-	RemoveImage bool        `json:"remove_image"`
+	// place of the current one; RemoveImageID names a photo to delete instead.
+	Image         *web.Upload `json:"image"`
+	RemoveImageID *int64      `json:"remove_image_id"`
 }
 
 type tierForm struct {
@@ -191,8 +191,8 @@ func save(r *web.Request, creating bool) *web.Response {
 			_, err := svc.ReplaceCover(r, saved, form.Image)
 			return err
 		}
-		if form.RemoveImage {
-			return svc.RemoveCover(r, saved)
+		if form.RemoveImageID != nil {
+			return svc.RemoveFrom(r, saved, *form.RemoveImageID)
 		}
 		return nil
 	})

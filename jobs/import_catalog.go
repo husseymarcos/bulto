@@ -5,17 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path"
-	"strings"
-	"unicode/utf8"
 
 	"go.laravel.com/db"
 	"go.laravel.com/model"
 	"go.laravel.com/storage"
-	"golang.org/x/text/encoding/charmap"
 
 	"app/catalogwrite"
-	"app/internal/catalog"
+	"app/internal/spreadsheet"
 	"app/models"
 )
 
@@ -28,7 +24,7 @@ var errImporterNotAdmin = errors.New("jobs: importer is no longer an active admi
 const importChunkSize = 1000
 
 // ImportCatalog reads one stored spreadsheet (CSV or XLSX) and applies it to
-// the catalog. Existing SKUs update in place, so shared catalog links keep
+// the spreadsheet. Existing SKUs update in place, so shared catalog links keep
 // pointing at the same products. Rows run in bounded chunks, and a bad
 // row is recorded on the import and never aborts the valid rows.
 type ImportCatalog struct {
@@ -44,7 +40,7 @@ func (j ImportCatalog) Handle(ctx context.Context) error {
 	}
 	fail := func(message string) error {
 		imp.Status = models.ImportFailed
-		imp.Errors = db.NewJSON([]catalog.RowError{{Message: message}})
+		imp.Errors = db.NewJSON([]spreadsheet.RowError{{Message: message}})
 		_ = updateImport(ctx, &imp, db.Values{
 			"status": imp.Status, "errors_json": imp.Errors, "failed_rows": imp.TotalRows,
 		})
@@ -69,7 +65,7 @@ func (j ImportCatalog) Handle(ctx context.Context) error {
 	if err != nil {
 		return fail(fmt.Sprintf("could not read the uploaded file: %v", err))
 	}
-	rows, errs, err := parseStoredImport(data, imp.StoragePath)
+	rows, errs, err := spreadsheet.Read(imp.StoragePath, data)
 	if err != nil {
 		return fail(err.Error())
 	}
@@ -128,30 +124,12 @@ func readStored(ctx context.Context, storagePath string) ([]byte, error) {
 	return data, nil
 }
 
-// parseStoredImport parses one stored spreadsheet into import rows. CSV
-// goes through catalog.ParseImportCSV (one pass, no intermediate cells);
-// XLSX streams rows directly from the zip/XML worksheet into ImportRowParser.
-func parseStoredImport(data []byte, storagePath string) ([]catalog.ImportRow, []catalog.RowError, error) {
-	if strings.EqualFold(path.Ext(storagePath), ".xlsx") {
-		return parseXLSXStream(data)
-	}
-	// Excel on Windows saves CSV as Windows-1252 unless asked for UTF-8.
-	if !utf8.Valid(data) {
-		decoded, err := charmap.Windows1252.NewDecoder().Bytes(data)
-		if err != nil {
-			return nil, nil, err
-		}
-		data = decoded
-	}
-	return catalog.ParseImportCSV(data)
-}
-
 // applyImportChunk writes one chunk of rows after the importedBefore ones and
 // records the new count with them, so the stored import never claims fewer
 // rows than the catalog holds.
-func applyImportChunk(ctx context.Context, imp models.CatalogImport, importedBefore int64, rows []catalog.ImportRow) (int64, []catalog.RowError, error) {
+func applyImportChunk(ctx context.Context, imp models.CatalogImport, importedBefore int64, rows []spreadsheet.Row) (int64, []spreadsheet.RowError, error) {
 	var imported int64
-	var errs []catalog.RowError
+	var errs []spreadsheet.RowError
 	err := models.WithWorkspaceAdminByMemberID(ctx, imp.ImportedByMemberID, imp.WorkspaceID, func(tx context.Context, _ models.WorkspaceMember) error {
 		categoryNames := make([]string, 0, len(rows))
 		skus := make([]string, 0, len(rows))
@@ -186,7 +164,7 @@ func applyImportChunk(ctx context.Context, imp models.CatalogImport, importedBef
 		imported = int64(applied)
 		for _, rowErr := range rowErrs {
 			row := rows[rowErr.Index]
-			errs = append(errs, catalog.RowError{Row: row.Row, SKU: row.SKU, Message: rowErr.Err.Error()})
+			errs = append(errs, spreadsheet.RowError{Row: row.Row, SKU: row.SKU, Message: rowErr.Err.Error()})
 		}
 		_, err = model.Query[models.CatalogImport]().WhereEq("id", imp.ID).
 			Update(tx, db.Values{"imported_rows": importedBefore + imported})

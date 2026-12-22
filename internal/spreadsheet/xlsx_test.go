@@ -1,4 +1,4 @@
-package jobs
+package spreadsheet
 
 import (
 	"archive/zip"
@@ -7,11 +7,9 @@ import (
 	"testing"
 
 	"github.com/xuri/excelize/v2"
-
-	"app/internal/catalog"
 )
 
-func parseXLSXViaExcelize(data []byte) ([]catalog.ImportRow, []catalog.RowError, error) {
+func parseXLSXViaExcelize(data []byte) ([]Row, []RowError, error) {
 	f, err := excelize.OpenReader(bytes.NewReader(data))
 	if err != nil {
 		return nil, nil, err
@@ -25,13 +23,17 @@ func parseXLSXViaExcelize(data []byte) ([]catalog.ImportRow, []catalog.RowError,
 	if err != nil {
 		return nil, nil, err
 	}
-	all := make([][]catalog.Cell, len(raw))
-	for i, row := range raw {
-		for _, text := range row {
-			all[i] = append(all[i], catalog.Cell{Text: text})
+	rows := newTable(0)
+	for i, texts := range raw {
+		var cells []cell
+		for _, text := range texts {
+			cells = append(cells, cell{text: text})
+		}
+		if err := rows.feed(int64(i+1), cells); err != nil {
+			return nil, nil, err
 		}
 	}
-	return catalog.ParseImportRows(all)
+	return rows.finish()
 }
 
 // xlsxWithPriceCell builds a one-product workbook whose price cell is raw
@@ -76,7 +78,7 @@ func TestXLSXPricesAsExcelStoresThem(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			rows, errs, err := parseStoredImport(xlsxWithPriceCell(t, test.cell), "imports/lista.xlsx")
+			rows, errs, err := Read("lista.xlsx", xlsxWithPriceCell(t, test.cell))
 			if err != nil || len(errs) != 0 || len(rows) != 1 || rows[0].PriceCents == nil {
 				t.Fatalf("rows=%+v errs=%+v err=%v", rows, errs, err)
 			}
@@ -140,7 +142,7 @@ func TestParseXLSXStreamMatchesExcelize(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	gotRows, gotErrs, gotErr := parseStoredImport(buf.Bytes(), "imports/test.xlsx")
+	gotRows, gotErrs, gotErr := Read("test.xlsx", buf.Bytes())
 	wantRows, wantErrs, wantErr := parseXLSXViaExcelize(buf.Bytes())
 	if (gotErr == nil) != (wantErr == nil) {
 		t.Fatalf("err = %v, want %v", gotErr, wantErr)
@@ -154,7 +156,7 @@ func TestParseXLSXStreamMatchesExcelize(t *testing.T) {
 
 	// 2. StreamWriter-generated file (uses inlineStr cells).
 	streamData := buildBenchXLSX(t, 200)
-	gotRows, gotErrs, gotErr = parseStoredImport(streamData, "imports/stream.xlsx")
+	gotRows, gotErrs, gotErr = Read("stream.xlsx", streamData)
 	wantRows, wantErrs, wantErr = parseXLSXViaExcelize(streamData)
 	if gotErr != nil || wantErr != nil {
 		t.Fatalf("stream err got=%v want=%v", gotErr, wantErr)
@@ -167,18 +169,18 @@ func TestParseXLSXStreamMatchesExcelize(t *testing.T) {
 	}
 
 	// 3. Invalid zip bytes return "could not open the Excel file".
-	if _, _, err := parseStoredImport([]byte("not a zip"), "imports/bad.xlsx"); err == nil {
+	if _, _, err := Read("bad.xlsx", []byte("not a zip")); err == nil {
 		t.Fatal("want error for invalid xlsx")
 	}
 
-	// 4. Empty sheet returns "the file has no header row".
+	// 4. Empty sheet returns "El archivo está vacío.".
 	empty := excelize.NewFile()
 	defer empty.Close()
 	emptyBuf, err := empty.WriteToBuffer()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := parseStoredImport(emptyBuf.Bytes(), "imports/empty.xlsx"); err == nil || err.Error() != "the file has no header row" {
-		t.Fatalf("empty xlsx err = %v, want 'the file has no header row'", err)
+	if _, _, err := Read("empty.xlsx", emptyBuf.Bytes()); err == nil || err.Error() != "El archivo está vacío." {
+		t.Fatalf("empty xlsx err = %v, want 'El archivo está vacío.'", err)
 	}
 }

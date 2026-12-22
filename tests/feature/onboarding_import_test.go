@@ -58,7 +58,7 @@ func TestAFailedWizardImportIsReportedAndCannotSkipAhead(t *testing.T) {
 
 	uploadToWizard(client, "lista.csv", []byte("codigo,producto\nA,B\n")).AssertRedirect("/bienvenida/producto")
 	client.Get("/bienvenida/producto").AssertProp("import.status", "failed").
-		AssertProp("import.errors.0.message", `missing required column "sku"`)
+		AssertProp("import.errors.0.message", `Falta la columna "sku".`)
 	client.Get("/bienvenida/enlace").AssertRedirect("/bienvenida/producto")
 }
 

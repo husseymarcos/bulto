@@ -1,10 +1,11 @@
-package jobs
+package spreadsheet
 
 import (
 	"archive/zip"
 	"bufio"
 	"bytes"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -12,52 +13,57 @@ import (
 	"path"
 	"strconv"
 	"strings"
-
-	"app/internal/catalog"
 )
 
-// parseXLSXStream streams the first worksheet of an XLSX archive directly into
-// catalog.ImportRowParser without materializing a DOM or [][]string table.
-func parseXLSXStream(data []byte) ([]catalog.ImportRow, []catalog.RowError, error) {
+// readXLSX streams the first worksheet of an Excel file.
+func readXLSX(data []byte) ([]Row, []RowError, error) {
+	rows, err := readFirstSheet(data)
+	if err != nil {
+		if _, ok := errors.AsType[*FileError](err); ok {
+			return nil, nil, err
+		}
+		return nil, nil, &FileError{
+			Message: "No pudimos abrir el Excel. Guardalo de nuevo como .xlsx y probá otra vez.", Err: err,
+		}
+	}
+	return rows.finish()
+}
+
+func readFirstSheet(data []byte) (*table, error) {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
-		return nil, nil, fmt.Errorf("could not open the Excel file: %w", err)
+		return nil, err
 	}
 	files := make(map[string]*zip.File, len(zr.File))
 	for _, f := range zr.File {
 		files[strings.TrimPrefix(f.Name, "/")] = f
 	}
-
 	sheetPath, err := firstSheetPath(files)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	sheetFile, ok := files[sheetPath]
+	sheet, ok := files[sheetPath]
 	if !ok {
-		return nil, nil, fmt.Errorf("could not open the Excel file: missing worksheet %q", sheetPath)
+		return nil, fmt.Errorf("missing worksheet %q", sheetPath)
 	}
-
 	var sharedStrings []string
-	if ssFile, ok := files["xl/sharedStrings.xml"]; ok {
-		sharedStrings, err = readSharedStrings(ssFile)
-		if err != nil {
-			return nil, nil, fmt.Errorf("could not open the Excel file: %w", err)
+	if shared, ok := files["xl/sharedStrings.xml"]; ok {
+		if sharedStrings, err = readSharedStrings(shared); err != nil {
+			return nil, err
 		}
 	}
-
-	rc, err := sheetFile.Open()
+	rc, err := sheet.Open()
 	if err != nil {
-		return nil, nil, fmt.Errorf("could not open the Excel file: %w", err)
+		return nil, err
 	}
 	defer rc.Close()
 
 	// Rough row hint from uncompressed XML size (~300 bytes/row).
-	hint := int(sheetFile.UncompressedSize64 / 300)
-	parser := catalog.NewImportRowParser(hint)
-	if err := streamWorksheet(rc, sharedStrings, parser); err != nil {
-		return nil, nil, err
+	rows := newTable(int(sheet.UncompressedSize64 / 300))
+	if err := streamWorksheet(rc, sharedStrings, rows); err != nil {
+		return nil, err
 	}
-	return parser.Finish()
+	return rows, nil
 }
 
 type xlsxWorkbook struct {
@@ -77,20 +83,20 @@ type xlsxRels struct {
 func firstSheetPath(files map[string]*zip.File) (string, error) {
 	wbFile, ok := files["xl/workbook.xml"]
 	if !ok {
-		return "", fmt.Errorf("could not open the Excel file: missing xl/workbook.xml")
+		return "", errors.New("missing xl/workbook.xml")
 	}
 	rc, err := wbFile.Open()
 	if err != nil {
-		return "", fmt.Errorf("could not open the Excel file: %w", err)
+		return "", err
 	}
 	var wb xlsxWorkbook
 	err = xml.NewDecoder(rc).Decode(&wb)
 	rc.Close()
 	if err != nil {
-		return "", fmt.Errorf("could not open the Excel file: %w", err)
+		return "", err
 	}
 	if len(wb.Sheets) == 0 {
-		return "", fmt.Errorf("the Excel file has no sheets")
+		return "", &FileError{Message: "El Excel no tiene hojas."}
 	}
 	rid := wb.Sheets[0].RID
 	if rid == "" {
@@ -103,13 +109,13 @@ func firstSheetPath(files map[string]*zip.File) (string, error) {
 	}
 	rc, err = relsFile.Open()
 	if err != nil {
-		return "", fmt.Errorf("could not open the Excel file: %w", err)
+		return "", err
 	}
 	var rels xlsxRels
 	err = xml.NewDecoder(rc).Decode(&rels)
 	rc.Close()
 	if err != nil {
-		return "", fmt.Errorf("could not open the Excel file: %w", err)
+		return "", err
 	}
 	for _, r := range rels.Rels {
 		if r.ID == rid {
@@ -231,10 +237,10 @@ func readSharedStrings(f *zip.File) ([]string, error) {
 }
 
 // streamWorksheet streams <row> elements from a worksheet XML straight into
-// parser with a single reusable row slice.
-func streamWorksheet(r io.Reader, sharedStrings []string, parser *catalog.ImportRowParser) error {
+// rows with a single reusable row slice.
+func streamWorksheet(r io.Reader, sharedStrings []string, rows *table) error {
 	br := bufio.NewReaderSize(r, 64<<10)
-	cells := make([]catalog.Cell, 0, 16)
+	cells := make([]cell, 0, 16)
 	var valBuf strings.Builder
 
 	var (
@@ -319,7 +325,7 @@ func streamWorksheet(r io.Reader, sharedStrings []string, parser *catalog.Import
 			}
 		case closing && string(name) == "row":
 			if inRow {
-				if err := parser.Feed(rowNum, cells); err != nil {
+				if err := rows.feed(rowNum, cells); err != nil {
 					return err
 				}
 				inRow = false
@@ -339,10 +345,10 @@ func streamWorksheet(r io.Reader, sharedStrings []string, parser *catalog.Import
 			valBuf.Reset()
 		case closing && string(name) == "c" && inCell:
 			val := resolveCellValue(cellType, valBuf.String(), sharedStrings)
-			if val.Text != "" {
+			if val.text != "" {
 				if cellCol >= len(cells) {
 					for len(cells) <= cellCol {
-						cells = append(cells, catalog.Cell{})
+						cells = append(cells, cell{})
 					}
 				}
 				cells[cellCol] = val
@@ -375,44 +381,44 @@ func streamWorksheet(r io.Reader, sharedStrings []string, parser *catalog.Import
 	}
 }
 
-func resolveCellValue(cellType byte, raw string, sharedStrings []string) catalog.Cell {
+func resolveCellValue(cellType byte, raw string, sharedStrings []string) cell {
 	switch cellType {
 	case 0:
 		return numberCell(raw)
 	case 's':
 		idx, err := strconv.Atoi(raw)
 		if err == nil && idx >= 0 && idx < len(sharedStrings) {
-			return catalog.Cell{Text: sharedStrings[idx]}
+			return cell{text: sharedStrings[idx]}
 		}
-		return catalog.Cell{}
+		return cell{}
 	case 'b':
 		if raw == "1" {
-			return catalog.Cell{Text: "TRUE"}
+			return cell{text: "TRUE"}
 		}
 		if raw == "0" {
-			return catalog.Cell{Text: "FALSE"}
+			return cell{text: "FALSE"}
 		}
 	}
-	return catalog.Cell{Text: raw}
+	return cell{text: raw}
 }
 
 // numberCell reads a stored number the way Excel shows it. Excel writes the
 // nearest binary double with 17 digits (19.99 is stored as
 // 19.989999999999998) but only ever displays 15 significant ones.
-func numberCell(raw string) catalog.Cell {
+func numberCell(raw string) cell {
 	raw = strings.TrimSpace(raw)
 	if len(raw) <= 15 && isDigits(raw) {
-		return catalog.Cell{Text: raw, Number: raw != ""}
+		return cell{text: raw, number: raw != ""}
 	}
 	value, err := strconv.ParseFloat(raw, 64)
 	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
-		return catalog.Cell{Text: raw}
+		return cell{text: raw}
 	}
 	shown, err := strconv.ParseFloat(strconv.FormatFloat(value, 'e', 14, 64), 64)
 	if err != nil {
-		return catalog.Cell{Text: raw}
+		return cell{text: raw}
 	}
-	return catalog.Cell{Text: strconv.FormatFloat(shown, 'f', -1, 64), Number: true}
+	return cell{text: strconv.FormatFloat(shown, 'f', -1, 64), number: true}
 }
 
 func isDigits(s string) bool {

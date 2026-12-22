@@ -1,4 +1,4 @@
-package jobs
+package spreadsheet
 
 import (
 	"fmt"
@@ -47,14 +47,14 @@ func buildBenchXLSX(tb testing.TB, numRows int) []byte {
 	return buf.Bytes()
 }
 
-func BenchmarkParseStoredImportXLSX(b *testing.B) {
+func BenchmarkXLSX(b *testing.B) {
 	const numRows = 10_000
 	data := buildBenchXLSX(b, numRows)
 	b.SetBytes(int64(len(data)))
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		rows, errs, err := parseStoredImport(data, "imports/catalogo.xlsx")
+		rows, errs, err := Read("catalogo.xlsx", data)
 		if err != nil || len(errs) != 0 || len(rows) != numRows {
 			b.Fatalf("rows=%d errs=%d err=%v", len(rows), len(errs), err)
 		}

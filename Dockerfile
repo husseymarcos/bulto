@@ -10,6 +10,9 @@ RUN npm ci
 COPY vite.config.ts tsconfig.json ./
 COPY resources ./resources
 COPY public ./public
+# /demo bundles the seeder's product photos (resources/js/demo/catalog.ts).
+# Without them its import.meta.glob matches nothing and the build still passes.
+COPY database/seeders/demoimages ./database/seeders/demoimages
 RUN npm run build
 
 # --- Backend: single Go binary -----------------------------------------------

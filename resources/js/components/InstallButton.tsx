@@ -1,4 +1,4 @@
-import { Download, Share, SquarePlus, X } from 'lucide-react';
+import { Download, Ellipsis, Share, SquarePlus, X } from 'lucide-react';
 import { useId, useRef, type RefObject } from 'react';
 import { promptInstall, useInstallMode } from '../lib/install';
 import { Tooltip } from './Tooltip';
@@ -15,7 +15,7 @@ export function InstallButton({ placement, narrow = false }: { placement: 'topba
     return (
         <>
             {placement === 'topbar' ? (
-                <Button className="h-10" icon={<Download className="size-4" aria-hidden />} onClick={install}>
+                <Button icon={<Download className="size-4" aria-hidden />} onClick={install}>
                     Instalar
                 </Button>
             ) : (
@@ -70,7 +70,7 @@ function IOSSteps({ ref }: { ref: RefObject<HTMLDialogElement | null> }) {
                         <StepIcon icon={Share} />
                         <span>
                             Tocá <strong className="font-semibold text-white">Compartir</strong>. Si no lo ves, abrí
-                            antes el menú ⋯
+                            antes el menú <Ellipsis className="inline size-4" aria-label="de tres puntos" />
                         </span>
                     </li>
                     <li className="flex items-center gap-3">

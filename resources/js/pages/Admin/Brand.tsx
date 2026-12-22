@@ -34,7 +34,7 @@ export default function Brand({ workspace, logo }: { workspace: Workspace; logo:
     }
 
     return (
-        <AdminShell workspace={workspace} section="brand" title="Marca">
+        <AdminShell workspace={workspace} section="brand" title="Marca" create={null}>
             <section
                 className="admin-panel max-w-xl"
                 aria-labelledby="logo-title"

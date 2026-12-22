@@ -3,7 +3,7 @@ import { Boxes } from 'lucide-react';
 import { useDeferredValue, useMemo, useState } from 'react';
 import { AdminShell, EmptyState, adminUrl, type Workspace } from '../../components/Admin';
 import { ProductImage, stockLabels, type StockStatus } from '../../components/Catalog';
-import { Badge, Button, SearchInput, Select } from '../../components/ui';
+import { Button, SearchInput, Select, StatusText } from '../../components/ui';
 import { formatMoney } from '../../lib/money';
 
 type PriceList = { id: number; name: string; currency: string; show_prices: boolean };
@@ -119,11 +119,11 @@ export default function PriceBook({
                                             <strong>{product.name}</strong>
                                             <small>{product.sku}</small>
                                             {product.stock_status !== 'in_stock' && (
-                                                <Badge
+                                                <StatusText
                                                     tone={product.stock_status === 'out_of_stock' ? 'danger' : 'muted'}
                                                 >
                                                     {stockLabels[product.stock_status]}
-                                                </Badge>
+                                                </StatusText>
                                             )}
                                         </div>
                                     </div>

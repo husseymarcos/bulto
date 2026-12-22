@@ -1,7 +1,7 @@
 import { Link, useForm } from '@inertiajs/react';
-import { Camera, ChevronDown, LoaderCircle, Plus, X } from 'lucide-react';
+import { Camera, LoaderCircle, Plus, X } from 'lucide-react';
 import { useEffect, useRef, useState, type SubmitEvent } from 'react';
-import { AdminShell, DeleteRecord, Field, adminUrl, type Workspace } from '../../components/Admin';
+import { AdminShell, DeleteRecord, Field, MoreFields, adminUrl, type Workspace } from '../../components/Admin';
 import { BuyerProductCard, stockLabels, type StockStatus } from '../../components/Catalog';
 import { Button, IconButton, SegmentedControl, Select, Textarea, TextInput } from '../../components/ui';
 import { shrinkPhoto } from '../../lib/photo';
@@ -248,9 +248,7 @@ export default function ProductEditor({
         );
     }
 
-    const [more, setMore] = useState(false);
     const moreHasErrors = Boolean(errors.category_id || errors.description || errors.sku || errors.active);
-    const showMore = more || moreHasErrors;
     const moreSummary = [
         categories.find((category) => String(category.id) === data.category_id)?.name,
         data.sku,
@@ -294,6 +292,7 @@ export default function ProductEditor({
             section="products"
             title={product ? product.name : 'Nuevo producto'}
             action={<Link href={url}>Volver a productos</Link>}
+            menu={false}
         >
             <form ref={formElement} className="admin-editor-split" onSubmit={submit}>
                 <div className="grid min-w-0 gap-4">
@@ -465,31 +464,10 @@ export default function ProductEditor({
                     </section>
 
                     <section className="admin-panel">
-                        <h2>
-                            <button
-                                type="button"
-                                aria-expanded={showMore}
-                                aria-controls="product-more"
-                                disabled={moreHasErrors}
-                                onClick={() => setMore(!showMore)}
-                                className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400"
-                            >
-                                <span className="grid min-w-0 gap-0.5">
-                                    <span>Más datos (opcional)</span>
-                                    {!showMore && (
-                                        <span className="truncate text-sm font-normal text-neutral-400">
-                                            {moreSummary || 'Categoría, descripción y código'}
-                                        </span>
-                                    )}
-                                </span>
-                                <ChevronDown
-                                    className={`size-5 shrink-0 text-neutral-400 ${showMore ? 'rotate-180' : ''}`}
-                                    aria-hidden
-                                />
-                            </button>
-                        </h2>
-                        {/* Hidden by class: it carries `grid`, which would beat the hidden attribute. */}
-                        <div id="product-more" className={showMore ? 'grid gap-4' : 'hidden'}>
+                        <MoreFields
+                            summary={moreSummary || 'Categoría, descripción y código'}
+                            forceOpen={moreHasErrors}
+                        >
                             {categories.length > 0 && (
                                 <Field label="Categoría" error={errors.category_id}>
                                     {(input) => (
@@ -542,7 +520,7 @@ export default function ProductEditor({
                                 />{' '}
                                 Mostrar en el catálogo
                             </label>
-                        </div>
+                        </MoreFields>
                     </section>
 
                     <div className="admin-save-bar">

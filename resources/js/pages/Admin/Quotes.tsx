@@ -12,7 +12,7 @@ import {
 } from '../../components/Admin';
 import { WhatsAppIcon } from '../../components/Catalog';
 import { formatMoney } from '../../lib/money';
-import { Count, IconButton, Select, buttonClass } from '../../components/ui';
+import { Count, QuoteStatusText, Select, buttonClass } from '../../components/ui';
 
 type QuoteItem = {
     product_id: number;
@@ -74,56 +74,38 @@ function QuoteRow({ quote, url, showRep }: { quote: Quote; url: string; showRep:
 
     return (
         <li className="border-b border-white/5 last:border-b-0">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-3 sm:px-4">
-                <IconButton
-                    label={expanded ? `Contraer el pedido #${quote.id}` : `Expandir el pedido #${quote.id}`}
-                    active={expanded}
-                    aria-expanded={expanded}
-                    aria-controls={detailId}
-                    onClick={() => setExpanded((value) => !value)}
-                >
-                    <ChevronDown className={expanded ? 'rotate-180' : ''} />
-                </IconButton>
-                <div className="min-w-40 flex-1">
+            <button
+                type="button"
+                aria-expanded={expanded}
+                aria-controls={detailId}
+                onClick={() => setExpanded((value) => !value)}
+                className="flex w-full cursor-pointer items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-white/[0.03] active:bg-white/5"
+            >
+                <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1">
+                    <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <strong className="text-sm [overflow-wrap:anywhere] text-white">
+                            {quote.buyer_label} <span className="font-normal text-neutral-500">#{quote.id}</span>
+                        </strong>
+                        <span className="flex max-sm:w-full">
+                            <QuoteStatusText status={form.data.status} />
+                        </span>
+                    </span>
                     <strong className="text-sm text-white">
-                        {quote.buyer_label} <span className="font-normal text-neutral-500">#{quote.id}</span>
+                        {quote.items.some((item) => item.prices_hidden)
+                            ? 'A cotizar'
+                            : formatMoney(quote.total_cents, quote.currency, false)}
                     </strong>
-                    <small>
+                    <small className="col-span-2">
                         {quote.catalog_link?.title ?? 'Link'} ·{' '}
                         {showRep && <>Vendedor: {quote.rep_member?.user?.name ?? '—'} · </>}
                         {new Date(quote.created_at).toLocaleString('es-AR')}
                     </small>
-                </div>
-                <strong className="text-sm text-white">
-                    {quote.items.some((item) => item.prices_hidden)
-                        ? 'A cotizar'
-                        : formatMoney(quote.total_cents, quote.currency, false)}
-                </strong>
-                <Select
-                    className="w-36 shrink-0"
-                    aria-label={`Estado del pedido #${quote.id}`}
-                    value={form.data.status}
-                    disabled={form.processing}
-                    onChange={(event) => changeStatus(event.target.value as Quote['status'])}
-                >
-                    {Object.entries(statusLabels).map(([value, label]) => (
-                        <option key={value} value={value}>
-                            {label}
-                        </option>
-                    ))}
-                </Select>
-                {quote.buyer_whatsapp_url && (
-                    <a
-                        className={buttonClass('secondary', 'sm')}
-                        href={quote.buyer_whatsapp_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        aria-label={`Abrir WhatsApp con ${quote.buyer_label}`}
-                    >
-                        <WhatsAppIcon /> WhatsApp
-                    </a>
-                )}
-            </div>
+                </span>
+                <ChevronDown
+                    className={`size-5 shrink-0 text-neutral-500 ${expanded ? 'rotate-180' : ''}`}
+                    aria-hidden
+                />
+            </button>
             {form.errors.status && (
                 <p className="admin-error px-4 pb-3" role="alert">
                     {form.errors.status}
@@ -152,6 +134,37 @@ function QuoteRow({ quote, url, showRep }: { quote: Quote; url: string; showRep:
                             </li>
                         ))}
                     </ul>
+                    <div className="mt-2 flex flex-wrap items-center gap-3">
+                        {quote.buyer_whatsapp_url && (
+                            <a
+                                className={`${buttonClass('primary')} max-lg:h-11! max-sm:w-full max-lg:text-base!`}
+                                href={quote.buyer_whatsapp_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                aria-label={`Abrir WhatsApp con ${quote.buyer_label}`}
+                            >
+                                <WhatsAppIcon /> Responder por WhatsApp
+                            </a>
+                        )}
+                        <div className="flex items-center gap-3 max-sm:w-full">
+                            <span className="text-sm text-neutral-400" aria-hidden>
+                                Estado
+                            </span>
+                            <Select
+                                className="w-40 max-sm:flex-1 max-lg:[&>button]:h-11"
+                                aria-label={`Estado del pedido #${quote.id}`}
+                                value={form.data.status}
+                                disabled={form.processing}
+                                onChange={(event) => changeStatus(event.target.value as Quote['status'])}
+                            >
+                                {Object.entries(statusLabels).map(([value, label]) => (
+                                    <option key={value} value={value}>
+                                        {label}
+                                    </option>
+                                ))}
+                            </Select>
+                        </div>
+                    </div>
                 </div>
             )}
         </li>

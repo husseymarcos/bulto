@@ -1,15 +1,25 @@
 import { Link } from '@inertiajs/react';
-import { Building2, ChevronUp, LogOut, MessageSquare, Plus, type LucideIcon } from 'lucide-react';
-import { useEffect, useRef, type PointerEvent, type ReactNode, type Ref, type RefObject } from 'react';
+import { Building2, ChevronUp, Ellipsis, LogOut, MessageSquare, Plus, type LucideIcon } from 'lucide-react';
+import { useEffect, useRef, useState, type PointerEvent, type ReactNode, type Ref, type RefObject } from 'react';
 import { InstallButton } from './InstallButton';
 import { ThemePicker } from './ThemePicker';
 
-export type NavTile = { href: string; label: string; Icon: LucideIcon; current: boolean; badge?: number };
+export type NavTile = {
+    href: string;
+    label: string;
+    Icon: LucideIcon;
+    current: boolean;
+    badge?: number;
+    daily: boolean;
+};
+export type NavCreate = { label: string } & ({ href: string } | { onClick: () => void });
 export type NavAction = { href: string; label: string; detail: string; Icon: LucideIcon };
 
 const raised = 'gloss-raised transition-transform active:scale-[0.97] motion-reduce:transition-none';
 const createButton =
     'gloss-light grid size-14 shrink-0 cursor-pointer place-items-center rounded-2xl text-neutral-950 transition-transform active:scale-[0.97] motion-reduce:transition-none';
+const createLabel =
+    'gloss-light flex h-14 shrink-0 cursor-pointer items-center gap-2 rounded-2xl pr-5 pl-4 text-base font-medium text-neutral-950 transition-transform active:scale-[0.97] motion-reduce:transition-none';
 const accountButton =
     'grid size-11 shrink-0 cursor-pointer place-items-center rounded-lg text-neutral-400 active:bg-white/5';
 
@@ -17,6 +27,7 @@ const accountButton =
 export function MobileNav({
     tiles,
     actions,
+    create: createHere,
     user,
     workspaceName,
     switchable = false,
@@ -25,6 +36,8 @@ export function MobileNav({
 }: {
     tiles: NavTile[];
     actions: NavAction[];
+    /** What the current page creates; it replaces the general actions, and `null` hides them. */
+    create?: NavCreate | null;
     user?: { name: string } | null;
     workspaceName?: string;
     /** The member belongs to several workspaces, so the footer links to the list. */
@@ -35,6 +48,10 @@ export function MobileNav({
     const root = useRef<HTMLDivElement>(null);
     const menu = useRef<HTMLDialogElement>(null);
     const create = useRef<HTMLDialogElement>(null);
+    const [showRest, setShowRest] = useState(false);
+    const rest = tiles.filter((tile) => !tile.daily);
+    // One leftover section takes the same room as "Más" would.
+    const folded = rest.length > 1 && !showRest && !rest.some((tile) => tile.current);
     const current = tiles.find((tile) => tile.current);
     const CurrentIcon = current?.Icon;
     const pending = tiles.reduce((total, tile) => total + (tile.current ? 0 : (tile.badge ?? 0)), 0);
@@ -65,12 +82,22 @@ export function MobileNav({
                     <NewBadge count={pending} />
                     <ChevronUp className="size-5 shrink-0 text-neutral-400" />
                 </button>
-                {actions.length === 1 && (
+                {createHere &&
+                    ('href' in createHere ? (
+                        <Link href={createHere.href} className={createLabel}>
+                            <Plus className="size-5" /> {createHere.label}
+                        </Link>
+                    ) : (
+                        <button type="button" onClick={createHere.onClick} className={createLabel}>
+                            <Plus className="size-5" /> {createHere.label}
+                        </button>
+                    ))}
+                {createHere === undefined && actions.length === 1 && (
                     <Link href={actions[0].href} aria-label={actions[0].label} className={createButton}>
                         <Plus className="size-6" />
                     </Link>
                 )}
-                {actions.length > 1 && (
+                {createHere === undefined && actions.length > 1 && (
                     <button
                         type="button"
                         aria-haspopup="dialog"
@@ -83,28 +110,44 @@ export function MobileNav({
                 )}
             </div>
 
-            <Sheet ref={menu} label="Menú">
+            <Sheet ref={menu} label="Menú" onClose={() => setShowRest(false)}>
                 <nav aria-label="Administración" className="grid grid-cols-3 gap-2">
-                    {tiles.map(({ href, label, Icon, current, badge = 0 }) => (
-                        <Link
-                            key={href}
-                            href={href}
-                            draggable={false}
-                            onClick={() => menu.current?.close()}
-                            aria-current={current ? 'page' : undefined}
-                            className={`relative grid h-21 min-w-0 content-center justify-items-center gap-2 rounded-xl px-1 text-center text-[13px]/4 font-medium ${
-                                current ? 'gloss-light text-neutral-950' : `${raised} text-neutral-200`
-                            }`}
+                    {(folded ? tiles.filter((tile) => tile.daily) : tiles).map(
+                        ({ href, label, Icon, current, badge = 0 }) => (
+                            <Link
+                                key={href}
+                                href={href}
+                                draggable={false}
+                                onClick={() => menu.current?.close()}
+                                aria-current={current ? 'page' : undefined}
+                                className={`relative grid h-21 min-w-0 content-center justify-items-center gap-2 rounded-xl px-1 text-center text-[13px]/4 font-medium ${
+                                    current ? 'gloss-light text-neutral-950' : `${raised} text-neutral-200`
+                                }`}
+                            >
+                                <Icon className="size-5.5" strokeWidth={1.75} />
+                                {label}
+                                <span className="absolute top-2 right-2">
+                                    <NewBadge count={badge} />
+                                </span>
+                            </Link>
+                        ),
+                    )}
+                    {folded && (
+                        <button
+                            type="button"
+                            aria-label="Más secciones y tu cuenta"
+                            onClick={() => {
+                                setShowRest(true);
+                                menu.current?.focus({ preventScroll: true });
+                            }}
+                            className={`${raised} grid h-21 min-w-0 cursor-pointer content-center justify-items-center gap-2 rounded-xl px-1 text-[13px]/4 font-medium text-neutral-200`}
                         >
-                            <Icon className="size-5.5" strokeWidth={1.75} />
-                            {label}
-                            <span className="absolute top-2 right-2">
-                                <NewBadge count={badge} />
-                            </span>
-                        </Link>
-                    ))}
+                            <Ellipsis className="size-5.5" strokeWidth={1.75} />
+                            Más
+                        </button>
+                    )}
                 </nav>
-                {user && (
+                {user && !folded && (
                     <div className="mt-4 flex items-center border-t border-white/10 pt-3">
                         <span className="min-w-0 flex-1 pl-1">
                             <span className="block truncate text-sm font-medium text-white">{user.name}</span>
@@ -147,7 +190,7 @@ export function MobileNav({
                 )}
             </Sheet>
 
-            {actions.length > 1 && (
+            {createHere === undefined && actions.length > 1 && (
                 <Sheet ref={create} label="Crear">
                     <div className="grid gap-2">
                         {actions.map(({ href, label, detail, Icon }) => (
@@ -191,7 +234,17 @@ function openSheet(dialog: HTMLDialogElement | null) {
 }
 
 /** A native modal dialog (focus, Escape and Android's back gesture come with it) that can be dragged down to close. */
-function Sheet({ ref, label, children }: { ref: Ref<HTMLDialogElement>; label: string; children: ReactNode }) {
+function Sheet({
+    ref,
+    label,
+    onClose,
+    children,
+}: {
+    ref: Ref<HTMLDialogElement>;
+    label: string;
+    onClose?: () => void;
+    children: ReactNode;
+}) {
     const drag = useRef<{ id: number; startY: number; y: number; time: number; speed: number; active: boolean } | null>(
         null,
     );
@@ -247,6 +300,10 @@ function Sheet({ ref, label, children }: { ref: Ref<HTMLDialogElement>; label: s
             tabIndex={-1}
             aria-label={label}
             className="nav-sheet focus:outline-none"
+            onClose={(event) => {
+                // The install steps are a dialog inside this one, and React bubbles their close event.
+                if (event.target === event.currentTarget) onClose?.();
+            }}
             onPointerDown={down}
             onPointerMove={move}
             onPointerUp={end}

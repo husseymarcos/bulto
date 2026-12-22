@@ -3,16 +3,19 @@ import { Link2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import {
     AdminShell,
+    CancelCreate,
     DeleteRecord,
     EmptyState,
     Field,
+    MoreFields,
     Pagination,
     adminUrl,
+    useCreateForm,
     type Page,
     type Workspace,
 } from '../../components/Admin';
 import { ShareButtons } from '../../components/ShareButtons';
-import { Badge, Button, buttonClass, Select, TextInput, type Tone } from '../../components/ui';
+import { Button, buttonClass, Select, StatusText, TextInput, type Tone } from '../../components/ui';
 
 type PriceList = { id: number; name: string; currency: string; show_prices: boolean };
 type Product = { id: number; name: string; sku: string };
@@ -65,6 +68,7 @@ export default function Links({
     products?: Product[];
 }) {
     const url = adminUrl(workspace, 'links');
+    const form = useCreateForm(links?.data.length === 0, '#nuevo-link');
 
     return (
         <AdminShell
@@ -72,6 +76,7 @@ export default function Links({
             section="links"
             title={link ? link.title : 'Links de catálogo'}
             action={link && <Link href={url}>Volver a links</Link>}
+            create={link || form.open ? null : { label: 'Nuevo', onClick: form.show }}
         >
             <div className={link ? 'admin-editor' : 'admin-split'}>
                 {links && (
@@ -83,7 +88,9 @@ export default function Links({
                                         <div className="grid w-full min-w-0 gap-3">
                                             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                                                 <strong>{row.title}</strong>
-                                                <Badge tone={statusTones[statusOf(row)]}>{statusOf(row)}</Badge>
+                                                <StatusText tone={statusTones[statusOf(row)]}>
+                                                    {statusOf(row)}
+                                                </StatusText>
                                             </div>
                                             <div>
                                                 {row.price_list && (
@@ -95,23 +102,22 @@ export default function Links({
                                                 {row.client_label && <small>Cliente: {row.client_label}</small>}
                                                 {row.expires_at && <small>Vence: {row.expires_at}</small>}
                                             </div>
-                                            <div className="admin-actions">
-                                                <ShareButtons token={row.token} title={row.title} />
+                                            <ShareButtons token={row.token} title={row.title}>
                                                 <Link
-                                                    className={buttonClass('secondary')}
+                                                    className={`${buttonClass('secondary')} max-lg:h-11!`}
                                                     href={`${url}/${row.id}/edit`}
                                                     aria-label={`Editar ${row.title}`}
                                                 >
                                                     Editar
                                                 </Link>
-                                                <span className="[&_.admin-delete]:mt-0">
+                                                <span className="[&_.admin-delete]:mt-0 max-lg:[&_button]:h-11">
                                                     <DeleteRecord
                                                         url={`${url}/${row.id}`}
                                                         label="Revocar"
                                                         message="¿Revocar este link? Dejará de abrir para tus compradores."
                                                     />
                                                 </span>
-                                            </div>
+                                            </ShareButtons>
                                         </div>
                                     </li>
                                 ))}
@@ -125,15 +131,18 @@ export default function Links({
                         <Pagination page={links} />
                     </div>
                 )}
-                <LinkForm
-                    key={link?.id ?? 'new'}
-                    url={url}
-                    link={link}
-                    linkHasPin={link_has_pin}
-                    linkProductIds={link_product_ids}
-                    lists={lists}
-                    products={products}
-                />
+                <div {...(link ? {} : form.props)}>
+                    <LinkForm
+                        key={link?.id ?? 'new'}
+                        url={url}
+                        link={link}
+                        linkHasPin={link_has_pin}
+                        linkProductIds={link_product_ids}
+                        lists={lists}
+                        products={products}
+                        onClose={form.close}
+                    />
+                </div>
             </div>
         </AdminShell>
     );
@@ -146,6 +155,7 @@ function LinkForm({
     linkProductIds,
     lists,
     products,
+    onClose,
 }: {
     url: string;
     link?: CatalogLink;
@@ -153,6 +163,7 @@ function LinkForm({
     linkProductIds?: number[];
     lists: PriceList[];
     products?: Product[];
+    onClose: () => void;
 }) {
     const [scope, setScope] = useState<'full' | 'curated'>(link?.scope ?? 'full');
     const [selected, setSelected] = useState<number[]>(() => {
@@ -178,6 +189,15 @@ function LinkForm({
         }
     }, [scope, products]);
 
+    const moreSummary =
+        [
+            linkHasPin && 'Con PIN',
+            link?.expires_at && `Vence el ${new Date(link.expires_at).toLocaleDateString('es-AR')}`,
+            link && !link.active && 'Revocado',
+        ]
+            .filter(Boolean)
+            .join(' · ') || 'PIN y vencimiento';
+
     const toggle = (id: number, checked: boolean) =>
         setSelected((current) => (checked ? [...current, id] : current.filter((value) => value !== id)));
     return (
@@ -191,6 +211,7 @@ function LinkForm({
                 if (link === undefined) {
                     setScope('full');
                     setSelected([]);
+                    onClose();
                 }
             }}
             transform={(values) => ({
@@ -291,39 +312,41 @@ function LinkForm({
                             )}
                         </fieldset>
                     )}
-                    <Field
-                        label={linkHasPin ? 'PIN nuevo (vacío conserva el actual)' : 'PIN (opcional)'}
-                        error={errors.pin}
-                    >
-                        {(input) => (
-                            <TextInput
-                                {...input}
-                                name="pin"
-                                type="password"
-                                inputMode="numeric"
-                                maxLength={72}
-                                autoComplete="new-password"
-                            />
+                    <MoreFields summary={moreSummary} forceOpen={Boolean(errors.pin || errors.expires_at)}>
+                        <Field
+                            label={linkHasPin ? 'PIN nuevo (vacío conserva el actual)' : 'PIN (opcional)'}
+                            error={errors.pin}
+                        >
+                            {(input) => (
+                                <TextInput
+                                    {...input}
+                                    name="pin"
+                                    type="password"
+                                    inputMode="numeric"
+                                    maxLength={72}
+                                    autoComplete="new-password"
+                                />
+                            )}
+                        </Field>
+                        {link && (
+                            <label className="admin-toggle">
+                                <input type="checkbox" name="clear_pin" /> Quitar el PIN actual
+                            </label>
                         )}
-                    </Field>
-                    {link && (
+                        <Field label="Vencimiento (opcional)" error={errors.expires_at}>
+                            {(input) => (
+                                <TextInput
+                                    {...input}
+                                    name="expires_at"
+                                    type="datetime-local"
+                                    defaultValue={localInputValue(link?.expires_at)}
+                                />
+                            )}
+                        </Field>
                         <label className="admin-toggle">
-                            <input type="checkbox" name="clear_pin" /> Quitar el PIN actual
+                            <input type="checkbox" name="active" defaultChecked={link?.active ?? true} /> Link activo
                         </label>
-                    )}
-                    <Field label="Vencimiento (opcional)" error={errors.expires_at}>
-                        {(input) => (
-                            <TextInput
-                                {...input}
-                                name="expires_at"
-                                type="datetime-local"
-                                defaultValue={localInputValue(link?.expires_at)}
-                            />
-                        )}
-                    </Field>
-                    <label className="admin-toggle">
-                        <input type="checkbox" name="active" defaultChecked={link?.active ?? true} /> Link activo
-                    </label>
+                    </MoreFields>
                     <div className="admin-actions">
                         <Button
                             variant="primary"
@@ -332,6 +355,7 @@ function LinkForm({
                         >
                             Guardar link
                         </Button>
+                        {!link && <CancelCreate onClick={onClose} />}
                     </div>
                 </>
             )}

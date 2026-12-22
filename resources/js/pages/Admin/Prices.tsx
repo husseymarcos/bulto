@@ -29,6 +29,7 @@ export default function Prices({
             section="price-lists"
             title={list.name}
             action={<Link href={`${url}/edit`}>Editar lista</Link>}
+            create={null}
         >
             <p className="admin-context">
                 Precio por unidad en {list.currency === 'USD' ? 'dólares' : 'pesos'} (ej. 266,80). Dejá el campo vacío y
@@ -67,22 +68,49 @@ export default function Prices({
                                             <strong>{tier.label}</strong>
                                             <small>
                                                 {tier.units_per_pack} u. por pack
-                                                {tier.unit_price_cents !== null &&
-                                                    ` · pack ${formatMoney(BigInt(tier.unit_price_cents) * BigInt(tier.units_per_pack), list.currency)}`}
+                                                {tier.unit_price_cents !== null && (
+                                                    <>
+                                                        {' · '}
+                                                        <span className="whitespace-nowrap">
+                                                            pack{' '}
+                                                            {formatMoney(
+                                                                BigInt(tier.unit_price_cents) *
+                                                                    BigInt(tier.units_per_pack),
+                                                                list.currency,
+                                                            )}
+                                                        </span>
+                                                    </>
+                                                )}
                                             </small>
                                         </div>
                                         <Field label={`${symbol} por unidad · ${tier.label}`} error={errors.unit_price}>
                                             {(input) => (
-                                                <TextInput
-                                                    {...input}
-                                                    name="unit_price"
-                                                    inputMode="decimal"
-                                                    placeholder="Sin precio"
-                                                    defaultValue={formatMoneyInput(tier.unit_price_cents)}
-                                                />
+                                                <span className="flex items-center gap-2">
+                                                    <span className="text-sm text-neutral-400" aria-hidden>
+                                                        {symbol}
+                                                    </span>
+                                                    <TextInput
+                                                        {...input}
+                                                        className="max-lg:h-11! max-lg:text-base!"
+                                                        name="unit_price"
+                                                        inputMode="decimal"
+                                                        placeholder="Sin precio"
+                                                        defaultValue={formatMoneyInput(tier.unit_price_cents)}
+                                                    />
+                                                </span>
                                             )}
                                         </Field>
-                                        <Button variant="secondary" type="submit" disabled={processing || !isDirty}>
+                                        {/* Only a changed price has something to save; the column keeps its room beside the field. */}
+                                        <Button
+                                            className={
+                                                isDirty
+                                                    ? 'max-lg:h-11! max-[44rem]:col-span-full max-[44rem]:w-full'
+                                                    : 'invisible max-[44rem]:hidden!'
+                                            }
+                                            variant="primary"
+                                            type="submit"
+                                            disabled={processing || !isDirty}
+                                        >
                                             Guardar
                                         </Button>
                                     </>

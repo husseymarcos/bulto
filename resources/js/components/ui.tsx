@@ -124,6 +124,18 @@ export function Badge({ tone, children }: { tone?: Tone; children: ReactNode }) 
     );
 }
 
+/** A status said in plain text, for lists where a box per row would look like something to tap. */
+export function StatusText({ tone, children }: { tone: Tone; children: ReactNode }) {
+    return (
+        <span
+            className={`inline-flex items-center gap-1.5 text-xs whitespace-nowrap ${tone === 'muted' ? 'text-neutral-500' : 'text-neutral-300'}`}
+        >
+            <StatusDot tone={tone} />
+            {children}
+        </span>
+    );
+}
+
 export type QuoteStatus = 'new' | 'contacted' | 'closed';
 
 const quoteStatuses: Record<QuoteStatus, { tone: Tone; label: string }> = {
@@ -135,6 +147,11 @@ const quoteStatuses: Record<QuoteStatus, { tone: Tone; label: string }> = {
 export function QuoteStatusBadge({ status }: { status: QuoteStatus }) {
     const { tone, label } = quoteStatuses[status];
     return <Badge tone={tone}>{label}</Badge>;
+}
+
+export function QuoteStatusText({ status }: { status: QuoteStatus }) {
+    const { tone, label } = quoteStatuses[status];
+    return <StatusText tone={tone}>{label}</StatusText>;
 }
 
 export function Chip({ children }: { children: ReactNode }) {

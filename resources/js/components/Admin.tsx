@@ -104,7 +104,7 @@ export function AdminShell({
     };
 
     return (
-        <div className="min-h-screen bg-neutral-950 text-neutral-100 lg:flex" lang="es-AR">
+        <div className="relative min-h-screen bg-neutral-950 text-neutral-100 lg:flex" lang="es-AR">
             <Head title={title} />
 
             <div className="flex items-center justify-between border-b border-white/5 px-4 py-3 lg:hidden">
@@ -123,8 +123,13 @@ export function AdminShell({
                 </div>
             </div>
 
+            {/* Absolute, not fixed: iOS tints the status bar with a fixed backdrop's color and keeps it after closing. */}
             {open && (
-                <div className="fixed inset-0 z-40 bg-black/60 lg:hidden" onClick={() => setOpen(false)} aria-hidden />
+                <div
+                    className="absolute inset-0 z-40 bg-black/60 lg:hidden"
+                    onClick={() => setOpen(false)}
+                    aria-hidden
+                />
             )}
 
             <Sidebar
@@ -232,8 +237,8 @@ function Sidebar({
 
     return (
         <aside
-            className={`fixed inset-y-0 left-0 z-50 flex w-72 flex-col gap-6 bg-neutral-950 px-4 py-5 transition-transform lg:sticky lg:top-0 lg:z-auto lg:h-screen lg:translate-x-0 ${
-                open ? 'translate-x-0' : '-translate-x-full'
+            className={`fixed inset-y-0 left-0 z-50 flex w-72 flex-col gap-6 bg-neutral-950 px-4 py-5 transition-[translate,visibility] lg:visible lg:sticky lg:top-0 lg:z-auto lg:h-screen lg:translate-x-0 ${
+                open ? 'translate-x-0' : 'invisible -translate-x-full'
             } ${narrow ? 'lg:w-20 lg:items-center' : 'lg:w-64'}`}
         >
             <div className={`flex items-center justify-between gap-2 ${narrow ? 'lg:flex-col' : ''}`}>

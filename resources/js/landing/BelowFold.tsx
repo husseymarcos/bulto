@@ -33,7 +33,7 @@ export default function BelowFold({ contactUrl }: { contactUrl: string | null })
     return (
         <>
             <Belt />
-            <Snap />
+            <Order />
             <Ripple />
             <section className="mx-auto grid max-w-6xl items-center gap-14 px-6 pt-40 lg:grid-cols-2">
                 <div className="lg:order-2">
@@ -162,58 +162,118 @@ function Belt() {
     );
 }
 
-function Snap() {
-    const [asked, setAsked] = useState(20);
+const MAX_UNITS = 96;
+const order = [
+    { product: products[1], units: 20 },
+    { product: products[6], units: 7 },
+    { product: products[0], units: 44 },
+    { product: products[7], units: 12 },
+];
+
+/** Closed packs that cover the units asked for. Four cajas make a bulto. */
+function pack(asked: number, cents: number) {
     const boxes = Math.ceil(asked / 12);
-    const sent = boxes * 12;
-    const price = unitPrice(products[1].cents, 1);
+    const bultos = Math.floor(boxes / 4);
+    const cajas = boxes % 4;
+    const label = [
+        bultos > 0 && `${bultos} ${bultos === 1 ? 'bulto' : 'bultos'}`,
+        cajas > 0 && `${cajas} ${cajas === 1 ? 'caja' : 'cajas'}`,
+    ]
+        .filter(Boolean)
+        .join(' y ');
+    return {
+        label: label || 'Nada',
+        units: boxes * 12,
+        extra: boxes * 12 - asked,
+        total: bultos * 48 * unitPrice(cents, 2) + cajas * 12 * unitPrice(cents, 1),
+    };
+}
+
+/** A whole order: the loose units asked for on the left, the closed packs that ship on the right. */
+function Order() {
+    const [asked, setAsked] = useState(order.map((line) => line.units));
+    const lines = order.map(({ product }, i) => ({ product, asked: asked[i], ...pack(asked[i], product.cents) }));
+    const update = (i: number, units: number) =>
+        setAsked((all) => all.map((n, j) => (j === i ? Math.min(MAX_UNITS, Math.max(0, units)) : n)));
+    const columns = 'md:grid-cols-[80px_1.2fr_150px_1.4fr_170px] md:gap-x-7';
+    const button = `grid size-9 cursor-pointer place-items-center rounded-md text-neutral-300 transition hover:bg-white/5 active:scale-95 disabled:cursor-default disabled:opacity-40 ${focus}`;
     return (
-        <section className="mx-auto grid max-w-6xl items-center gap-12 px-6 pt-40 lg:grid-cols-[1fr_1.4fr]">
-            <div>
-                <h2 className={title}>Te piden 20. Salen dos cajas.</h2>
-                <p className={lead}>
-                    Lo que va por caja se vende por caja. Mové el pedido y mirá cómo se redondea al empaque que cierra.
-                </p>
-                <label className="mt-10 block">
-                    <span className="flex items-baseline justify-between text-sm text-neutral-300">
-                        Unidades que pide
-                        <span className="font-mono text-2xl text-white tabular-nums">{asked}</span>
-                    </span>
-                    <input
-                        type="range"
-                        min={1}
-                        max={60}
-                        value={asked}
-                        onChange={(event) => setAsked(Number(event.target.value))}
-                        className={`mt-3 w-full cursor-pointer accent-emerald-400 ${focus}`}
-                    />
-                </label>
+        <section className="mx-auto max-w-6xl px-6 pt-40">
+            <h2 className={`${title} max-w-2xl`}>Te piden suelto. Sale cerrado.</h2>
+            <p className={lead}>
+                Cada producto sale en su empaque y con el precio de ese empaque. Cambiá las cantidades del pedido.
+            </p>
+            <div aria-hidden className={`mt-12 hidden pb-3 text-sm text-neutral-500 md:grid ${columns}`}>
+                <span className="col-span-2">Producto</span>
+                <span>Te piden</span>
+                <span>Sale</span>
+                <span className="text-right">Total</span>
             </div>
-            <div>
-                <div className="grid grid-cols-3 gap-3 sm:grid-cols-5" aria-hidden>
-                    {Array.from({ length: 5 }, (_, box) => (
-                        <div key={box} className="landing-box" data-on={box < boxes || undefined}>
-                            {Array.from({ length: 12 }, (_, cell) => {
-                                const n = box * 12 + cell;
-                                return (
-                                    <span key={cell} data-kind={n < asked ? 'asked' : n < sent ? 'added' : undefined} />
-                                );
-                            })}
+            <ul className="mt-12 divide-y divide-white/10 border-y border-white/10 md:mt-0">
+                {lines.map(({ product, asked: n, label, units, extra, total }, i) => (
+                    <li
+                        key={product.sku}
+                        className={`grid grid-cols-[64px_1fr_auto] items-center gap-x-4 gap-y-3 py-4 ${columns}`}
+                    >
+                        <img
+                            src={product.photo}
+                            alt=""
+                            width={480}
+                            height={480}
+                            className="size-16 rounded-lg object-cover md:size-20"
+                        />
+                        <p className="col-span-2 font-medium text-pretty text-white md:col-span-1">{product.name}</p>
+                        <div className="gloss-raised col-span-2 flex w-fit items-center rounded-lg p-0.5 md:col-span-1">
+                            <button
+                                type="button"
+                                className={button}
+                                aria-label={`Quitar una unidad de ${product.name}`}
+                                disabled={n === 0}
+                                onClick={() => update(i, n - 1)}
+                            >
+                                <Minus className="size-4" />
+                            </button>
+                            <input
+                                inputMode="numeric"
+                                aria-label={`Unidades de ${product.name}`}
+                                value={n}
+                                onFocus={(event) => event.target.select()}
+                                onChange={(event) => update(i, Number(event.target.value.replace(/\D/g, '')))}
+                                className={`h-9 w-10 rounded-md bg-transparent text-center font-mono text-base text-white tabular-nums ${focus}`}
+                            />
+                            <button
+                                type="button"
+                                className={button}
+                                aria-label={`Agregar una unidad de ${product.name}`}
+                                disabled={n === MAX_UNITS}
+                                onClick={() => update(i, n + 1)}
+                            >
+                                <Plus className="size-4" />
+                            </button>
                         </div>
-                    ))}
-                </div>
-                <div className="mt-6 flex flex-wrap items-baseline justify-between gap-x-8 gap-y-2 border-t border-white/10 pt-4 font-mono text-sm text-neutral-400">
-                    <span aria-live="polite">
-                        Se envía{' '}
-                        <span className="text-white">
-                            {boxes} × Caja x12 = {sent} u.
-                        </span>
-                        {sent > asked && <span className="text-emerald-400"> (+{sent - asked})</span>}
-                    </span>
-                    <span className="text-white">
-                        <Roll value={money(sent * price)} />
-                    </span>
-                </div>
+                        <div className="text-right md:text-left" aria-live="polite">
+                            <p
+                                key={label}
+                                className="landing-pack text-xl font-semibold tracking-[-0.03em] text-white md:text-3xl"
+                            >
+                                {label}
+                            </p>
+                            <p className="mt-0.5 font-mono text-xs text-neutral-400 tabular-nums">
+                                {units} u.
+                                {extra > 0 && <span className="text-emerald-400"> (+{extra})</span>}
+                            </p>
+                        </div>
+                        <p className="col-span-full text-right font-mono text-sm text-white md:col-span-1 md:text-base">
+                            <Roll value={money(total)} />
+                        </p>
+                    </li>
+                ))}
+            </ul>
+            <div className="flex items-baseline justify-between pt-5">
+                <span className="text-sm text-neutral-400">Total del pedido</span>
+                <span className="font-mono text-2xl text-white sm:text-3xl">
+                    <Roll value={money(lines.reduce((sum, line) => sum + line.total, 0))} />
+                </span>
             </div>
         </section>
     );

@@ -9,7 +9,7 @@ import (
 	"app/models"
 )
 
-// The home rollup buckets lean quote rows by Argentina calendar day:
+// The home rollup buckets daily quote rows by Argentina calendar day:
 // the current week starts exactly at weekAgo, the window end at
 // tomorrow is excluded, quotes before the 30-day series only feed the
 // previous-series total (never statuses or breakdowns), and foreign
@@ -31,13 +31,17 @@ func TestRollupDashboardBucketsQuotes(t *testing.T) {
 		t.Fatalf("activityStart = %s, want 2026-04-28", got)
 	}
 
-	quoteAt := func(at time.Time, cents int64, currency models.Currency, status models.QuoteStatus, repID, linkID int64) models.QuoteRequest {
-		return models.QuoteRequest{
-			CreatedAt: at, TotalCents: cents, Currency: currency, Status: status,
-			RepMemberID: repID, CatalogLinkID: linkID,
+	quoteAt := func(at time.Time, cents int64, currency models.Currency, status models.QuoteStatus, repID, linkID int64) dailyQuoteRow {
+		row := dailyQuoteRow{
+			LocalDay: at.In(loc).Format(time.DateOnly), QuoteCount: 1, TotalCents: cents,
+			Currency: string(currency), Status: string(status), RepMemberID: repID, CatalogLinkID: linkID,
 		}
+		if cents > 0 {
+			row.PricedQuoteCount = 1
+		}
+		return row
 	}
-	quotes := []models.QuoteRequest{
+	quotes := []dailyQuoteRow{
 		quoteAt(windows.weekAgo, 10_000, models.ARS, models.QuoteNew, 1, 1),                         // current week, first instant
 		quoteAt(windows.weekAgo.Add(-time.Minute), 30_000, models.ARS, models.QuoteContacted, 1, 1), // previous week
 		quoteAt(windows.tomorrow, 99_900, models.ARS, models.QuoteNew, 1, 1),                        // excluded: window end

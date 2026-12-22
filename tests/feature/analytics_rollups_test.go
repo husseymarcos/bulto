@@ -2,7 +2,6 @@ package feature_test
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 	"time"
 
@@ -15,22 +14,7 @@ import (
 	"app/models"
 )
 
-func assertJSONEqual(t *testing.T, label string, got, want any) {
-	t.Helper()
-	gotRaw, err := json.Marshal(got)
-	if err != nil {
-		t.Fatalf("%s marshal got: %v", label, err)
-	}
-	wantRaw, err := json.Marshal(want)
-	if err != nil {
-		t.Fatalf("%s marshal want: %v", label, err)
-	}
-	if string(gotRaw) != string(wantRaw) {
-		t.Fatalf("%s mismatch:\n got: %s\nwant: %s", label, gotRaw, wantRaw)
-	}
-}
-
-func TestAnalyticsAndDashboardRollupParityWithRawScan(t *testing.T) {
+func TestAnalyticsAndDashboardMatchTheStoredRows(t *testing.T) {
 	s := newLinksSetup(t)
 	ctx := s.client.Context()
 
@@ -115,78 +99,14 @@ func TestAnalyticsAndDashboardRollupParityWithRawScan(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	allIDs := []int64{repLink.ID, otherLink.ID}
-	adminMetrics := intent.NewMetrics(s.workspace.ID, allIDs, visibleQuotes(s.admin))
-	repMetrics := intent.NewMetrics(s.workspace.ID, []int64{repLink.ID}, visibleQuotes(s.rep))
-	singleMetrics := intent.NewMetrics(s.workspace.ID, []int64{repLink.ID}, visibleQuotes(s.admin))
-
-	checkAnalytics := func(name string, m intent.Metrics, rng intent.Range, scopedLinks []models.CatalogLink, isAdmin bool) {
-		t.Helper()
-		got, err := m.Analytics(ctx, rng, scopedLinks, isAdmin)
-		if err != nil {
-			t.Fatalf("%s rollup: %v", name, err)
-		}
-		want, err := m.WithRawScan().Analytics(ctx, rng, scopedLinks, isAdmin)
-		if err != nil {
-			t.Fatalf("%s raw: %v", name, err)
-		}
-		assertJSONEqual(t, name, got, want)
+	want := newOracle(t, ctx, s.admin, links).analytics(rng30d).Totals
+	if want != (intent.Totals{Opens: 3, ProductViews: 3, AddToCart: 1, Searches: 1, Quotes: 4, Sessions: 4}) {
+		t.Fatalf("oracle totals = %+v, want the seeded activity", want)
 	}
-	checkDashboard := func(name string, m intent.Metrics, scopedLinks []models.CatalogLink) {
-		t.Helper()
-		got, err := m.Dashboard(ctx, now, models.ARS, scopedLinks)
-		if err != nil {
-			t.Fatalf("%s rollup: %v", name, err)
-		}
-		want, err := m.WithRawScan().Dashboard(ctx, now, models.ARS, scopedLinks)
-		if err != nil {
-			t.Fatalf("%s raw: %v", name, err)
-		}
-		assertJSONEqual(t, name, got, want)
-	}
-
-	checkAnalytics("admin-30d", adminMetrics, rng30d, links, true)
-	checkAnalytics("admin-2d", adminMetrics, rng2d, links, true)
-	checkAnalytics("rep-30d", repMetrics, rng30d, repLinks, false)
-	checkAnalytics("single-link-30d", singleMetrics, rng30d, repLinks, true)
-	checkDashboard("dashboard-admin", adminMetrics, links)
-	checkDashboard("dashboard-rep", repMetrics, repLinks)
-
-	// Confirm the rollup path is actually used (not silently falling back to raw tables):
-	// clearing the rollup tables must drop rollup-backed totals to 0 while raw scan stays non-zero.
-	for _, tbl := range []string{"daily_event_counts", "daily_product_views", "daily_sessions", "daily_quote_rollups", "daily_product_quotes"} {
-		if _, err := db.Exec(ctx, "DELETE FROM "+tbl); err != nil {
-			t.Fatal(err)
-		}
-	}
-	clearedAdmin, err := adminMetrics.Analytics(ctx, rng30d, links, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if clearedAdmin.Totals != (intent.Totals{}) {
-		t.Fatalf("admin totals after clearing rollups = %+v, want all zeros (proving rollups are queried)", clearedAdmin.Totals)
-	}
-	clearedRep, err := repMetrics.Analytics(ctx, rng30d, repLinks, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if clearedRep.Totals != (intent.Totals{}) {
-		t.Fatalf("rep totals after clearing rollups = %+v, want all zeros (proving rep scope uses rollups)", clearedRep.Totals)
-	}
-	clearedDash, err := adminMetrics.Dashboard(ctx, now, models.ARS, links)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if clearedDash.KPIs.Quotes.Current != 0 || clearedDash.Revenue.TotalCents != 0 {
-		t.Fatalf("dashboard after clearing rollups = %+v, want zeroed KPIs and revenue", clearedDash)
-	}
-	rawStillNonZero, err := adminMetrics.WithRawScan().Analytics(ctx, rng30d, links, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rawStillNonZero.Totals.Opens == 0 || rawStillNonZero.Totals.Quotes == 0 {
-		t.Fatalf("raw scan totals = %+v, expected non-zero raw rows", rawStillNonZero.Totals)
-	}
+	assertMatchesOracle(t, ctx, "admin 30d", s.admin, links, rng30d, now)
+	assertMatchesOracle(t, ctx, "admin 2d", s.admin, links, rng2d, now)
+	assertMatchesOracle(t, ctx, "admin single link", s.admin, repLinks, rng30d, now)
+	assertMatchesOracle(t, ctx, "rep", s.rep, repLinks, rng30d, now)
 }
 
 func TestAnalyticsRollupIncrementalUpdatesStatusChangesAndCascades(t *testing.T) {
@@ -250,32 +170,9 @@ func TestAnalyticsRollupIncrementalUpdatesStatusChangesAndCascades(t *testing.T)
 		t.Fatal(err)
 	}
 
-	assertAllParity := func(step string, scopedLinks []models.CatalogLink) {
+	assertAllParity := func(step string, links []models.CatalogLink) {
 		t.Helper()
-		ids := make([]int64, len(scopedLinks))
-		for i, l := range scopedLinks {
-			ids[i] = l.ID
-		}
-		m := intent.NewMetrics(s.workspace.ID, ids, visibleQuotes(s.admin))
-		gotA, err := m.Analytics(ctx, rng, scopedLinks, true)
-		if err != nil {
-			t.Fatalf("%s analytics rollup: %v", step, err)
-		}
-		wantA, err := m.WithRawScan().Analytics(ctx, rng, scopedLinks, true)
-		if err != nil {
-			t.Fatalf("%s analytics raw: %v", step, err)
-		}
-		assertJSONEqual(t, step+" analytics", gotA, wantA)
-
-		gotD, err := m.Dashboard(ctx, now, models.ARS, scopedLinks)
-		if err != nil {
-			t.Fatalf("%s dashboard rollup: %v", step, err)
-		}
-		wantD, err := m.WithRawScan().Dashboard(ctx, now, models.ARS, scopedLinks)
-		if err != nil {
-			t.Fatalf("%s dashboard raw: %v", step, err)
-		}
-		assertJSONEqual(t, step+" dashboard", gotD, wantD)
+		assertMatchesOracle(t, ctx, step, s.admin, links, rng, now)
 	}
 
 	assertAllParity("after-record", []models.CatalogLink{link1, link2})
@@ -387,27 +284,8 @@ func TestAnalyticsRollupMigrationBackfill(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := intent.NewMetrics(s.workspace.ID, []int64{link.ID}, visibleQuotes(s.admin))
-
-	gotA, err := m.Analytics(ctx, rng, []models.CatalogLink{link}, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantA, err := m.WithRawScan().Analytics(ctx, rng, []models.CatalogLink{link}, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertJSONEqual(t, "backfill analytics", gotA, wantA)
-
-	gotD, err := m.Dashboard(ctx, now, models.ARS, []models.CatalogLink{link})
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantD, err := m.WithRawScan().Dashboard(ctx, now, models.ARS, []models.CatalogLink{link})
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertJSONEqual(t, "backfill dashboard", gotD, wantD)
+	links := []models.CatalogLink{link}
+	assertMatchesOracle(t, ctx, "backfill", s.admin, links, rng, now)
 
 	// Confirm post-migration writes also update the backfilled rollups cleanly.
 	if err := intent.Record(ctx, link, intent.Buyer{SessionHash: "bf-3"}, intent.Event{Type: models.EventLinkOpen}); err != nil {
@@ -417,13 +295,5 @@ func TestAnalyticsRollupMigrationBackfill(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gotAfter, err := m.Analytics(ctx, rngToday, []models.CatalogLink{link}, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantAfter, err := m.WithRawScan().Analytics(ctx, rngToday, []models.CatalogLink{link}, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertJSONEqual(t, "post-backfill analytics", gotAfter, wantAfter)
+	assertMatchesOracle(t, ctx, "post-backfill", s.admin, links, rngToday, time.Now())
 }

@@ -44,8 +44,8 @@ func TestAnalyticsReportTotalsLinksAndReps(t *testing.T) {
 	quoteOn(repLink, s.products[0])
 	quoteOn(otherLink, s.products[1])
 
-	metrics := intent.NewMetrics(s.workspace.ID, []int64{repLink.ID, otherLink.ID}, visibleQuotes(s.admin))
-	report, err := metrics.Analytics(ctx, rng, []models.CatalogLink{repLink, otherLink}, true)
+	metrics := intent.NewMetrics(s.admin, []models.CatalogLink{repLink, otherLink})
+	report, err := metrics.Analytics(ctx, rng)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,8 +74,8 @@ func TestAnalyticsReportTotalsLinksAndReps(t *testing.T) {
 		t.Fatalf("by_rep = %+v, want rep (2 opens, 1 quote) ahead of the other rep (1, 1)", report.ByRep)
 	}
 
-	empty := intent.NewMetrics(s.workspace.ID, []int64{}, visibleQuotes(s.admin))
-	zero, err := empty.Analytics(ctx, rng, nil, true)
+	empty := intent.NewMetrics(s.admin, nil)
+	zero, err := empty.Analytics(ctx, rng)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,8 +119,8 @@ func TestAnalyticsReportQuoteTalliesRespectScopeDedupAndNullItems(t *testing.T) 
 		seedIntentEvent(t, s, repLink, &s.products[i], models.EventProductView, "view-"+s.products[i].SKU, at)
 	}
 
-	admin := intent.NewMetrics(s.workspace.ID, []int64{repLink.ID, otherLink.ID}, visibleQuotes(s.admin))
-	report, err := admin.Analytics(ctx, rng, []models.CatalogLink{repLink, otherLink}, true)
+	admin := intent.NewMetrics(s.admin, []models.CatalogLink{repLink, otherLink})
+	report, err := admin.Analytics(ctx, rng)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,8 +162,8 @@ func TestAnalyticsReportQuoteTalliesRespectScopeDedupAndNullItems(t *testing.T) 
 		}
 	}
 
-	rep := intent.NewMetrics(s.workspace.ID, []int64{repLink.ID}, visibleQuotes(s.rep))
-	repReport, err := rep.Analytics(ctx, rng, []models.CatalogLink{repLink}, false)
+	rep := intent.NewMetrics(s.rep, []models.CatalogLink{repLink})
+	repReport, err := rep.Analytics(ctx, rng)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,8 +213,8 @@ func TestAnalyticsDailySeriesBucketsArgentinaDaysAndScopesLinks(t *testing.T) {
 	quoteOn(repLink, lateDay2)
 	quoteOn(otherLink, earlyToday)
 
-	admin := intent.NewMetrics(s.workspace.ID, []int64{repLink.ID, otherLink.ID}, visibleQuotes(s.admin))
-	report, err := admin.Analytics(ctx, rng, []models.CatalogLink{repLink, otherLink}, true)
+	admin := intent.NewMetrics(s.admin, []models.CatalogLink{repLink, otherLink})
+	report, err := admin.Analytics(ctx, rng)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,8 +236,8 @@ func TestAnalyticsDailySeriesBucketsArgentinaDaysAndScopesLinks(t *testing.T) {
 		t.Fatalf("totals = %+v, want 2 opens, 1 view, 1 cart add, 1 search", report.Totals)
 	}
 
-	rep := intent.NewMetrics(s.workspace.ID, []int64{repLink.ID}, visibleQuotes(s.rep))
-	repReport, err := rep.Analytics(ctx, rng, []models.CatalogLink{repLink}, false)
+	rep := intent.NewMetrics(s.rep, []models.CatalogLink{repLink})
+	repReport, err := rep.Analytics(ctx, rng)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,8 +247,8 @@ func TestAnalyticsDailySeriesBucketsArgentinaDaysAndScopesLinks(t *testing.T) {
 		t.Fatalf("rep series = %+v, want only the rep link's own activity", repSeries)
 	}
 
-	empty := intent.NewMetrics(s.workspace.ID, []int64{}, visibleQuotes(s.admin))
-	zeroReport, err := empty.Analytics(ctx, rng, nil, true)
+	empty := intent.NewMetrics(s.admin, nil)
+	zeroReport, err := empty.Analytics(ctx, rng)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,8 +291,8 @@ func TestAnalyticsReportBucketsLocalMidnightBoundary(t *testing.T) {
 	quoteAt(beforeMidnight)
 	quoteAt(atMidnight)
 
-	admin := intent.NewMetrics(s.workspace.ID, []int64{repLink.ID}, visibleQuotes(s.admin))
-	report, err := admin.Analytics(ctx, rng, []models.CatalogLink{repLink}, true)
+	admin := intent.NewMetrics(s.admin, []models.CatalogLink{repLink})
+	report, err := admin.Analytics(ctx, rng)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -366,29 +366,6 @@ func TestAnalyticsAndDashboardIndexQueryPlans(t *testing.T) {
 		t.Errorf("recent() unexpectedly used a temp B-tree:\n%s", recentPlan)
 	}
 
-	dashQuotesPlan := planText(
-		`SELECT catalog_link_id, rep_member_id, currency, total_cents, status, created_at
-		 FROM quote_requests
-		 WHERE workspace_id = ? AND catalog_link_id IN (?, ?)
-		   AND created_at >= ? AND created_at < ?`,
-		s.workspace.ID, repLink.ID, otherLink.ID, start, end,
-	)
-	if !strings.Contains(dashQuotesPlan, "COVERING INDEX quote_requests_workspace_id_catalog_link_id_created_at_rep_member_id_currency_total_cents_status_index") ||
-		!strings.Contains(dashQuotesPlan, "created_at>?") {
-		t.Errorf("quoteDashboardRows() did not use the covering range index:\n%s", dashQuotesPlan)
-	}
-
-	tallyQuotesPlan := planText(
-		`SELECT catalog_link_id, rep_member_id, created_at, items_json
-		 FROM quote_requests
-		 WHERE workspace_id = ? AND catalog_link_id IN (?, ?)
-		   AND created_at >= ? AND created_at < ?`,
-		s.workspace.ID, repLink.ID, otherLink.ID, start, end,
-	)
-	if !strings.Contains(tallyQuotesPlan, "quote_requests_workspace_id_catalog_link_id_created_at_rep_member_id_currency_total_cents_status_index") ||
-		!strings.Contains(tallyQuotesPlan, "created_at>?") {
-		t.Errorf("quoteTallies() did not seek on created_at via the range index:\n%s", tallyQuotesPlan)
-	}
 }
 
 func TestDashboardWeeklyEventsBucketArgentinaMidnightBoundary(t *testing.T) {
@@ -406,8 +383,8 @@ func TestDashboardWeeklyEventsBucketArgentinaMidnightBoundary(t *testing.T) {
 	seedIntentEvent(t, s, link, nil, models.EventLinkOpen, "w6-open", weekAgo)
 	seedIntentEvent(t, s, link, &s.products[0], models.EventProductView, "w6-view", weekAgo)
 
-	metrics := intent.NewMetrics(s.workspace.ID, []int64{link.ID}, visibleQuotes(s.admin))
-	dash, err := metrics.Dashboard(ctx, now, models.ARS, []models.CatalogLink{link})
+	metrics := intent.NewMetrics(s.admin, []models.CatalogLink{link})
+	dash, err := metrics.Dashboard(ctx, now, models.ARS)
 	if err != nil {
 		t.Fatal(err)
 	}

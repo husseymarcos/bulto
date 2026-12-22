@@ -1,4 +1,5 @@
-// Cart derivations for the buyer catalog (/c/{token}).
+// The buyer's cart on a share link (/c/{token}): restored from the browser
+// tab, kept across reloads and PIN prompts, and priced line by line.
 //
 // buildTierIndex runs once per catalog (memoized on the product list);
 // deriveCart then costs O(cart) per cart change instead of scanning every
@@ -6,6 +7,13 @@
 // scan: catalog order (product, then tier). packCents is precomputed per
 // tier in the index, so a tap no longer re-parses price strings into
 // BigInt for every line in the cart.
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+
+/** Packs per tier ID. */
+export type Cart = Record<number, number>;
+
+type CartStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 export type TierLike = {
     id: number;
@@ -111,4 +119,97 @@ export function deriveCart<Product extends ProductLike<TierLike>>(
         productPacks.set(productID, (productPacks.get(productID) ?? 0) + line.packs);
     }
     return { lines: orderedLines, units, cents: totalCents, productPacks };
+}
+
+const cartStorageKey = (token: string) => `bulto.cart.${token}`;
+
+// sessionStorage survives the reloads flaky in-app WebViews inflict on
+// buyers, but restricted WebViews may throw on access, so every touch
+// is wrapped.
+const tabStorage = () => window.sessionStorage;
+
+/**
+ * The cart after a render of the link. products is null while the link asks
+ * for its PIN: there is no cart then, only the stored one waiting. The first
+ * render with products restores it, without tiers the link no longer offers.
+ */
+export function openCart(
+    current: Cart | null,
+    token: string,
+    products: ProductLike<TierLike>[] | null,
+    storage: () => CartStorage = tabStorage,
+): Cart | null {
+    if (products === null) return null;
+    if (current !== null) return current;
+    const cart: Cart = {};
+    try {
+        const parsed: unknown = JSON.parse(storage().getItem(cartStorageKey(token)) ?? '{}');
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return cart;
+        const offered = new Set(products.flatMap((product) => product.tiers.map((tier) => tier.id)));
+        for (const [key, value] of Object.entries(parsed)) {
+            const tierID = Number(key);
+            if (offered.has(tierID) && typeof value === 'number' && value > 0) cart[tierID] = value;
+        }
+    } catch {
+        // Restricted WebView or a damaged entry: start empty.
+    }
+    return cart;
+}
+
+/** Stores the cart. A locked link's null cart leaves the stored one alone. */
+export function saveCart(cart: Cart | null, token: string, storage: () => CartStorage = tabStorage) {
+    if (cart === null) return;
+    try {
+        if (Object.keys(cart).length === 0) {
+            storage().removeItem(cartStorageKey(token));
+        } else {
+            storage().setItem(cartStorageKey(token), JSON.stringify(cart));
+        }
+    } catch {
+        // Restricted WebView: the in-memory cart still works.
+    }
+}
+
+const emptyCart: Cart = {};
+
+/** The buyer's cart for one link. Pass null products while the link is locked. */
+export function useBuyerCart<Tier extends TierLike & { min_packs: number }, Product extends ProductLike<Tier>>(
+    token: string,
+    products: Product[] | null,
+) {
+    const [stored, setCart] = useState(() => openCart(null, token, products));
+    const cart = openCart(stored, token, products);
+    if (cart !== stored) setCart(cart);
+
+    useEffect(() => saveCart(cart, token), [cart, token]);
+
+    // Tier lookup built once per catalog: a stepper tap then costs O(cart)
+    // instead of scanning every product and tier.
+    const index = useMemo(() => buildTierIndex(products ?? []), [products]);
+    const derived = useMemo(() => deriveCart(index, cart ?? emptyCart), [index, cart]);
+
+    const setPacks = useCallback(
+        (tier: Tier, packs: number) =>
+            setCart((current) => {
+                const next = { ...current };
+                if (packs < tier.min_packs) {
+                    delete next[tier.id];
+                } else {
+                    next[tier.id] = packs;
+                }
+                return next;
+            }),
+        [],
+    );
+    const clear = useCallback(() => {
+        // Stored right away: the page may leave for WhatsApp before effects run.
+        saveCart({}, token);
+        setCart({});
+    }, [token]);
+
+    return { ...derived, cart: cart ?? emptyCart, setPacks, clear } as CartDerivation<Product, Tier> & {
+        cart: Cart;
+        setPacks: (tier: Tier, packs: number) => void;
+        clear: () => void;
+    };
 }

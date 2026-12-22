@@ -2,9 +2,11 @@ package catalogwrite_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
+	"go.laravel.com/db"
 	"go.laravel.com/model"
 
 	"app/catalogwrite"
@@ -162,10 +164,7 @@ func TestBatchUnchangedRowWritesNothing(t *testing.T) {
 func TestTierLabelsAreUniquePerProduct(t *testing.T) {
 	s := newWriteSetup(t)
 	ctx := s.client.Context()
-	product, err := s.writes.UpsertProduct(ctx, catalogwrite.ProductPatch{SKU: "TAZA-12", Name: "Taza"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	product := s.taza(t)
 	tiers, err := s.writes.SetTiers(ctx, product, []catalogwrite.TierInput{
 		{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1},
 		{Label: "Caja x12", UnitsPerPack: 12, MinPacks: 1},
@@ -182,12 +181,6 @@ func TestTierLabelsAreUniquePerProduct(t *testing.T) {
 	var tierErr *catalogwrite.Error
 	if !errors.As(err, &tierErr) || tierErr.Index != 1 || !errors.Is(err, catalogwrite.ErrDuplicateTierLabel) {
 		t.Fatalf("SetTiers with a repeated label err = %v, want ErrDuplicateTierLabel at index 1", err)
-	}
-
-	if _, err := s.writes.UpsertTier(ctx, product, catalogwrite.TierInput{
-		ID: caja.ID, Label: "Unidad", UnitsPerPack: 12, MinPacks: 1,
-	}); !errors.Is(err, catalogwrite.ErrDuplicateTierLabel) {
-		t.Fatalf("UpsertTier onto a sibling's label err = %v, want ErrDuplicateTierLabel", err)
 	}
 
 	swapped, err := s.writes.SetTiers(ctx, product, []catalogwrite.TierInput{
@@ -217,53 +210,37 @@ func TestTierLabelsAreUniquePerProduct(t *testing.T) {
 // A mixed batch: every row-level failure kind interleaved with creates,
 // in-batch duplicate SKUs, updates of preloaded rows, and accent-variant
 // categories. Rejected rows stage nothing (no category, product, tier, or
-// price leaks), successful rows land exactly as the per-row writer would
-// have written them, and a category the preload missed is reused rather
+// price leaks), successful rows land in order, and a category the preload missed is reused rather
 // than duplicated.
 func TestBatchApplyRowsMixedValidAndInvalidRows(t *testing.T) {
 	s := newWriteSetup(t)
 	ctx := s.client.Context()
 	strptr := func(v string) *string { return &v }
 
-	bazar, err := s.writes.EnsureCategory(ctx, "Bazar")
-	if err != nil {
-		t.Fatal(err)
+	category := func(name string) models.Category {
+		t.Helper()
+		c, err := s.writes.SaveCategory(ctx, models.Category{}, name, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
 	}
-	taller, err := s.writes.EnsureCategory(ctx, "Taller")
-	if err != nil {
-		t.Fatal(err)
+	bazar, taller := category("Bazar"), category("Taller")
+	seed := func(category *string, sku, name, label string, units, price int64) {
+		t.Helper()
+		if _, errs := s.apply(t, catalogwrite.Row{
+			Category: category, Patch: catalogwrite.ProductPatch{SKU: sku, Name: name},
+			Tier: catalogwrite.TierInput{Label: label, UnitsPerPack: units, MinPacks: 1}, PriceCents: cents(price),
+		}); len(errs) > 0 {
+			t.Fatal(errs)
+		}
 	}
-	exist, err := s.writes.UpsertProduct(ctx, catalogwrite.ProductPatch{
-		SKU: "EXIST-1", Name: "Existente", CategoryID: &bazar.ID,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	existTier, err := s.writes.UpsertTier(ctx, exist, catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.writes.SetPrice(ctx, s.list.ID, existTier.ID, cents(500)); err != nil {
-		t.Fatal(err)
-	}
-	existCaja, err := s.writes.UpsertTier(ctx, exist, catalogwrite.TierInput{Label: "Caja x12", UnitsPerPack: 12, MinPacks: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.writes.SetPrice(ctx, s.list.ID, existCaja.ID, cents(1200)); err != nil {
-		t.Fatal(err)
-	}
-	other, err := s.writes.UpsertProduct(ctx, catalogwrite.ProductPatch{SKU: "OTHER-1", Name: "Otra"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	otherTier, err := s.writes.UpsertTier(ctx, other, catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 2, MinPacks: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.writes.SetPrice(ctx, s.list.ID, otherTier.ID, cents(900)); err != nil {
-		t.Fatal(err)
-	}
+	seed(strptr("Bazar"), "EXIST-1", "Existente", "Unidad", 1, 500)
+	seed(nil, "EXIST-1", "Existente", "Caja x12", 12, 1200)
+	seed(nil, "OTHER-1", "Otra", "Unidad", 2, 900)
+	exist, other := s.product(t, "EXIST-1"), s.product(t, "OTHER-1")
+	existTiers := s.tiers(t, exist.ID)
+	existTier, existCaja, otherTier := existTiers[0], existTiers[1], s.tiers(t, other.ID)[0]
 
 	badStock := models.StockStatus("broken")
 	// "Taller" is deliberately missing from the preload list: the batch
@@ -446,5 +423,97 @@ func TestBatchApplyRowsMixedValidAndInvalidRows(t *testing.T) {
 	}
 	if got := s.price(t, new5Tiers[0].ID); got == nil || *got != 550 {
 		t.Fatalf("NEW-5 price = %v, want 550", got)
+	}
+}
+
+// storedCatalog is every catalog row of a workspace by what it says, not by
+// its IDs, so two workspaces can be compared.
+func (s writeSetup) storedCatalog(t *testing.T) []string {
+	t.Helper()
+	type line struct{ Line string }
+	rows, err := db.Select[line](s.client.Context(), `
+		SELECT 'category ' || slug || '|' || name AS line FROM categories WHERE workspace_id = ?1
+		UNION ALL
+		SELECT 'product ' || p.sku || '|' || p.name || '|' || coalesce(p.description, '-') || '|' || coalesce(c.slug, '-')
+			|| '|' || p.stock_status || '|' || p.active
+		FROM products p LEFT JOIN categories c ON c.id = p.category_id WHERE p.workspace_id = ?1
+		UNION ALL
+		SELECT 'tier ' || p.sku || '|' || t.sort_order || '|' || t.label || '|' || t.units_per_pack || '|' || t.min_packs
+			|| '|' || coalesce(i.unit_price_cents, '-')
+		FROM packaging_tiers t JOIN products p ON p.id = t.product_id
+		LEFT JOIN price_list_items i ON i.packaging_tier_id = t.id WHERE t.workspace_id = ?1
+		ORDER BY line`, s.workspace.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := make([]string, len(rows))
+	for i, row := range rows {
+		lines[i] = row.Line
+	}
+	return lines
+}
+
+// A row only the database can refuse sends the whole batch through one row
+// at a time. That must cost nothing but the refused row: the catalog and the
+// other rows' errors come out as if it had never been in the file.
+func TestBatchStoresTheSameCatalogRowByRow(t *testing.T) {
+	strptr := func(v string) *string { return &v }
+	low, off := models.LowStock, false
+	unit := catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}
+	box := catalogwrite.TierInput{Label: "Caja", UnitsPerPack: 12, MinPacks: 2}
+	row := func(category *string, sku, name string, tier catalogwrite.TierInput, price *int64) catalogwrite.Row {
+		return catalogwrite.Row{
+			Category: category, Patch: catalogwrite.ProductPatch{SKU: sku, Name: name}, Tier: tier, PriceCents: price,
+		}
+	}
+	detailed := row(strptr("Bazar"), "A", "Taza azul", unit, cents(150))
+	detailed.Patch.Description, detailed.Patch.StockStatus, detailed.Patch.Active = strptr("Loza"), &low, &off
+	first := []catalogwrite.Row{
+		row(strptr("Bazar"), "A", "Taza", unit, cents(100)),
+		row(nil, "B", "Plato", unit, nil),
+	}
+	second := []catalogwrite.Row{
+		row(strptr("Cocina"), "BAD", "Mala", catalogwrite.TierInput{Label: "Rota"}, nil),
+		detailed,
+		row(nil, "A", "", box, cents(1500)),
+		row(strptr("Lámpara LED"), "C", "Lámpara", unit, cents(300)),
+		row(strptr("Lampara LED"), "D", "Lámpara chica", unit, cents(-1)),
+		row(nil, "C", "Lámpara 9W", catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 3}, cents(350)),
+		row(strptr("Cocina"), "B", "Plato", unit, cents(80)),
+	}
+	refused := row(strptr("Solo de la fila rechazada"), "REFUSED", "Rechazada", unit, cents(1))
+
+	together, apart := newWriteSetup(t), newWriteSetup(t)
+	if _, err := db.Exec(apart.client.Context(), `CREATE TRIGGER refuse BEFORE INSERT ON products
+		WHEN NEW.sku = 'REFUSED' BEGIN SELECT RAISE(ABORT, 'refused by the database'); END`); err != nil {
+		t.Fatal(err)
+	}
+	together.apply(t, first...)
+	apart.apply(t, first...)
+
+	applied, errs := together.apply(t, second...)
+	appliedApart, errsApart := apart.apply(t, slices.Concat(second[:3], []catalogwrite.Row{refused}, second[3:])...)
+	if applied != 5 || appliedApart != applied {
+		t.Fatalf("applied = %d together and %d apart, want 5 both times", applied, appliedApart)
+	}
+	if len(errs) != 2 || len(errsApart) != 3 {
+		t.Fatalf("errors = %+v together, %+v apart, want 2 and 3", errs, errsApart)
+	}
+	if errsApart[1].Index != 3 || errsApart[1].SKU != "REFUSED" || !strings.Contains(errsApart[1].Error(), "refused by the database") {
+		t.Fatalf("refused row error = %+v", errsApart[1])
+	}
+	for i, at := range []int{0, 2} {
+		got := errsApart[at]
+		if got.SKU != errs[i].SKU || got.Error() != errs[i].Error() || got.Index != errs[i].Index+i {
+			t.Errorf("error apart = %+v, want %+v moved down %d rows", got, errs[i], i)
+		}
+	}
+
+	want, got := together.storedCatalog(t), apart.storedCatalog(t)
+	if len(want) != 3+3+4 {
+		t.Fatalf("stored catalog = %q, want 3 categories, 3 products and 4 tiers", want)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("row by row stored\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }

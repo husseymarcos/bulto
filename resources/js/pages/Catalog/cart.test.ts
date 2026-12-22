@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildTierIndex, cents, deriveCart, packCents } from './cart';
+import { buildTierIndex, cents, deriveCart, openCart, packCents, saveCart } from './cart';
 
 type Tier = {
     id: number;
@@ -170,5 +170,59 @@ describe('deriveCart', () => {
         for (const line of derived.lines) {
             expect(line.packCents).toBe(packCents(line.tier));
         }
+    });
+});
+
+describe('cart lifecycle on a share link', () => {
+    function tab(entries: Record<string, string> = {}) {
+        const items = new Map(Object.entries(entries));
+        const storage = {
+            getItem: (key: string) => items.get(key) ?? null,
+            setItem: (key: string, value: string) => void items.set(key, value),
+            removeItem: (key: string) => void items.delete(key),
+        };
+        return { items, storage: () => storage };
+    }
+    const catalog = [product(1, [tier(10), tier(11)])];
+
+    it('survives a reload that asks for the PIN', () => {
+        const { items, storage } = tab({ 'bulto.cart.abc': '{"10":3}' });
+
+        const locked = openCart(null, 'abc', null, storage);
+        saveCart(locked, 'abc', storage);
+        expect(locked).toBeNull();
+        expect(items.get('bulto.cart.abc')).toBe('{"10":3}');
+
+        const unlocked = openCart(locked, 'abc', catalog, storage);
+        saveCart(unlocked, 'abc', storage);
+        expect(unlocked).toEqual({ 10: 3 });
+        expect(items.get('bulto.cart.abc')).toBe('{"10":3}');
+    });
+
+    it('keeps the open cart when the catalog refreshes', () => {
+        const { storage } = tab({ 'bulto.cart.abc': '{"10":3}' });
+        const open = { 11: 1 };
+        expect(openCart(open, 'abc', catalog, storage)).toBe(open);
+    });
+
+    it('drops tiers the link no longer offers and damaged entries', () => {
+        expect(openCart(null, 'abc', catalog, tab({ 'bulto.cart.abc': '{"10":2,"99":4,"11":"x"}' }).storage)).toEqual({
+            10: 2,
+        });
+        expect(openCart(null, 'abc', catalog, tab({ 'bulto.cart.abc': 'not json' }).storage)).toEqual({});
+    });
+
+    it('works in memory when the WebView blocks storage', () => {
+        const blocked = () => {
+            throw new Error('SecurityError');
+        };
+        expect(openCart(null, 'abc', catalog, blocked)).toEqual({});
+        expect(() => saveCart({ 10: 1 }, 'abc', blocked)).not.toThrow();
+    });
+
+    it('forgets the stored cart once it is empty', () => {
+        const { items, storage } = tab({ 'bulto.cart.abc': '{"10":3}' });
+        saveCart({}, 'abc', storage);
+        expect(items.size).toBe(0);
     });
 });

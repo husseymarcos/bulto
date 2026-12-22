@@ -1,4 +1,4 @@
-package catalog
+package spreadsheet
 
 import (
 	"fmt"
@@ -29,39 +29,39 @@ func buildBenchCSV(rows int, quoteEvery int) []byte {
 	return []byte(b.String())
 }
 
-func BenchmarkParseImportCSVQuotedAll(b *testing.B) {
+func BenchmarkCSVQuotedAll(b *testing.B) {
 	data := buildBenchCSV(50_000, 1)
 	b.SetBytes(int64(len(data)))
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		rows, errs, err := ParseImportCSV(data)
+		rows, errs, err := parseCSV(data)
 		if err != nil || len(errs) != 0 || len(rows) != 50_000 {
 			b.Fatalf("rows=%d errs=%d err=%v", len(rows), len(errs), err)
 		}
 	}
 }
 
-func BenchmarkParseImportCSVQuotedSparse(b *testing.B) {
+func BenchmarkCSVQuotedSparse(b *testing.B) {
 	data := buildBenchCSV(50_000, 100)
 	b.SetBytes(int64(len(data)))
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		rows, errs, err := ParseImportCSV(data)
+		rows, errs, err := parseCSV(data)
 		if err != nil || len(errs) != 0 || len(rows) != 50_000 {
 			b.Fatalf("rows=%d errs=%d err=%v", len(rows), len(errs), err)
 		}
 	}
 }
 
-func BenchmarkParseImportCSVUnquoted(b *testing.B) {
+func BenchmarkCSVUnquoted(b *testing.B) {
 	data := buildBenchCSV(50_000, 0)
 	b.SetBytes(int64(len(data)))
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		rows, errs, err := ParseImportCSV(data)
+		rows, errs, err := parseCSV(data)
 		if err != nil || len(errs) != 0 || len(rows) != 50_000 {
 			b.Fatalf("rows=%d errs=%d err=%v", len(rows), len(errs), err)
 		}

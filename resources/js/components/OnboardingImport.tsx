@@ -2,7 +2,6 @@ import { Link, useForm, usePoll } from '@inertiajs/react';
 import { ArrowRight, Check, Download, LoaderCircle, Upload } from 'lucide-react';
 import { OnboardingActions } from './OnboardingLayout';
 import { Button, buttonClass } from './ui';
-import { importErrorText } from '../lib/importErrors';
 
 export type WizardImport = {
     id: number;
@@ -58,7 +57,7 @@ export function OnboardingImport({ latest }: { latest: WizardImport | null }) {
                 )}
                 {form.errors.file && (
                     <p className="text-sm text-red-400" role="alert">
-                        {importErrorText(form.errors.file)}
+                        {form.errors.file}
                     </p>
                 )}
                 <div className="text-xs leading-relaxed text-neutral-500">
@@ -129,7 +128,7 @@ function Outcome({ latest, working }: { latest: WizardImport; working: boolean }
                         {errors.slice(0, shownErrors).map((error, index) => (
                             <li key={index}>
                                 {error.row > 0 && `Fila ${error.row}: `}
-                                {importErrorText(error.message)}
+                                {error.message}
                             </li>
                         ))}
                     </ul>

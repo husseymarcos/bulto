@@ -2,9 +2,6 @@ package feature_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"math/rand/v2"
 	"testing"
@@ -25,9 +22,7 @@ type rollupBenchFixture struct {
 	admin     models.WorkspaceMember
 	rep       models.WorkspaceMember
 	allLinks  []models.CatalogLink
-	allIDs    []int64
 	repLinks  []models.CatalogLink
-	repIDs    []int64
 	now       time.Time
 	rng30d    intent.Range
 }
@@ -54,9 +49,7 @@ func seedRollupBenchFixture(tb testing.TB, eventsIn30d, quotesIn30d int) rollupB
 	}
 
 	allLinks := make([]models.CatalogLink, 0, 25)
-	allIDs := make([]int64, 0, 25)
 	repLinks := make([]models.CatalogLink, 0, 5)
-	repIDs := make([]int64, 0, 5)
 	for rIdx, rep := range reps {
 		for lIdx := range 5 {
 			link := client.Create(factories.CatalogLink.Recycle(workspace).Recycle(priceList), func(l *models.CatalogLink) {
@@ -66,10 +59,8 @@ func seedRollupBenchFixture(tb testing.TB, eventsIn30d, quotesIn30d int) rollupB
 				l.Title = fmt.Sprintf("Catalog Link %d-%d", rIdx, lIdx)
 			})
 			allLinks = append(allLinks, link)
-			allIDs = append(allIDs, link.ID)
 			if rIdx == 0 {
 				repLinks = append(repLinks, link)
-				repIDs = append(repIDs, link.ID)
 			}
 		}
 	}
@@ -236,143 +227,55 @@ func seedRollupBenchFixture(tb testing.TB, eventsIn30d, quotesIn30d int) rollupB
 		admin:     admin,
 		rep:       reps[0],
 		allLinks:  allLinks,
-		allIDs:    allIDs,
 		repLinks:  repLinks,
-		repIDs:    repIDs,
 		now:       now,
 		rng30d:    rng30d,
 	}
 }
 
-func digestJSON(tb testing.TB, v any) string {
-	tb.Helper()
-	raw, err := json.Marshal(v)
-	if err != nil {
-		tb.Fatal(err)
-	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:])
-}
-
 func BenchmarkAnalyticsAndDashboard80kEvents10kQuotes(b *testing.B) {
 	f := seedRollupBenchFixture(b, 80_000, 10_000)
 
-	adminMetrics := intent.NewMetrics(f.workspace.ID, f.allIDs, visibleQuotes(f.admin))
-	repMetrics := intent.NewMetrics(f.workspace.ID, f.repIDs, visibleQuotes(f.rep))
-	singleMetrics := intent.NewMetrics(f.workspace.ID, []int64{f.allIDs[0]}, visibleQuotes(f.admin))
+	adminMetrics := intent.NewMetrics(f.admin, f.allLinks)
+	repMetrics := intent.NewMetrics(f.rep, f.repLinks)
+	singleMetrics := intent.NewMetrics(f.admin, f.allLinks[:1])
 
-	// Warm up once, verify exact parity with raw scans, and log report digests.
-	adminReport, err := adminMetrics.Analytics(f.ctx, f.rng30d, f.allLinks, true)
-	if err != nil {
-		b.Fatal(err)
-	}
-	adminRaw, err := adminMetrics.WithRawScan().Analytics(f.ctx, f.rng30d, f.allLinks, true)
-	if err != nil {
-		b.Fatal(err)
-	}
-	if digestJSON(b, adminReport) != digestJSON(b, adminRaw) {
-		b.Fatalf("adminAnalytics digest mismatch: rollup=%s raw=%s", digestJSON(b, adminReport), digestJSON(b, adminRaw))
-	}
-
-	repReport, err := repMetrics.Analytics(f.ctx, f.rng30d, f.repLinks, false)
-	if err != nil {
-		b.Fatal(err)
-	}
-	repRaw, err := repMetrics.WithRawScan().Analytics(f.ctx, f.rng30d, f.repLinks, false)
-	if err != nil {
-		b.Fatal(err)
-	}
-	if digestJSON(b, repReport) != digestJSON(b, repRaw) {
-		b.Fatalf("repAnalytics digest mismatch: rollup=%s raw=%s", digestJSON(b, repReport), digestJSON(b, repRaw))
-	}
-
-	singleReport, err := singleMetrics.Analytics(f.ctx, f.rng30d, f.allLinks[:1], true)
-	if err != nil {
-		b.Fatal(err)
-	}
-	singleRaw, err := singleMetrics.WithRawScan().Analytics(f.ctx, f.rng30d, f.allLinks[:1], true)
-	if err != nil {
-		b.Fatal(err)
-	}
-	if digestJSON(b, singleReport) != digestJSON(b, singleRaw) {
-		b.Fatalf("singleAnalytics digest mismatch: rollup=%s raw=%s", digestJSON(b, singleReport), digestJSON(b, singleRaw))
-	}
-
-	adminDash, err := adminMetrics.Dashboard(f.ctx, f.now, models.ARS, f.allLinks)
-	if err != nil {
-		b.Fatal(err)
-	}
-	adminDashRaw, err := adminMetrics.WithRawScan().Dashboard(f.ctx, f.now, models.ARS, f.allLinks)
-	if err != nil {
-		b.Fatal(err)
-	}
-	if digestJSON(b, adminDash) != digestJSON(b, adminDashRaw) {
-		b.Fatalf("adminDash digest mismatch: rollup=%s raw=%s", digestJSON(b, adminDash), digestJSON(b, adminDashRaw))
-	}
-
-	repDash, err := repMetrics.Dashboard(f.ctx, f.now, models.ARS, f.repLinks)
-	if err != nil {
-		b.Fatal(err)
-	}
-	repDashRaw, err := repMetrics.WithRawScan().Dashboard(f.ctx, f.now, models.ARS, f.repLinks)
-	if err != nil {
-		b.Fatal(err)
-	}
-	if digestJSON(b, repDash) != digestJSON(b, repDashRaw) {
-		b.Fatalf("repDash digest mismatch: rollup=%s raw=%s", digestJSON(b, repDash), digestJSON(b, repDashRaw))
-	}
-
-	b.Logf("digests verified identical to raw scan: adminAnalytics=%s repAnalytics=%s singleAnalytics=%s adminDash=%s repDash=%s",
-		digestJSON(b, adminReport), digestJSON(b, repReport), digestJSON(b, singleReport),
-		digestJSON(b, adminDash), digestJSON(b, repDash))
+	// Benchmark only reads that are right at this size.
+	assertMatchesOracle(b, f.ctx, "admin", f.admin, f.allLinks, f.rng30d, f.now)
+	assertMatchesOracle(b, f.ctx, "rep", f.rep, f.repLinks, f.rng30d, f.now)
+	assertMatchesOracle(b, f.ctx, "single link", f.admin, f.allLinks[:1], f.rng30d, f.now)
 
 	b.Run("AnalyticsAdmin30d", func(b *testing.B) {
 		for b.Loop() {
-			if _, err := adminMetrics.Analytics(f.ctx, f.rng30d, f.allLinks, true); err != nil {
+			if _, err := adminMetrics.Analytics(f.ctx, f.rng30d); err != nil {
 				b.Fatal(err)
 			}
 		}
 	})
 	b.Run("AnalyticsRep30d", func(b *testing.B) {
 		for b.Loop() {
-			if _, err := repMetrics.Analytics(f.ctx, f.rng30d, f.repLinks, false); err != nil {
+			if _, err := repMetrics.Analytics(f.ctx, f.rng30d); err != nil {
 				b.Fatal(err)
 			}
 		}
 	})
 	b.Run("AnalyticsSingleLink30d", func(b *testing.B) {
 		for b.Loop() {
-			if _, err := singleMetrics.Analytics(f.ctx, f.rng30d, f.allLinks[:1], true); err != nil {
+			if _, err := singleMetrics.Analytics(f.ctx, f.rng30d); err != nil {
 				b.Fatal(err)
 			}
 		}
 	})
 	b.Run("DashboardAdmin", func(b *testing.B) {
 		for b.Loop() {
-			if _, err := adminMetrics.Dashboard(f.ctx, f.now, models.ARS, f.allLinks); err != nil {
+			if _, err := adminMetrics.Dashboard(f.ctx, f.now, models.ARS); err != nil {
 				b.Fatal(err)
 			}
 		}
 	})
 	b.Run("DashboardRep", func(b *testing.B) {
 		for b.Loop() {
-			if _, err := repMetrics.Dashboard(f.ctx, f.now, models.ARS, f.repLinks); err != nil {
-				b.Fatal(err)
-			}
-		}
-	})
-	b.Run("AnalyticsAdmin30dRaw", func(b *testing.B) {
-		m := adminMetrics.WithRawScan()
-		for b.Loop() {
-			if _, err := m.Analytics(f.ctx, f.rng30d, f.allLinks, true); err != nil {
-				b.Fatal(err)
-			}
-		}
-	})
-	b.Run("DashboardAdminRaw", func(b *testing.B) {
-		m := adminMetrics.WithRawScan()
-		for b.Loop() {
-			if _, err := m.Dashboard(f.ctx, f.now, models.ARS, f.allLinks); err != nil {
+			if _, err := repMetrics.Dashboard(f.ctx, f.now, models.ARS); err != nil {
 				b.Fatal(err)
 			}
 		}

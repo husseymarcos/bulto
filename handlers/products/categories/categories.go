@@ -5,7 +5,6 @@ import (
 
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
-	"go.laravel.com/model"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -111,17 +110,11 @@ func Destroy(r *web.Request) *web.Response {
 		if err != nil {
 			return err
 		}
-		inUse, err := admin.Scoped[models.Product](access).WhereEq("category_id", category.ID).Exists(r)
-		if err != nil {
-			return err
-		}
-		if inUse {
+		err = catalogwrite.New(workspace.ID).DeleteCategory(r, category)
+		if errors.Is(err, catalogwrite.ErrCategoryInUse) {
 			return httperr.Invalid("delete", "Quitá esta categoría de sus productos antes de eliminarla.")
 		}
-		if err := model.Delete(r, &category); err != nil {
-			return err
-		}
-		return models.BumpCatalogVersion(r, workspace.ID)
+		return err
 	})
 	if err != nil {
 		return web.Fail(err)

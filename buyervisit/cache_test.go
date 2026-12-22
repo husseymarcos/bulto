@@ -84,8 +84,8 @@ func TestPageCacheHitsAndVersionInvalidation(t *testing.T) {
 		t.Fatalf("categories JSON mismatch:\ngot:  %s\nwant: %s", got1.CategoriesJSON, wantCategories)
 	}
 
-	// Mutate DB row directly WITHOUT bumping catalog_version: cache must still
-	// return the cached bytes (proving a real cache hit).
+	// A visit that resolved its workspace before a write still holds the old
+	// version, so it gets the cached bytes (proving a real cache hit).
 	if err := model.Update(ctx, &prod, db.Values{"name": "Producto Modificado"}); err != nil {
 		t.Fatal(err)
 	}
@@ -97,16 +97,13 @@ func TestPageCacheHitsAndVersionInvalidation(t *testing.T) {
 		t.Fatalf("expected cache hit with original bytes, got %s", got2.ProductsJSON)
 	}
 
-	// Bump catalog_version and reload workspace: cache must miss and serve the new name.
-	if err := models.BumpCatalogVersion(ctx, ws.ID); err != nil {
-		t.Fatal(err)
-	}
+	// The write moved the version, so the next visit misses and sees the new name.
 	wsUpdated, err := model.Find[models.Workspace](ctx, ws.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if wsUpdated.CatalogVersion != ws.CatalogVersion+1 {
-		t.Fatalf("CatalogVersion = %d, want %d", wsUpdated.CatalogVersion, ws.CatalogVersion+1)
+	if wsUpdated.CatalogVersion <= ws.CatalogVersion {
+		t.Fatalf("CatalogVersion = %d, want it past %d", wsUpdated.CatalogVersion, ws.CatalogVersion)
 	}
 	visitUpdated := buyervisit.New(link, wsUpdated, list, intent.Buyer{SessionHash: "b1", Unlocked: true})
 	got3, err := cache.Page(ctx, visitUpdated)

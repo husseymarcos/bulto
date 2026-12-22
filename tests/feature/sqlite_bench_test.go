@@ -105,13 +105,11 @@ func BenchmarkSQLiteAnalyticsRollups(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	metrics := intent.NewMetrics(ws.ID, linkIDs, func() *model.Builder[models.QuoteRequest] {
-		return model.Query[models.QuoteRequest]().WhereEq("workspace_id", ws.ID)
-	})
+	metrics := intent.NewMetrics(models.WorkspaceMember{WorkspaceID: ws.ID, Role: models.RoleAdmin}, links)
 
 	b.ResetTimer()
 	for b.Loop() {
-		if _, err := metrics.Analytics(ctx, rng, links, true); err != nil {
+		if _, err := metrics.Analytics(ctx, rng); err != nil {
 			b.Fatal(err)
 		}
 	}

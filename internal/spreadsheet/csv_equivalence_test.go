@@ -1,14 +1,14 @@
-package catalog
+package spreadsheet
 
 // Formal check: the CSV import fast path reads every file the way the
 // standard library does.
 //
-// Property: for every byte string data, ParseImportCSV(data) returns
-// the same rows, the same row errors and the same fatal error as the
-// reference pipeline: encoding/csv (FieldsPerRecord -1,
-// TrimLeadingSpace, the delimiter sniffed from the first line) followed
-// by ParseImportRows. It must hold on the serial path and on the
-// parallel path for any worker count.
+// Property: for every byte string data, parseCSV(data) returns the same
+// rows, the same row errors and the same fatal error as the reference
+// pipeline: encoding/csv (FieldsPerRecord -1, TrimLeadingSpace, the
+// delimiter sniffed from the first line), its records numbered with the
+// blank lines between them, fed to a table. It must hold on the serial
+// path and on the parallel path for any worker count.
 //
 // Two checks share one oracle (referenceImportCSV) and one comparison
 // (diffImport):
@@ -28,6 +28,7 @@ import (
 	"bytes"
 	"encoding/csv"
 	"fmt"
+	"io"
 	"os"
 	"runtime"
 	"strconv"
@@ -37,9 +38,9 @@ import (
 
 // referenceImportCSV is the oracle: the import pipeline with no fast
 // path at all. The BOM trim and the delimiter sniff repeat the rule in
-// ParseImportCSV and ReadCSVRows (count ';' against ',' in the first
-// line); everything else is encoding/csv and ParseImportRows.
-func referenceImportCSV(data []byte) ([]ImportRow, []RowError, error) {
+// parseCSV (count ';' against ',' in the first line); everything else is
+// encoding/csv and the table every format shares.
+func referenceImportCSV(data []byte) ([]Row, []RowError, error) {
 	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
 	delim := ','
 	if first, _, _ := bytes.Cut(data, []byte("\n")); bytes.Count(first, []byte(";")) > bytes.Count(first, []byte(",")) {
@@ -49,17 +50,42 @@ func referenceImportCSV(data []byte) ([]ImportRow, []RowError, error) {
 	reader.FieldsPerRecord = -1
 	reader.TrimLeadingSpace = true
 	reader.Comma = delim
-	records, err := reader.ReadAll()
-	if err != nil {
-		return nil, nil, err
+	var (
+		records [][]string
+		numbers []int64
+		number  int64
+		offset  int64
+	)
+	for {
+		record, err := reader.Read()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, nil, csvError(err)
+		}
+		// The record starts on startLine, and the lines after the last
+		// record up to there were blank.
+		startLine, _ := reader.FieldPos(0)
+		nextLine := 1 + bytes.Count(data[:offset], []byte("\n"))
+		number += 1 + int64(startLine-nextLine)
+		offset = reader.InputOffset()
+		records, numbers = append(records, record), append(numbers, number)
 	}
-	if len(records) == 0 {
-		return nil, nil, fmt.Errorf("the file is empty")
+	rows := newTable(0)
+	for i, record := range records {
+		var cells []cell
+		for _, text := range record {
+			cells = append(cells, cell{text: text})
+		}
+		if err := rows.feed(numbers[i], cells); err != nil {
+			return nil, nil, err
+		}
 	}
-	return ParseImportRows(records)
+	return rows.finish()
 }
 
-// csvImportMode is one way ParseImportCSV can run: serial, or split
+// csvImportMode is one way parseCSV can run: serial, or split
 // into parallel line ranges at a worker count.
 type csvImportMode struct {
 	name    string
@@ -73,7 +99,7 @@ var csvImportModes = []csvImportMode{
 	{"parallel-4", 4},
 }
 
-// withCSVImportMode runs fn with ParseImportCSV forced into mode. It
+// withCSVImportMode runs fn with parseCSV forced into mode. It
 // changes package and runtime globals, so no test that calls it may run
 // in parallel.
 func withCSVImportMode(mode csvImportMode, fn func()) {
@@ -96,10 +122,10 @@ func withCSVImportMode(mode csvImportMode, fn func()) {
 	fn()
 }
 
-// diffImport compares one ParseImportCSV result with the oracle's and
+// diffImport compares one parseCSV result with the oracle's and
 // describes the first difference in the importer's words, or returns ""
 // when they agree.
-func diffImport(gotRows []ImportRow, gotErrs []RowError, gotErr error, wantRows []ImportRow, wantErrs []RowError, wantErr error) string {
+func diffImport(gotRows []Row, gotErrs []RowError, gotErr error, wantRows []Row, wantErrs []RowError, wantErr error) string {
 	switch {
 	case (gotErr == nil) != (wantErr == nil):
 		return fmt.Sprintf("fatal error: fast path %v, stdlib %v", gotErr, wantErr)
@@ -113,7 +139,7 @@ func diffImport(gotRows []ImportRow, gotErrs []RowError, gotErr error, wantRows 
 		if i >= len(wantRows) {
 			return fmt.Sprintf("fast path imports extra row %s", describeRow(gotRows[i]))
 		}
-		if g, w := gotRows[i], wantRows[i]; !sameImportRow(g, w) {
+		if g, w := gotRows[i], wantRows[i]; !sameRow(g, w) {
 			return fmt.Sprintf("imported row %d: fast path %s, stdlib %s", i, describeRow(g), describeRow(w))
 		}
 	}
@@ -131,7 +157,7 @@ func diffImport(gotRows []ImportRow, gotErrs []RowError, gotErr error, wantRows 
 	return ""
 }
 
-func sameImportRow(g, w ImportRow) bool {
+func sameRow(g, w Row) bool {
 	return g.Row == w.Row && g.SKU == w.SKU && g.Name == w.Name && g.TierLabel == w.TierLabel &&
 		g.UnitsPerPack == w.UnitsPerPack && g.MinPacks == w.MinPacks &&
 		equalStrPtr(g.Description, w.Description) && equalStrPtr(g.Category, w.Category) &&
@@ -139,7 +165,7 @@ func sameImportRow(g, w ImportRow) bool {
 		equalInt64Ptr(g.PriceCents, w.PriceCents)
 }
 
-func describeRow(r ImportRow) string {
+func describeRow(r Row) string {
 	s := fmt.Sprintf("{row %d sku %q name %q tier %q units %d min %d", r.Row, r.SKU, r.Name, r.TierLabel, r.UnitsPerPack, r.MinPacks)
 	if r.Description != nil {
 		s += fmt.Sprintf(" description %q", *r.Description)
@@ -159,12 +185,12 @@ func describeRow(r ImportRow) string {
 	return s + "}"
 }
 
-// checkCSVImport runs ParseImportCSV on data in the current mode and
+// checkCSVImport runs parseCSV on data in the current mode and
 // compares it with the oracle.
-func checkCSVImport(data []byte, wantRows []ImportRow, wantErrs []RowError, wantErr error) string {
-	// ParseImportCSV keeps references into data; give it its own copy.
+func checkCSVImport(data []byte, wantRows []Row, wantErrs []RowError, wantErr error) string {
+	// parseCSV keeps references into data; give it its own copy.
 	own := append([]byte(nil), data...)
-	gotRows, gotErrs, gotErr := ParseImportCSV(own)
+	gotRows, gotErrs, gotErr := parseCSV(own)
 	return diffImport(gotRows, gotErrs, gotErr, wantRows, wantErrs, wantErr)
 }
 
@@ -211,7 +237,7 @@ func TestImportCSVMatchesStdlibBounded(t *testing.T) {
 	// mode switch (a GOMAXPROCS change) happens once per batch.
 	const batchSize = 1 << 14
 	type want struct {
-		rows []ImportRow
+		rows []Row
 		errs []RowError
 		err  error
 	}
@@ -263,7 +289,7 @@ func TestImportCSVMatchesStdlibBounded(t *testing.T) {
 	flush()
 	t.Logf("checked %d inputs (bodies up to %d symbols over %d headers) in %d modes", total, maxLen, len(csvEquivHeaders), len(csvImportModes))
 	if failures > 0 {
-		t.Fatalf("ParseImportCSV disagrees with encoding/csv + ParseImportRows on %d input/mode pairs; first %d:\n%s",
+		t.Fatalf("parseCSV disagrees with encoding/csv on %d input/mode pairs; first %d:\n%s",
 			failures, len(examples), strings.Join(examples, "\n"))
 	}
 }
@@ -296,4 +322,25 @@ func FuzzImportCSVMatchesStdlib(f *testing.F) {
 			}
 		}
 	})
+}
+
+func equalStrPtr(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func equalBoolPtr(a, b *bool) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func equalInt64Ptr(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }

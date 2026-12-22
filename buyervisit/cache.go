@@ -5,8 +5,12 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
+	"runtime/debug"
 	"sync"
 	"time"
+
+	"go.laravel.com/db"
 
 	"app/models"
 )
@@ -21,6 +25,9 @@ const (
 	// DefaultCacheTTL bounds how long an entry may be served even if an
 	// out-of-band write bypassed workspace catalog_version bumps.
 	DefaultCacheTTL = 5 * time.Minute
+
+	// pageLoadTimeout bounds a shared load, which no visitor's request does.
+	pageLoadTimeout = 30 * time.Second
 )
 
 // CachedPage is the pre-encoded catalog payload for one visit. When
@@ -77,6 +84,7 @@ type PageCache struct {
 	maxBytes   int
 	ttl        time.Duration
 	now        func() time.Time
+	loadPage   func(context.Context, Visit) (cachedPayload, error)
 
 	bytes    int
 	lru      *list.List
@@ -101,6 +109,7 @@ func NewPageCache(maxEntries, maxBytes int, ttl time.Duration) *PageCache {
 		maxBytes:   maxBytes,
 		ttl:        ttl,
 		now:        time.Now,
+		loadPage:   loadEncodedPage,
 		lru:        list.New(),
 		items:      make(map[pageCacheKey]*list.Element),
 		inflight:   make(map[pageCacheKey]*pageFlight),
@@ -138,49 +147,46 @@ func (c *PageCache) Page(ctx context.Context, v Visit) (CachedPage, error) {
 	}
 	if flight, ok := c.inflight[key]; ok {
 		c.mu.Unlock()
-		select {
-		case <-flight.done:
-			if flight.err != nil {
-				return CachedPage{}, flight.err
-			}
-			return flight.payload.toCachedPage(), nil
-		case <-ctx.Done():
-			return CachedPage{}, ctx.Err()
-		}
+		return flight.wait(ctx)
 	}
 	flight := &pageFlight{done: make(chan struct{})}
 	c.inflight[key] = flight
 	c.mu.Unlock()
 
-	var payload cachedPayload
-	var err error
-	finished := false
-	defer func() {
-		if !finished {
-			c.mu.Lock()
-			delete(c.inflight, key)
-			close(flight.done)
-			c.mu.Unlock()
+	// The load belongs to every visitor waiting on it, so it keeps running
+	// when the one who started it leaves.
+	go c.load(db.Concurrent(context.WithoutCancel(ctx)), key, v, flight)
+	return flight.wait(ctx)
+}
+
+func (f *pageFlight) wait(ctx context.Context) (CachedPage, error) {
+	select {
+	case <-f.done:
+		if f.err != nil {
+			return CachedPage{}, f.err
 		}
+		return f.payload.toCachedPage(), nil
+	case <-ctx.Done():
+		return CachedPage{}, context.Cause(ctx)
+	}
+}
+
+func (c *PageCache) load(ctx context.Context, key pageCacheKey, v Visit, flight *pageFlight) {
+	ctx, cancel := context.WithTimeout(ctx, pageLoadTimeout)
+	defer cancel()
+	defer func() {
+		if p := recover(); p != nil {
+			flight.err = fmt.Errorf("buyervisit: loading catalog page panicked: %v\n%s", p, debug.Stack())
+		}
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		delete(c.inflight, key)
+		if flight.err == nil {
+			c.putLocked(key, flight.payload, c.now())
+		}
+		close(flight.done)
 	}()
-
-	payload, err = loadEncodedPage(ctx, v)
-
-	c.mu.Lock()
-	delete(c.inflight, key)
-	flight.payload = payload
-	flight.err = err
-	if err == nil {
-		c.putLocked(key, payload, c.now())
-	}
-	close(flight.done)
-	finished = true
-	c.mu.Unlock()
-
-	if err != nil {
-		return CachedPage{}, err
-	}
-	return payload.toCachedPage(), nil
+	flight.payload, flight.err = c.loadPage(ctx, v)
 }
 
 // Len returns the number of entries currently stored in the cache.

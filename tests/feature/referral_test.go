@@ -1,6 +1,8 @@
 package feature_test
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"go.laravel.com/laraveltest"
@@ -42,5 +44,44 @@ func TestSignUpsAreCreditedToTheCatalogThatBroughtThem(t *testing.T) {
 	}
 	if got := signUp(client.NewBrowser(), "Directa", "c@example.com").ReferredByWorkspaceID; got != nil {
 		t.Errorf("direct sign-up credited workspace %d", *got)
+	}
+}
+
+func TestSignUpsRememberTheAppThatSentThem(t *testing.T) {
+	client := tests.New(t)
+
+	origin := func(landing, company, email string) (source, placement string) {
+		t.Helper()
+		browser := client.NewBrowser()
+		for _, path := range strings.Fields(landing) {
+			browser.Get(path).AssertOK()
+		}
+		browser.PostJSON("/register", map[string]any{
+			"name": "Ana", "company": company, "email": email,
+			"password": "secreto-largo",
+		}).AssertRedirect("/bienvenida/empresa")
+		workspace, err := model.Query[models.Workspace]().WhereEq("name", company).Sole(client.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if workspace.SignupSource != nil {
+			source = *workspace.SignupSource
+		}
+		if workspace.SignupPlacement != nil {
+			placement = *workspace.SignupPlacement
+		}
+		return source, placement
+	}
+
+	for i, test := range []struct{ landing, source, placement string }{
+		{"/?from=liquida&at=cierre /register", "liquida", "cierre"},
+		{"/?from=liquida&at=cierre /?from=instagram", "instagram", ""},
+		{"/?from=<b>x</b>&at=cierre", "", ""},
+		{"/", "", ""},
+	} {
+		source, placement := origin(test.landing, fmt.Sprintf("Empresa %d", i), fmt.Sprintf("origen%d@example.com", i))
+		if source != test.source || placement != test.placement {
+			t.Errorf("%s: origin %q/%q, want %q/%q", test.landing, source, placement, test.source, test.placement)
+		}
 	}
 }

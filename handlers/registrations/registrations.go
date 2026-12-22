@@ -68,6 +68,8 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	source, placement := referral.Origin(r)
+
 	user := models.User{Name: form.Name, Email: form.Email, Password: hashed}
 	err = db.Transaction(r, func(ctx context.Context) error {
 		if err := model.Create(ctx, &user); err != nil {
@@ -79,6 +81,8 @@ func Store(r *web.Request) *web.Response {
 			DefaultCurrency: models.ARS,
 
 			ReferredByWorkspaceID: referredBy,
+			SignupSource:          source,
+			SignupPlacement:       placement,
 		}
 		if err := model.Create(ctx, &workspace); err != nil {
 			return err

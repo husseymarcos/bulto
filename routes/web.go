@@ -27,6 +27,7 @@ import (
 	"app/handlers/onboarding/importing"
 	"app/handlers/onboarding/link"
 	"app/handlers/onboarding/product"
+	"app/handlers/partnerinvites"
 	"app/handlers/passwords"
 	passwordlinks "app/handlers/passwords/links"
 	"app/handlers/pricebook"
@@ -76,6 +77,9 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Get("/admin/ui", designsystem.Show).Name("design-system")
 		route.Post("/admin/feedback", feedback.Store).Name("feedback.store").
 			Middleware(middleware.ThrottlePerMinute(10).WithBucket("feedback-store"))
+
+		route.Get("/invitaciones/liquida", partnerinvites.Show).Name("partner-invite.show")
+		route.Delete("/invitaciones/liquida", partnerinvites.Destroy)
 
 		route.Get("/bienvenida", onboarding.Show).Name("onboarding")
 		route.Get("/bienvenida/empresa", company.Edit).Name("onboarding.company")

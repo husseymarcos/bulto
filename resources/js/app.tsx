@@ -1,5 +1,6 @@
 import '../css/app.css';
 import { createInertiaApp } from '@inertiajs/react';
+import { watchInstallPrompt } from './lib/install';
 
 void createInertiaApp({
     serverHead: true,
@@ -7,6 +8,8 @@ void createInertiaApp({
         color: 'var(--color-emerald-400)',
     },
 });
+
+if (typeof window !== 'undefined') watchInstallPrompt();
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
     window.addEventListener('load', () => {

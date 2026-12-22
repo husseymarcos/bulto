@@ -1,0 +1,39 @@
+name: CD
+
+# Separate from ci.yml so pull requests don't list a skipped Deploy check.
+on:
+    push:
+        branches: [main]
+    # Redeploy main without a new commit: Actions > CD > Run workflow.
+    workflow_dispatch:
+
+# Never cancel a run: one stopped halfway through the deploy would leave
+# Kamal's lock on bulbasaur.
+concurrency:
+    group: cd-${{ github.ref }}
+    cancel-in-progress: false
+
+permissions:
+    contents: read
+
+jobs:
+    # Merges skip this, because the pull request already ran it.
+    checks:
+        name: Checks
+        if: github.event_name == 'workflow_dispatch'
+        uses: ./.github/workflows/ci.yml
+
+    deploy:
+        name: Deploy
+        needs: checks
+        if: >-
+            !cancelled() &&
+            github.ref == 'refs/heads/main' &&
+            (github.event_name == 'push' || needs.checks.result == 'success')
+        permissions:
+            contents: read
+            packages: write
+        uses: husseymarcos/solarbeam/.github/workflows/deploy.yml@main
+        with:
+            optional-secrets: FEEDBACK_TO_EMAIL
+        secrets: inherit

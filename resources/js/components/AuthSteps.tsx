@@ -27,14 +27,19 @@ export function AuthSteps({
     action,
     submit,
     steps,
-    joining = false,
+    newPassword = false,
+    account,
+    alert,
     swap,
 }: {
     title: string;
     action: string;
     submit: string;
     steps: AuthStep[];
-    joining?: boolean;
+    newPassword?: boolean;
+    /** The account an emailed reset link belongs to. */
+    account?: string;
+    alert?: string | null;
     swap: { href: string; label: string };
 }) {
     const fields = steps.map(({ field }) => field);
@@ -44,10 +49,11 @@ export function AuthSteps({
     );
     const [motion, setMotion] = useState('');
     const [shown, setShown] = useState(false);
-    const [notice, setNotice] = useState('');
+    const [notice, setNotice] = useState(alert ?? '');
     const pushed = useRef(0);
     const refs = useRef<Partial<Record<AuthField, HTMLInputElement | null>>>({});
     const last = step === steps.length - 1;
+    const returning = fields.includes('password') && !newPassword;
 
     // Focus has to move inside the tap that caused it, or iOS closes the keyboard.
     const show = (to: number) => {
@@ -97,7 +103,7 @@ export function AuthSteps({
         if (form.processing) return;
         setNotice('');
         const field = fields[step];
-        const problem = checkAnswer(field, form.data[field], joining);
+        const problem = checkAnswer(field, form.data[field], newPassword);
         if (problem) {
             form.setError(field, problem);
             return refs.current[field]?.focus();
@@ -109,13 +115,13 @@ export function AuthSteps({
         }
         form.transform((data) => ({
             ...Object.fromEntries(fields.map((name) => [name, name === 'password' ? data[name] : data[name].trim()])),
-            ...(!joining && { remember: data.remember }),
+            ...(returning && { remember: data.remember }),
         }));
         form.post(action, {
             preserveScroll: true,
-            onSuccess: clearDraft,
+            onSuccess: () => fields.includes('password') && clearDraft(),
             onError: (errors) => {
-                if (!joining) form.setData('password', '');
+                if (returning) form.setData('password', '');
                 const rejected = fields.findIndex((name) => errors[name]);
                 if (rejected >= 0) show(rejected);
             },
@@ -144,6 +150,8 @@ export function AuthSteps({
             }
         >
             <form onSubmit={next} noValidate>
+                {/* Password managers save the new password under this account. */}
+                {account && <input type="email" autoComplete="username" value={account} readOnly hidden />}
                 {steps.map(({ field, question }, i) => {
                     const error = form.errors[field];
                     const secret = field === 'password';
@@ -152,7 +160,11 @@ export function AuthSteps({
                             <h1 className={authHeadline}>
                                 <label htmlFor={field}>{question}</label>
                             </h1>
-                            {secret && <p className="mt-1 truncate text-[15px] text-neutral-400">{form.data.email}</p>}
+                            {secret && (
+                                <p className="mt-1 truncate text-[15px] text-neutral-400">
+                                    {account ?? form.data.email}
+                                </p>
+                            )}
                             <div className="relative mt-2 sm:mt-8">
                                 <input
                                     ref={(input) => {
@@ -169,7 +181,7 @@ export function AuthSteps({
                                     {...inputs[field]}
                                     {...(secret && {
                                         type: shown ? 'text' : 'password',
-                                        autoComplete: joining ? 'new-password' : 'current-password',
+                                        autoComplete: newPassword ? 'new-password' : 'current-password',
                                     })}
                                     enterKeyHint={last ? 'go' : 'next'}
                                     aria-invalid={error ? true : undefined}
@@ -194,7 +206,7 @@ export function AuthSteps({
                                 role="status"
                                 className={`mt-1.5 min-h-6 text-[15px] ${error ? 'text-red-400' : 'text-neutral-400'}`}
                             >
-                                {error ?? (secret && joining ? '8 caracteres o más.' : '')}
+                                {error ?? (secret && newPassword ? '8 caracteres o más.' : '')}
                                 {error?.startsWith('Ya hay') && (
                                     <>
                                         {' '}
@@ -213,10 +225,13 @@ export function AuthSteps({
                 >
                     {form.processing ? 'Un momento…' : last ? submit : 'Seguir'}
                 </button>
-                <p role="status" className="mt-3 text-[15px] text-neutral-300 empty:hidden">
+                <p
+                    role="status"
+                    className={`mt-3 text-[15px] empty:hidden ${alert && notice === alert ? 'text-red-400' : 'text-neutral-300'}`}
+                >
                     {notice}
                 </p>
-                {last && !joining && (
+                {last && returning && (
                     <label className="mt-2 flex min-h-11 w-fit cursor-pointer items-center gap-3 text-[15px] text-neutral-300">
                         <input
                             type="checkbox"
@@ -226,6 +241,11 @@ export function AuthSteps({
                         />
                         Mantener la sesión iniciada
                     </label>
+                )}
+                {last && returning && (
+                    <Link href="/forgot-password" className={`w-fit ${authAction}`}>
+                        Olvidé mi contraseña
+                    </Link>
                 )}
             </form>
         </AuthLayout>

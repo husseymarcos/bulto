@@ -38,8 +38,8 @@ function ago(date: string) {
 function ClientRow({ client }: { client: Client }) {
     const label = client.name || client.phone_display;
     return (
-        <li className="flex-wrap">
-            <div className="min-w-0 flex-1 basis-40">
+        <li>
+            <div className="min-w-0 flex-1">
                 <strong>{label}</strong>
                 {client.name && client.phone_display && <small>{client.phone_display}</small>}
                 <small>
@@ -60,13 +60,13 @@ function ClientRow({ client }: { client: Client }) {
             </div>
             {client.whatsapp_url && (
                 <a
-                    className={`${buttonClass('secondary', 'sm')} max-lg:h-11! max-sm:w-full`}
+                    className={`${buttonClass('secondary', 'sm')} max-lg:h-11! max-sm:w-11! max-sm:px-0! max-sm:[&>svg]:size-5`}
                     href={client.whatsapp_url}
                     target="_blank"
                     rel="noreferrer"
                     aria-label={`Abrir WhatsApp con ${label}`}
                 >
-                    <WhatsAppIcon /> WhatsApp
+                    <WhatsAppIcon /> <span className="max-sm:hidden">WhatsApp</span>
                 </a>
             )}
         </li>

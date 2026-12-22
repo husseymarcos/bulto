@@ -226,7 +226,7 @@ export function ComparisonBars({ items, fill = 'var(--color-emerald-400)' }: { i
     const max = items.reduce((m, item) => Math.max(m, item.value), 1);
 
     return (
-        <ul className="grid gap-3">
+        <ul className="grid grid-cols-1 gap-3">
             {items.map((item) => (
                 <li key={item.key}>
                     <Tooltip
@@ -246,7 +246,7 @@ export function ComparisonBars({ items, fill = 'var(--color-emerald-400)' }: { i
                         <div
                             tabIndex={0}
                             aria-label={`${item.label}: ${item.value}`}
-                            className="grid gap-1 rounded-md outline-none focus-visible:ring-1 focus-visible:ring-white/40"
+                            className="grid grid-cols-1 gap-1 rounded-md outline-none focus-visible:ring-1 focus-visible:ring-white/40"
                         >
                             <div className="flex items-baseline justify-between gap-3">
                                 <span className="min-w-0 truncate text-sm text-neutral-200">

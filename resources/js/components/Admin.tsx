@@ -4,6 +4,8 @@ import {
     BarChart3,
     Boxes,
     Building2,
+    ChevronDown,
+    ChevronRight,
     Contact,
     FolderTree,
     LayoutDashboard,
@@ -21,11 +23,11 @@ import {
     Users,
     type LucideIcon,
 } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { FeedbackDialog } from './FeedbackDialog';
 import { InstallButton } from './InstallButton';
 import { Logo } from './Logo';
-import { MobileNav, type NavAction, type NavTile } from './MobileNav';
+import { MobileNav, type NavAction, type NavCreate, type NavTile } from './MobileNav';
 import { Tooltip } from './Tooltip';
 import { Button } from './ui';
 
@@ -86,12 +88,18 @@ export function AdminShell({
     section,
     title,
     action,
+    create,
+    menu = true,
     children,
 }: {
     workspace?: Workspace;
     section?: string;
     title: string;
     action?: ReactNode;
+    /** The one thing this page creates. On a phone it takes the place of the general create menu; `null` leaves no button. */
+    create?: NavCreate | null;
+    /** Off on a page with its own save bar, which the phone menu would cover. */
+    menu?: boolean;
     children: ReactNode;
 }) {
     const { status, auth, member_role, many_workspaces, new_quotes } = usePage<Shared>().props;
@@ -127,18 +135,21 @@ export function AdminShell({
                     setFeedbackOpen(true);
                 }}
             />
-            <MobileNav
-                tiles={navTiles(workspace, section, member_role !== 'rep', new_quotes ?? 0)}
-                switchable={many_workspaces}
-                actions={workspace ? navActions(workspace, member_role !== 'rep') : []}
-                user={auth?.user}
-                workspaceName={workspace?.name}
-                menuButtonRef={menuButtonRef}
-                onOpenFeedback={() => {
-                    returnFocusRef.current = menuButtonRef.current;
-                    setFeedbackOpen(true);
-                }}
-            />
+            {menu && (
+                <MobileNav
+                    tiles={navTiles(workspace, section, member_role !== 'rep', new_quotes ?? 0)}
+                    switchable={many_workspaces}
+                    create={create}
+                    actions={workspace ? navActions(workspace, member_role !== 'rep') : []}
+                    user={auth?.user}
+                    workspaceName={workspace?.name}
+                    menuButtonRef={menuButtonRef}
+                    onOpenFeedback={() => {
+                        returnFocusRef.current = menuButtonRef.current;
+                        setFeedbackOpen(true);
+                    }}
+                />
+            )}
 
             <div className="min-w-0 flex-1 lg:py-2 lg:pr-2">
                 <main className="admin-main min-h-full bg-neutral-900/60 px-4 py-6 max-lg:pt-[calc(1rem+env(safe-area-inset-top))] max-lg:pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-6 lg:gloss lg:rounded-xl lg:px-8">
@@ -181,8 +192,15 @@ export function AdminShell({
     );
 }
 
-// The sections people open all day come first on a phone, where the thumb lands.
+// The sections people open all day. The menus show these and keep the rest behind "Más".
 const daily = ['', 'quotes', 'products', 'price-book', 'links', 'clients'];
+
+function orderedSections(isAdmin: boolean): Section[] {
+    const rank = (path: string) => (daily.includes(path) ? daily.indexOf(path) : daily.length);
+    return [{ path: '', label: 'Dashboard' }, ...(isAdmin ? adminSections : repSections)].sort(
+        (a, b) => rank(a.path) - rank(b.path),
+    );
+}
 
 function navTiles(
     workspace: Workspace | undefined,
@@ -190,20 +208,17 @@ function navTiles(
     isAdmin: boolean,
     newQuotes: number,
 ): NavTile[] {
-    const sections = workspace ? [{ path: '', label: 'Dashboard' }, ...(isAdmin ? adminSections : repSections)] : [];
-    const rank = (path: string) => (daily.includes(path) ? daily.indexOf(path) : daily.length);
-    const tiles: NavTile[] = sections
-        .sort((a, b) => rank(a.path) - rank(b.path))
-        .map(({ path, label }) => ({
-            href: adminUrl(workspace!, path),
-            label,
-            Icon: icons[path] ?? LayoutDashboard,
-            current: path === (section === 'dashboard' ? '' : section),
-            badge: path === 'quotes' ? newQuotes : 0,
-        }));
+    const tiles: NavTile[] = (workspace ? orderedSections(isAdmin) : []).map(({ path, label }) => ({
+        href: adminUrl(workspace!, path),
+        label,
+        Icon: icons[path] ?? LayoutDashboard,
+        current: path === (section === 'dashboard' ? '' : section),
+        badge: path === 'quotes' ? newQuotes : 0,
+        daily: daily.includes(path),
+    }));
     // Inside a workspace, the menu's footer is what switches between them.
     if (!workspace) {
-        tiles.push({ href: '/admin', label: 'Empresas', Icon: Building2, current: true });
+        tiles.push({ href: '/admin', label: 'Empresas', Icon: Building2, current: true, daily: true });
     }
     return tiles;
 }
@@ -269,11 +284,14 @@ function Sidebar({
     const [query, setQuery] = useState('');
     const search = useRef<HTMLInputElement>(null);
     const isAdmin = member_role !== 'rep';
-    const items = workspace
-        ? [{ path: '', label: 'Dashboard' }, ...(isAdmin ? adminSections : repSections)].filter(({ label }) =>
-              label.toLowerCase().includes(query.trim().toLowerCase()),
-          )
-        : [];
+    const needle = query.trim().toLowerCase();
+    const sections = workspace ? orderedSections(isAdmin) : [];
+    const rest = sections.filter(({ path }) => !daily.includes(path));
+    const foldable = rest.length > 1 && needle === '';
+    const [showRest, setShowRest] = useState(() => rest.some(({ path }) => path === section));
+    const items = sections.filter(
+        ({ path, label }) => label.toLowerCase().includes(needle) && (!foldable || showRest || daily.includes(path)),
+    );
 
     useEffect(() => {
         const focus = (event: KeyboardEvent) => {
@@ -345,6 +363,23 @@ function Sidebar({
                                 </Tooltip>
                             );
                         })}
+                        {foldable && (
+                            <Tooltip content={narrow ? (showRest ? 'Menos' : 'Más') : undefined} side="right">
+                                <button
+                                    type="button"
+                                    aria-expanded={showRest}
+                                    aria-label={showRest ? 'Menos secciones' : 'Más secciones'}
+                                    onClick={() => setShowRest((value) => !value)}
+                                    className="flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-left text-sm text-neutral-400 transition-colors hover:bg-white/5 hover:text-neutral-100"
+                                >
+                                    <ChevronDown
+                                        className={`size-[18px] shrink-0 ${showRest ? 'rotate-180' : ''}`}
+                                        strokeWidth={1.75}
+                                    />
+                                    {!narrow && (showRest ? 'Menos' : 'Más')}
+                                </button>
+                            </Tooltip>
+                        )}
                         {items.length === 0 && <p className="px-3 text-sm text-neutral-500">Sin resultados.</p>}
                     </div>
                 )}
@@ -510,6 +545,93 @@ export function EmptyState({
             <p>{children}</p>
             {actions && <div className="admin-empty-state-actions">{actions}</div>}
         </div>
+    );
+}
+
+/**
+ * The create form beside a list. On a phone it stays closed until asked for, so the list is all
+ * there is to look at; from `44rem` up it is always there, next to the list. See `.admin-create`.
+ */
+export function useCreateForm(startOpen: boolean, hash?: string) {
+    const [open, setOpen] = useState(startOpen);
+    const ref = useRef<HTMLDivElement>(null);
+    const show = useCallback(() => {
+        setOpen(true);
+        requestAnimationFrame(() => ref.current?.scrollIntoView({ block: 'start' }));
+    }, []);
+    const close = useCallback(() => setOpen(false), []);
+    useEffect(() => {
+        const showForHash = () => {
+            if (hash && window.location.hash === hash) show();
+        };
+        showForHash();
+        window.addEventListener('hashchange', showForHash);
+        return () => window.removeEventListener('hashchange', showForHash);
+    }, [hash, show]);
+    return { open, show, close, props: { ref, className: 'admin-create', 'data-open': open } };
+}
+
+/** The optional half of a form, closed until asked for. Its fields stay mounted, so they are still sent. */
+export function MoreFields({
+    summary,
+    forceOpen,
+    children,
+}: {
+    /** What the closed fields hold, so nothing is hidden by surprise. */
+    summary: string;
+    /** A field in here has an error to show. */
+    forceOpen: boolean;
+    children: ReactNode;
+}) {
+    const id = useId();
+    const [open, setOpen] = useState(false);
+    const show = open || forceOpen;
+    return (
+        <div className="grid min-w-0 gap-4">
+            <button
+                type="button"
+                aria-expanded={show}
+                aria-controls={id}
+                disabled={forceOpen}
+                onClick={() => setOpen(!show)}
+                className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400"
+            >
+                <span className="grid min-w-0 gap-0.5">
+                    <span className="text-base font-semibold text-white">Más datos (opcional)</span>
+                    {!show && <span className="text-sm text-neutral-400">{summary}</span>}
+                </span>
+                <ChevronDown className={`size-5 shrink-0 text-neutral-400 ${show ? 'rotate-180' : ''}`} aria-hidden />
+            </button>
+            {/* Hidden by class: it carries `grid`, which would beat the hidden attribute. */}
+            <div id={id} className={show ? 'grid gap-4' : 'hidden'}>
+                {children}
+            </div>
+        </div>
+    );
+}
+
+/** Closes a `useCreateForm` form. Gone where the form is always in sight. */
+export function CancelCreate({ onClick }: { onClick: () => void }) {
+    return (
+        <Button variant="ghost" className="min-[44rem]:hidden" onClick={onClick}>
+            Cancelar
+        </Button>
+    );
+}
+
+/** A register row that is one big link: everything it says stays, and there is a single thing to tap. */
+export function RowLink({ href, label, children }: { href: string; label: string; children: ReactNode }) {
+    return (
+        <li className="p-0!">
+            <Link
+                href={href}
+                aria-label={label}
+                className="flex min-h-14 w-full items-center gap-4 px-4 py-3.5 transition-colors hover:bg-white/[0.03] active:bg-white/5"
+            >
+                <span className="grid min-w-0 flex-1 gap-1">{children}</span>
+                <ChevronRight className="size-5 shrink-0 text-neutral-500" aria-hidden />
+            </Link>
+        </li>
     );
 }
 

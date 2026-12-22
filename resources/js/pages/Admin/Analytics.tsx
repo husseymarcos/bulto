@@ -1,4 +1,6 @@
 import { Form, Link, usePage } from '@inertiajs/react';
+import { ChevronDown } from 'lucide-react';
+import { useState } from 'react';
 import { AdminShell, adminUrl, type Shared, type Workspace } from '../../components/Admin';
 import { ComparisonBars, Funnel, TrendChart, type DailyPoint } from '../../components/AnalyticsCharts';
 import { stockLabel } from '../../components/Catalog';
@@ -126,6 +128,11 @@ export default function Analytics({
     const spanDays =
         (new Date(`${range.to}T00:00:00Z`).getTime() - new Date(`${range.from}T00:00:00Z`).getTime()) / 86_400_000 + 1;
 
+    const hasErrors = Boolean(firstError(errors, 'from') || firstError(errors, 'to'));
+    const [showFilters, setShowFilters] = useState(hasErrors);
+    const filteredLink = links.find((link) => link.id === link_id);
+    const day = (date: string) => date.split('-').reverse().join('/');
+
     const withLink = (params: URLSearchParams) => {
         if (link_id > 0) params.set('link_id', String(link_id));
         return params.toString();
@@ -141,7 +148,7 @@ export default function Analytics({
     ];
 
     return (
-        <AdminShell workspace={workspace} section="analytics" title="Analítica">
+        <AdminShell workspace={workspace} section="analytics" title="Analítica" create={null}>
             <div className="analytics-controls">
                 <nav className="admin-actions" aria-label="Rangos de fechas">
                     {presets.map((preset) => {
@@ -159,55 +166,72 @@ export default function Analytics({
                         );
                     })}
                 </nav>
-                <Form action={url} method="get" className="admin-actions analytics-range">
-                    <div className="admin-field">
-                        <label htmlFor="analytics-from">Desde</label>
-                        <TextInput
-                            id="analytics-from"
-                            name="from"
-                            type="date"
-                            defaultValue={range.from}
-                            required
-                            aria-invalid={firstError(errors, 'from') ? true : undefined}
-                        />
-                        {firstError(errors, 'from') && (
-                            <p className="admin-error" role="alert">
-                                {firstError(errors, 'from')}
-                            </p>
-                        )}
-                    </div>
-                    <div className="admin-field">
-                        <label htmlFor="analytics-to">Hasta</label>
-                        <TextInput
-                            id="analytics-to"
-                            name="to"
-                            type="date"
-                            defaultValue={range.to}
-                            required
-                            aria-invalid={firstError(errors, 'to') ? true : undefined}
-                        />
-                        {firstError(errors, 'to') && (
-                            <p className="admin-error" role="alert">
-                                {firstError(errors, 'to')}
-                            </p>
-                        )}
-                    </div>
-                    <div className="admin-field">
-                        <label htmlFor="analytics-link">Link</label>
-                        <Select id="analytics-link" name="link_id" defaultValue={link_id}>
-                            <option value={0}>Todos los links</option>
-                            {links.map((link) => (
-                                <option key={link.id} value={link.id}>
-                                    {link.title}
-                                    {link.client_label ? ` · ${link.client_label}` : ''}
-                                </option>
-                            ))}
-                        </Select>
-                    </div>
-                    <Button type="submit" variant="primary">
-                        Aplicar
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-neutral-400">
+                    <span>
+                        {day(range.from)} al {day(range.to)} · {filteredLink?.title ?? 'Todos los links'}
+                    </span>
+                    <Button
+                        variant="ghost"
+                        className="max-lg:h-11!"
+                        aria-expanded={showFilters}
+                        aria-controls="analytics-filters"
+                        onClick={() => setShowFilters((value) => !value)}
+                    >
+                        Cambiar fechas o link
+                        <ChevronDown className={`size-4 ${showFilters ? 'rotate-180' : ''}`} aria-hidden />
                     </Button>
-                </Form>
+                </div>
+                {(showFilters || hasErrors) && (
+                    <Form id="analytics-filters" action={url} method="get" className="admin-actions analytics-range">
+                        <div className="admin-field">
+                            <label htmlFor="analytics-from">Desde</label>
+                            <TextInput
+                                id="analytics-from"
+                                name="from"
+                                type="date"
+                                defaultValue={range.from}
+                                required
+                                aria-invalid={firstError(errors, 'from') ? true : undefined}
+                            />
+                            {firstError(errors, 'from') && (
+                                <p className="admin-error" role="alert">
+                                    {firstError(errors, 'from')}
+                                </p>
+                            )}
+                        </div>
+                        <div className="admin-field">
+                            <label htmlFor="analytics-to">Hasta</label>
+                            <TextInput
+                                id="analytics-to"
+                                name="to"
+                                type="date"
+                                defaultValue={range.to}
+                                required
+                                aria-invalid={firstError(errors, 'to') ? true : undefined}
+                            />
+                            {firstError(errors, 'to') && (
+                                <p className="admin-error" role="alert">
+                                    {firstError(errors, 'to')}
+                                </p>
+                            )}
+                        </div>
+                        <div className="admin-field">
+                            <label htmlFor="analytics-link">Link</label>
+                            <Select id="analytics-link" name="link_id" defaultValue={link_id}>
+                                <option value={0}>Todos los links</option>
+                                {links.map((link) => (
+                                    <option key={link.id} value={link.id}>
+                                        {link.title}
+                                        {link.client_label ? ` · ${link.client_label}` : ''}
+                                    </option>
+                                ))}
+                            </Select>
+                        </div>
+                        <Button type="submit" variant="primary">
+                            Aplicar
+                        </Button>
+                    </Form>
+                )}
             </div>
 
             <ul className="admin-stats" aria-label="Totales del período">

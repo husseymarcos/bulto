@@ -36,6 +36,10 @@ func TestAdminManagesCategoriesAndProductPackaging(t *testing.T) {
 	client.Get(categoryURL+"/edit").AssertInertia("Admin/Categories").AssertProp("category.slug", "bazar")
 	client.PutJSON(categoryURL, map[string]any{"name": "Cocina", "slug": "cocina"}).AssertRedirect(categories)
 	client.PostJSON(categories, map[string]any{"name": "Otra categoría", "slug": "cocina"}).AssertUnprocessable().AssertInvalid("slug")
+	client.PostJSON(categories, map[string]any{"name": "Ñandú y más"}).AssertRedirect(categories)
+	client.Get(categories).AssertProp("categories.1.slug", "nandu-y-mas")
+	client.PostJSON(categories, map[string]any{"name": "Cocina"}).AssertUnprocessable().AssertInvalid("slug")
+	client.PostJSON(categories, map[string]any{"name": "!!!"}).AssertUnprocessable().AssertInvalid("slug")
 
 	form := map[string]any{
 		"category_id": strconv.FormatInt(category.ID, 10), "sku": "TAZA-12", "name": "Taza",

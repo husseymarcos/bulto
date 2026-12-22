@@ -1,7 +1,16 @@
 import { Form, Link } from '@inertiajs/react';
 import { Tags } from 'lucide-react';
-import { AdminShell, DeleteRecord, EmptyState, Field, adminUrl, type Workspace } from '../../components/Admin';
-import { Badge, Button, buttonClass, Select, TextInput } from '../../components/ui';
+import {
+    AdminShell,
+    CancelCreate,
+    DeleteRecord,
+    EmptyState,
+    Field,
+    adminUrl,
+    useCreateForm,
+    type Workspace,
+} from '../../components/Admin';
+import { Button, buttonClass, Select, StatusText, TextInput } from '../../components/ui';
 
 export type PriceList = {
     id: number;
@@ -26,27 +35,29 @@ export default function PriceLists({
     lists?: PriceListSummary[];
 }) {
     const url = adminUrl(workspace, 'price-lists');
+    const form = useCreateForm(lists?.length === 0);
     return (
         <AdminShell
             workspace={workspace}
             section="price-lists"
             title={list ? list.name : 'Listas de precios'}
             action={list && <Link href={url}>Volver a listas</Link>}
+            create={list || form.open ? null : { label: 'Nueva', onClick: form.show }}
         >
             <div className={list ? 'admin-editor' : 'admin-split'}>
                 {lists &&
                     (lists.length ? (
                         <ul className="admin-register">
                             {lists.map((row) => (
-                                <li key={row.id}>
-                                    <div className="grid gap-2">
+                                <li key={row.id} className="max-sm:flex-wrap">
+                                    <div className="grid gap-2 max-sm:w-full">
                                         <strong>{row.name}</strong>
-                                        <div className="flex flex-wrap items-center gap-1.5">
-                                            <Badge>{row.currency}</Badge>
-                                            <Badge tone={row.show_prices ? 'accent' : 'muted'}>
+                                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                                            <span className="text-xs text-neutral-300">{row.currency}</span>
+                                            <StatusText tone={row.show_prices ? 'accent' : 'muted'}>
                                                 {row.show_prices ? 'Precios visibles' : 'Sin precios'}
-                                            </Badge>
-                                            {row.is_default && <Badge tone="accent">Predeterminada</Badge>}
+                                            </StatusText>
+                                            {row.is_default && <StatusText tone="accent">Predeterminada</StatusText>}
                                         </div>
                                         <small>
                                             {row.priced_products_count === 1
@@ -56,20 +67,13 @@ export default function PriceLists({
                                             {row.links_count === 1 ? '1 enlace' : `${row.links_count} enlaces`}
                                         </small>
                                     </div>
-                                    <div className="admin-actions">
+                                    <div className="shrink-0 max-sm:w-full">
                                         <Link
-                                            className={buttonClass('primary')}
+                                            className={`${buttonClass('secondary')} max-lg:h-11! max-sm:w-full`}
                                             href={`${url}/${row.id}/prices`}
                                             aria-label={`Editar precios de ${row.name}`}
                                         >
                                             Editar precios
-                                        </Link>
-                                        <Link
-                                            className={buttonClass('ghost')}
-                                            href={`${url}/${row.id}/edit`}
-                                            aria-label={`Editar ${row.name}`}
-                                        >
-                                            Editar
                                         </Link>
                                     </div>
                                 </li>
@@ -81,57 +85,69 @@ export default function PriceLists({
                             bulto. Empezá con el formulario.
                         </EmptyState>
                     ))}
-                <Form
-                    key={list?.id ?? 'new'}
-                    action={list ? `${url}/${list.id}` : url}
-                    method={list ? 'put' : 'post'}
-                    className="admin-panel"
-                    transform={(values) => ({
-                        ...values,
-                        show_prices: values.show_prices === 'on',
-                        is_default: values.is_default === 'on',
-                    })}
-                >
-                    {({ errors, processing }) => (
-                        <>
-                            <h2>{list ? 'Datos de la lista' : 'Nueva lista'}</h2>
-                            <Field label="Nombre" error={errors.name}>
-                                {(input) => (
-                                    <TextInput
-                                        {...input}
-                                        name="name"
-                                        required
-                                        maxLength={255}
-                                        placeholder="Ej. Lista Mayorista"
-                                        defaultValue={list?.name}
-                                    />
-                                )}
-                            </Field>
-                            <Field label="Moneda" error={errors.currency}>
-                                {(input) => (
-                                    <Select {...input} name="currency" defaultValue={list?.currency ?? 'ARS'}>
-                                        <option value="ARS">ARS</option>
-                                        <option value="USD">USD</option>
-                                    </Select>
-                                )}
-                            </Field>
-                            <label className="admin-toggle">
-                                <input type="checkbox" name="show_prices" defaultChecked={list?.show_prices ?? true} />{' '}
-                                Mostrar precios
-                            </label>
-                            <label className="admin-toggle">
-                                <input type="checkbox" name="is_default" defaultChecked={list?.is_default ?? false} />{' '}
-                                Usar como lista predeterminada
-                            </label>
-                            <div className="admin-actions">
-                                <Button variant="primary" type="submit" disabled={processing}>
-                                    Guardar lista
-                                </Button>
-                                {list && <Link href={`${url}/${list.id}/prices`}>Editar precios</Link>}
-                            </div>
-                        </>
-                    )}
-                </Form>
+                <div {...(list ? {} : form.props)}>
+                    <Form
+                        key={list?.id ?? 'new'}
+                        action={list ? `${url}/${list.id}` : url}
+                        method={list ? 'put' : 'post'}
+                        className="admin-panel"
+                        onSuccess={form.close}
+                        transform={(values) => ({
+                            ...values,
+                            show_prices: values.show_prices === 'on',
+                            is_default: values.is_default === 'on',
+                        })}
+                    >
+                        {({ errors, processing }) => (
+                            <>
+                                <h2>{list ? 'Datos de la lista' : 'Nueva lista'}</h2>
+                                <Field label="Nombre" error={errors.name}>
+                                    {(input) => (
+                                        <TextInput
+                                            {...input}
+                                            name="name"
+                                            required
+                                            maxLength={255}
+                                            placeholder="Ej. Lista Mayorista"
+                                            defaultValue={list?.name}
+                                        />
+                                    )}
+                                </Field>
+                                <Field label="Moneda" error={errors.currency}>
+                                    {(input) => (
+                                        <Select {...input} name="currency" defaultValue={list?.currency ?? 'ARS'}>
+                                            <option value="ARS">ARS</option>
+                                            <option value="USD">USD</option>
+                                        </Select>
+                                    )}
+                                </Field>
+                                <label className="admin-toggle">
+                                    <input
+                                        type="checkbox"
+                                        name="show_prices"
+                                        defaultChecked={list?.show_prices ?? true}
+                                    />{' '}
+                                    Mostrar precios
+                                </label>
+                                <label className="admin-toggle">
+                                    <input
+                                        type="checkbox"
+                                        name="is_default"
+                                        defaultChecked={list?.is_default ?? false}
+                                    />{' '}
+                                    Usar como lista predeterminada
+                                </label>
+                                <div className="admin-actions">
+                                    <Button variant="primary" type="submit" disabled={processing}>
+                                        Guardar lista
+                                    </Button>
+                                    {!list && <CancelCreate onClick={form.close} />}
+                                    {list && <Link href={`${url}/${list.id}/prices`}>Editar precios</Link>}
+                                </div>
+                            </>
+                        )}
+                    </Form>
+                </div>
             </div>
             {list && (
                 <DeleteRecord

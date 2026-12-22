@@ -22,7 +22,7 @@ export default function Company({
     const { data, errors, setData } = form;
 
     return (
-        <AdminShell workspace={workspace} section="company" title="Empresa">
+        <AdminShell workspace={workspace} section="company" title="Empresa" create={null}>
             <form
                 className="admin-panel max-w-xl"
                 onSubmit={(event) => {

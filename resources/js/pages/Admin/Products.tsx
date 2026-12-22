@@ -1,7 +1,15 @@
 import { Link } from '@inertiajs/react';
 import { Boxes, LayoutGrid, List, Plus, Upload } from 'lucide-react';
 import { useState } from 'react';
-import { AdminShell, EmptyState, Pagination, adminUrl, type Page, type Workspace } from '../../components/Admin';
+import {
+    AdminShell,
+    EmptyState,
+    Pagination,
+    RowLink,
+    adminUrl,
+    type Page,
+    type Workspace,
+} from '../../components/Admin';
 import { ProductImage, stockLabels, type StockStatus } from '../../components/Catalog';
 import { buttonClass } from '../../components/ui';
 
@@ -117,10 +125,11 @@ export default function Products({ workspace, products }: { workspace: Workspace
             section="products"
             title="Productos"
             action={
-                <Link className={buttonClass('primary')} href={`${url}/create`}>
+                <Link className={`${buttonClass('primary')} max-lg:hidden`} href={`${url}/create`}>
                     Nuevo producto
                 </Link>
             }
+            create={{ label: 'Nuevo', href: `${url}/create` }}
         >
             {products.data.length > 0 ? (
                 <>
@@ -132,42 +141,62 @@ export default function Products({ workspace, products }: { workspace: Workspace
                             ))}
                         </ul>
                     ) : (
-                        <div className="admin-table-wrap">
-                            <table className="admin-table">
-                                <thead>
-                                    <tr>
-                                        <th>Producto</th>
-                                        <th>Categoría</th>
-                                        <th>Stock</th>
-                                        <th>Estado</th>
-                                        <th>
-                                            <span className="sr-only">Acción</span>
-                                        </th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {products.data.map((product) => (
-                                        <tr key={product.id}>
-                                            <th scope="row">
-                                                <strong>{product.name}</strong>
-                                                <small>{product.sku}</small>
+                        <>
+                            <ul className="admin-register sm:hidden">
+                                {products.data.map((product) => (
+                                    <RowLink
+                                        key={product.id}
+                                        href={`${url}/${product.id}/edit`}
+                                        label={`Editar ${product.name}`}
+                                    >
+                                        <strong>{product.name}</strong>
+                                        <small>
+                                            {product.sku} · {product.category?.name ?? 'Sin categoría'}
+                                        </small>
+                                        <small>
+                                            {stockLabels[product.stock_status]} ·{' '}
+                                            {product.active ? 'Activo' : 'Inactivo'}
+                                        </small>
+                                    </RowLink>
+                                ))}
+                            </ul>
+                            <div className="admin-table-wrap max-sm:hidden">
+                                <table className="admin-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Producto</th>
+                                            <th>Categoría</th>
+                                            <th>Stock</th>
+                                            <th>Estado</th>
+                                            <th>
+                                                <span className="sr-only">Acción</span>
                                             </th>
-                                            <td>{product.category?.name ?? 'Sin categoría'}</td>
-                                            <td>{stockLabels[product.stock_status]}</td>
-                                            <td>{product.active ? 'Activo' : 'Inactivo'}</td>
-                                            <td>
-                                                <Link
-                                                    href={`${url}/${product.id}/edit`}
-                                                    aria-label={`Editar ${product.name}`}
-                                                >
-                                                    Editar
-                                                </Link>
-                                            </td>
                                         </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
+                                    </thead>
+                                    <tbody>
+                                        {products.data.map((product) => (
+                                            <tr key={product.id}>
+                                                <th scope="row">
+                                                    <strong>{product.name}</strong>
+                                                    <small>{product.sku}</small>
+                                                </th>
+                                                <td>{product.category?.name ?? 'Sin categoría'}</td>
+                                                <td>{stockLabels[product.stock_status]}</td>
+                                                <td>{product.active ? 'Activo' : 'Inactivo'}</td>
+                                                <td>
+                                                    <Link
+                                                        href={`${url}/${product.id}/edit`}
+                                                        aria-label={`Editar ${product.name}`}
+                                                    >
+                                                        Editar
+                                                    </Link>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </>
                     )}
                 </>
             ) : (

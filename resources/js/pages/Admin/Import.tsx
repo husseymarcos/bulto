@@ -28,7 +28,7 @@ export default function Import({
     imports: Page<CatalogImport>;
 }) {
     const url = adminUrl(workspace, 'imports');
-    const form = useForm({ file: null as File | null, price_list_id: '' });
+    const form = useForm({ file: null as File | null, price_list_id: lists.length === 1 ? String(lists[0].id) : '' });
     const { data, errors, setData, processing } = form;
     const listName = (id: number) => lists.find((list) => list.id === id)?.name ?? `#${id}`;
 
@@ -38,7 +38,7 @@ export default function Import({
     }
 
     return (
-        <AdminShell workspace={workspace} section="imports" title="Importar catálogo">
+        <AdminShell workspace={workspace} section="imports" title="Importar catálogo" create={null}>
             <div className="admin-editor">
                 <form className="admin-editor" onSubmit={submit}>
                     <section className="admin-panel" aria-labelledby="import-file">

@@ -23,7 +23,7 @@ type categoryForm struct {
 func (f *categoryForm) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Name, rule.Required, rule.Max(255)),
-		rule.Field(&f.Slug, rule.Required, rule.Max(255), rule.Regex("^[a-zA-Z0-9]+(-[a-zA-Z0-9]+)*$")),
+		rule.Field(&f.Slug, rule.Max(255), rule.Regex("^[a-zA-Z0-9]+(-[a-zA-Z0-9]+)*$")),
 	)
 }
 
@@ -140,6 +140,12 @@ func save(r *web.Request, creating bool) *web.Response {
 		form, err := r.Validate[categoryForm]()
 		if err != nil {
 			return err
+		}
+		if form.Slug == "" {
+			form.Slug = catalogwrite.Slug(form.Name)
+		}
+		if form.Slug == "" {
+			return httperr.Invalid("slug", "Escribí un identificador con letras o números.")
 		}
 		if _, err := catalogwrite.New(workspace.ID).SaveCategory(r, category, form.Name, form.Slug); err != nil {
 			if errors.Is(err, catalogwrite.ErrSlugInUse) {

@@ -6,7 +6,7 @@ Admins and reps see every quote request buyers sent, newest first, filtered by s
 
 - `quotes-list` shows each quote as buyer name, `#id`, link title, rep, timestamp, total and status.
 - `quotes-filter` filters with the tabs `Todos`, `Nuevos`, `Contactados` and `Cerrados`, each showing a count.
-- `quotes-expand` makes `Expandir el pedido #<id>` show the phone, note and items.
+- `quotes-expand` makes a click anywhere on the quote's row show the phone, note, items, WhatsApp button and status control.
 - `quotes-status` makes `Estado del pedido #<id>` change the status, which persists.
 - `quotes-whatsapp` makes `Abrir WhatsApp con <buyer>` link to `wa.me` with the buyer's phone.
 
@@ -26,8 +26,8 @@ Steps:
 
 - **Open inbox.** Navigate to `$BASE/admin/1/quotes`. The heading reads `Pedidos`, the tabs show `Todos 99+`, `Nuevos 8`, `Contactados 23` and `Cerrados 95`, and the first row is `#126`.
 - **Filter.** Click `role=link[name="Nuevos8"]`. Every visible row's status is `Nuevo`.
-- **Expand.** Click `role=button[name="Expandir el pedido #126"]`. `Teléfono:` and the item list appear.
-- **Change status.** Click `role=button[name="Estado del pedido #126"]`, then the option `Contactado`. The row shows `Contactado`, and the tab counts change to `Nuevos 7` and `Contactados 24`.
+- **Expand.** Click the row button that contains `#126`. `Teléfono:` and the item list appear.
+- **Change status.** With the row expanded, click `role=button[name="Estado del pedido #126"]`, then the option `Contactado`. The row shows `Contactado`, and the tab counts change to `Nuevos 7` and `Contactados 24`.
 - **Side effect.** Run `$V db "select id,status from quote_requests where id=126"`. It returns `contacted`.
 - **Proof.** Save `quotes-inbox-list.png`, `quotes-inbox-expanded.png` and `quotes-inbox-status.png`, plus the `$V db` row, in `$EVIDENCE`.
 

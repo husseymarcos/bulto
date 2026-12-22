@@ -36,4 +36,6 @@ var All = []db.Migration{
 	{Name: "2026_12_21_100000_add_referred_by_workspace_id_to_workspaces_table", Run: addReferredByWorkspaceIDToWorkspacesTable},
 	{Name: "2026_12_22_100000_word_catalog_import_errors_in_spanish", Run: wordCatalogImportErrorsInSpanish},
 	{Name: "2026_12_22_100100_bump_catalog_version_with_triggers", Run: bumpCatalogVersionWithTriggers},
+	{Name: "2026_12_22_100200_add_signup_source_to_workspaces_table", Run: addSignupSourceToWorkspacesTable},
+	{Name: "2026_12_22_100300_create_partner_invites_table", Run: createPartnerInvitesTable},
 }

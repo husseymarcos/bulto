@@ -12,6 +12,7 @@ import (
 	"app/intent"
 	"app/internal/phone"
 	"app/models"
+	"app/partnerinvite"
 )
 
 // Show is a workspace's home: the last week against the one before, quoted
@@ -35,14 +36,20 @@ func Show(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	inviteToLiquida, err := partnerinvite.Show(r, access.Member)
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	props := inertia.Props{
-		"workspace": workspace,
-		"kpis":      dash.KPIs,
-		"revenue":   dash.Revenue,
-		"statuses":  dash.Statuses,
-		"by_rep":    dash.ByRep,
-		"by_link":   dash.ByLink,
-		"activity":  dash.Activity,
+		"workspace":         workspace,
+		"kpis":              dash.KPIs,
+		"revenue":           dash.Revenue,
+		"statuses":          dash.Statuses,
+		"by_rep":            dash.ByRep,
+		"by_link":           dash.ByLink,
+		"activity":          dash.Activity,
+		"invite_to_liquida": inviteToLiquida,
 	}
 	if !access.IsAdmin() {
 		props["selling"], err = sellingFor(r, access, links)

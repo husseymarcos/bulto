@@ -24,9 +24,13 @@ type Workspace struct {
 	// Database triggers write it; Go code only reads it.
 	CatalogVersion int64 `json:"-"`
 	// ReferredByWorkspaceID is the workspace whose catalog brought this one in.
-	ReferredByWorkspaceID *int64    `json:"-"`
-	CreatedAt             time.Time `json:"created_at"`
-	UpdatedAt             time.Time `json:"updated_at"`
+	ReferredByWorkspaceID *int64 `json:"-"`
+	// SignupSource and SignupPlacement are the app that sent this account
+	// here and the spot in it that held the link.
+	SignupSource    *string   `json:"-"`
+	SignupPlacement *string   `json:"-"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
 
 	Members      []WorkspaceMember `json:"members,omitzero" model:"has_many"`
 	Categories   []Category        `json:"categories,omitzero" model:"has_many"`

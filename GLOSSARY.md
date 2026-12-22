@@ -26,6 +26,8 @@ Domain terms used in Bulto's code, and what the UI (Spanish) calls them. Module 
 
 - **Catalog signature**: the "Hecho con Bulto" line under every buyer catalog. Its link carries the workspace slug as `ref`.
 - **Referral**: the workspace whose signature brought a new account in (`referral`, `Workspace.ReferredByWorkspaceID`).
+- **Origin**: the app that sent a new account here and the spot in it that held the link, from `/?from=<app>&at=<spot>` (`referral.Origin`, `Workspace.SignupSource`, `Workspace.SignupPlacement`).
+- **Partner invite**: the card that invites an admin with a sales team to Liquida, our sister app for sales commissions (`partnerinvite`, `PartnerInvite`). Each person sees it until they dismiss it.
 
 ## Buyer intent
 

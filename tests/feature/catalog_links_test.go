@@ -193,7 +193,7 @@ func TestPublicCatalogShowsProductsPricesAndOGTags(t *testing.T) {
 		AssertTitle("Catálogo Sur · Laravel").
 		AssertMeta("og:title", "Catálogo Sur · Laravel").
 		AssertMeta("og:description", s.workspace.Name+" · Precios por embalaje para mayoristas").
-		AssertMeta("og:image", "http://example.com/brand/logo.png").
+		AssertMeta("og:image", "http://example.com/storage/brand/logo.png").
 		AssertPropMissing("link.client_label")
 }
 

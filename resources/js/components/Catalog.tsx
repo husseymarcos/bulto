@@ -6,6 +6,28 @@ import { formatMoney } from '../lib/money';
 
 export const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400';
 
+/** The company mark in the buyer catalog header: its uploaded logo or two-letter initials. */
+export function CompanyMark({ name, logoUrl }: { name: string; logoUrl?: string | null }) {
+    if (logoUrl) {
+        return (
+            <span className="gloss-raised grid size-9 shrink-0 place-items-center overflow-hidden rounded-lg">
+                <img src={logoUrl} alt={`Logo de ${name}`} className="size-full object-contain p-0.5" />
+            </span>
+        );
+    }
+    const initials = name
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((word) => word[0]?.toUpperCase())
+        .join('');
+    return (
+        <span className="gloss-raised grid size-9 shrink-0 place-items-center rounded-lg text-xs font-semibold text-white">
+            {initials}
+        </span>
+    );
+}
+
 const stockDots: Record<string, string> = {
     in_stock: 'bg-emerald-400 shadow-[0_0_6px_var(--color-emerald-400)]',
     low_stock: 'bg-amber-400',

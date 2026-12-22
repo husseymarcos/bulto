@@ -27,3 +27,33 @@ export async function shrinkPhoto(file: File): Promise<File> {
         return file;
     }
 }
+
+const maxLogoSide = 512;
+
+/** Downscales oversized logo uploads while preserving transparency for PNG/WebP logos. */
+export async function shrinkLogo(file: File): Promise<File> {
+    if (file.size <= smallEnough && webTypes.includes(file.type)) return file;
+    try {
+        const bitmap = await createImageBitmap(file);
+        const scale = Math.min(1, maxLogoSide / Math.max(bitmap.width, bitmap.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+        const context = canvas.getContext('2d');
+        if (!context) {
+            bitmap.close();
+            return file;
+        }
+        context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        bitmap.close();
+        const isJpeg = file.type === 'image/jpeg';
+        const mime = isJpeg ? 'image/jpeg' : 'image/png';
+        const blob = await new Promise<Blob | null>((resolve) =>
+            canvas.toBlob(resolve, mime, isJpeg ? 0.9 : undefined),
+        );
+        if (!blob || (blob.size >= file.size && webTypes.includes(file.type))) return file;
+        return new File([blob], isJpeg ? 'logo.jpg' : 'logo.png', { type: mime });
+    } catch {
+        return file;
+    }
+}

@@ -38,6 +38,8 @@ import (
 	"app/handlers/quotes"
 	"app/handlers/registrations"
 	"app/handlers/sessions"
+	"app/handlers/settings"
+	companylogo "app/handlers/settings/logo"
 	"app/handlers/verification"
 	"app/handlers/welcome"
 	"app/models"
@@ -133,6 +135,10 @@ func Web(route *routing.Router, cfg *config.Config) {
 		manage.Put("/quotes/{quote}", quotes.Update)
 
 		manage.Get("/analytics", analytics.Index).Name("analytics.index")
+
+		manage.Get("/settings", settings.Edit).Name("settings.edit")
+		manage.Post("/settings/logo", companylogo.Store).Name("settings.logo.store")
+		manage.Delete("/settings/logo", companylogo.Destroy).Name("settings.logo.destroy")
 	})
 
 	route.Get("/c/{token}", catalog.Show).Name("catalog.show")

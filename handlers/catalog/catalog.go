@@ -14,6 +14,7 @@ import (
 	"app/httperr"
 	"app/models"
 	"app/services"
+	"app/workspacelogo"
 )
 
 type unlockForm struct {
@@ -37,8 +38,12 @@ func Show(r *web.Request) *web.Response {
 	if err != nil {
 		return buyervisit.Fail(err)
 	}
+	logoURL, err := workspacelogo.URL(r, visit.Workspace.LogoPath)
+	if err != nil {
+		return web.Fail(err)
+	}
 	props := inertia.Props{
-		"workspace":   visit.Workspace,
+		"workspace":   buyerWorkspaceView(visit.Workspace, logoURL),
 		"link":        buyerLinkView(visit.Link),
 		"price_list":  visit.PriceList,
 		"locked":      page.Locked,
@@ -54,7 +59,7 @@ func Show(r *web.Request) *web.Response {
 		}
 		props["phone_required"] = phoneRequired
 	}
-	mergeHead(r, visit.Link, visit.Workspace, page.CoverImage, !page.Locked)
+	mergeHead(r, visit.Link, visit.Workspace, logoURL, page.CoverImage, !page.Locked)
 	resp := inertia.Render("Catalog/Show", props)
 	return visit.EnsureCookies(r, resp)
 }
@@ -80,6 +85,23 @@ func Unlock(r *web.Request) *web.Response {
 	return visit.GrantUnlock(r, web.RedirectRoute("catalog.show", "token", visit.Link.Token))
 }
 
+// buyerWorkspace is the only workspace shape buyers receive.
+type buyerWorkspace struct {
+	ID      int64   `json:"id"`
+	Name    string  `json:"name"`
+	Slug    string  `json:"slug"`
+	LogoURL *string `json:"logo_url"`
+}
+
+func buyerWorkspaceView(workspace models.Workspace, logoURL *string) buyerWorkspace {
+	return buyerWorkspace{
+		ID:      workspace.ID,
+		Name:    workspace.Name,
+		Slug:    workspace.Slug,
+		LogoURL: logoURL,
+	}
+}
+
 // buyerLink is the only link shape buyers receive: the internal
 // client_label and PIN hash never leave the admin hub.
 type buyerLink struct {
@@ -92,7 +114,7 @@ func buyerLinkView(link models.CatalogLink) buyerLink {
 	return buyerLink{Token: link.Token, Title: link.Title, Scope: link.Scope}
 }
 
-func mergeHead(r *web.Request, link models.CatalogLink, workspace models.Workspace, productImage string, open bool) {
+func mergeHead(r *web.Request, link models.CatalogLink, workspace models.Workspace, logoURL *string, productImage string, open bool) {
 	description := fmt.Sprintf("%s · Catálogo mayorista privado", workspace.Name)
 	if open {
 		description = fmt.Sprintf("%s · Precios por embalaje para mayoristas", workspace.Name)
@@ -105,8 +127,8 @@ func mergeHead(r *web.Request, link models.CatalogLink, workspace models.Workspa
 		Robots:      "noindex, nofollow",
 	}
 	image := productImage
-	if workspace.LogoPath != nil && *workspace.LogoPath != "" {
-		image = *workspace.LogoPath
+	if logoURL != nil && *logoURL != "" {
+		image = *logoURL
 	}
 	if image == "" {
 		image = "/og-default.png"

@@ -12,6 +12,7 @@ import {
     PanelLeft,
     Plus,
     Search,
+    Settings,
     ShoppingCart,
     Tags,
     Upload,
@@ -50,6 +51,7 @@ export const adminSections: Section[] = [
     { path: 'analytics', label: 'Analítica' },
     { path: 'members', label: 'Miembros' },
     { path: 'imports', label: 'Importar' },
+    { path: 'settings', label: 'Empresa' },
 ];
 
 export const repSections: Section[] = [
@@ -70,6 +72,7 @@ const icons: Record<string, LucideIcon> = {
     analytics: BarChart3,
     members: Users,
     imports: Upload,
+    settings: Settings,
 };
 
 export function AdminShell({

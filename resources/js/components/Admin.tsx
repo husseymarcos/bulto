@@ -4,6 +4,7 @@ import {
     BarChart3,
     Boxes,
     Building2,
+    Contact,
     FolderTree,
     LayoutDashboard,
     Link2,
@@ -49,6 +50,7 @@ export const adminSections: Section[] = [
     { path: 'price-lists', label: 'Listas de precios' },
     { path: 'links', label: 'Links' },
     { path: 'quotes', label: 'Pedidos' },
+    { path: 'clients', label: 'Clientes' },
     { path: 'analytics', label: 'Analítica' },
     { path: 'imports', label: 'Importar' },
     { path: 'members', label: 'Miembros' },
@@ -71,6 +73,7 @@ const icons: Record<string, LucideIcon> = {
     'price-lists': Tags,
     links: Link2,
     quotes: ShoppingCart,
+    clients: Contact,
     analytics: BarChart3,
     members: Users,
     brand: Palette,
@@ -125,7 +128,8 @@ export function AdminShell({
                 }}
             />
             <MobileNav
-                tiles={navTiles(workspace, section, member_role !== 'rep', many_workspaces, new_quotes ?? 0)}
+                tiles={navTiles(workspace, section, member_role !== 'rep', new_quotes ?? 0)}
+                switchable={many_workspaces}
                 actions={workspace ? navActions(workspace, member_role !== 'rep') : []}
                 user={auth?.user}
                 workspaceName={workspace?.name}
@@ -178,13 +182,12 @@ export function AdminShell({
 }
 
 // The sections people open all day come first on a phone, where the thumb lands.
-const daily = ['', 'quotes', 'products', 'price-book', 'links'];
+const daily = ['', 'quotes', 'products', 'price-book', 'links', 'clients'];
 
 function navTiles(
     workspace: Workspace | undefined,
     section: string | undefined,
     isAdmin: boolean,
-    manyWorkspaces: boolean | undefined,
     newQuotes: number,
 ): NavTile[] {
     const sections = workspace ? [{ path: '', label: 'Dashboard' }, ...(isAdmin ? adminSections : repSections)] : [];
@@ -198,8 +201,9 @@ function navTiles(
             current: path === (section === 'dashboard' ? '' : section),
             badge: path === 'quotes' ? newQuotes : 0,
         }));
-    if (manyWorkspaces || !workspace) {
-        tiles.push({ href: '/admin', label: 'Empresas', Icon: Building2, current: !workspace });
+    // Inside a workspace, the menu's footer is what switches between them.
+    if (!workspace) {
+        tiles.push({ href: '/admin', label: 'Empresas', Icon: Building2, current: true });
     }
     return tiles;
 }
@@ -284,7 +288,7 @@ function Sidebar({
 
     return (
         <aside
-            className={`sticky top-0 flex h-screen flex-col gap-6 bg-neutral-950 px-4 py-5 max-lg:hidden ${
+            className={`sticky top-0 flex h-screen flex-col gap-6 bg-neutral-950 px-4 py-5 max-lg:hidden [@media(max-height:50rem)]:gap-4 ${
                 narrow ? 'w-20 items-center' : 'w-64'
             }`}
         >
@@ -367,7 +371,7 @@ function Sidebar({
             </nav>
 
             {workspace && !narrow && (
-                <div className="gloss rounded-xl bg-neutral-900 p-4 [@media(max-height:55rem)]:hidden">
+                <div className="gloss rounded-xl bg-neutral-900 p-4 [@media(max-height:60rem)]:hidden">
                     <p className="mb-3 text-xs font-medium text-neutral-500">Accesos rápidos</p>
                     <ul className="grid gap-2 border-l border-white/10 pl-3 text-sm">
                         {isAdmin && (

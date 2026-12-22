@@ -267,6 +267,39 @@ func TestQuoteFallsBackToWorkspaceWhatsAppWhenOwnerCannotTakeIt(t *testing.T) {
 	}
 }
 
+func TestBuyerQuoteNeedsAPhoneOnlyWhenNoWhatsAppTakesIt(t *testing.T) {
+	s := newQuoteSetup(t)
+	ctx := s.client.Context()
+	guest := s.client.NewBrowser()
+	anonymous := map[string]any{"buyer_name": " ", "items": []map[string]any{line(s.bulto, 1)}}
+	label := "Kiosco Pepe"
+	if err := model.Update(ctx, &s.link, db.Values{"client_label": label}); err != nil {
+		t.Fatal(err)
+	}
+
+	guest.Get("/c/quote-link").AssertProp("phone_required", false)
+	guest.PostJSON("/c/quote-link/quotes", anonymous).AssertRedirect("/c/quote-link")
+	if quote := soleQuote(t, s); quote.BuyerName != "" || quote.BuyerPhone != "" {
+		t.Fatalf("buyer = %q, %q, want both empty", quote.BuyerName, quote.BuyerPhone)
+	}
+	rep := s.repClient()
+	rep.Get(s.base+"/quotes").
+		AssertProp("quotes.data.0.buyer_label", label).
+		AssertProp("quotes.data.0.buyer_whatsapp_url", "")
+	rep.Get(s.base).AssertProp("selling.new_quotes.0.buyer_label", label)
+
+	if err := model.Update(ctx, &s.rep, db.Values{"whatsapp_number": nil}); err != nil {
+		t.Fatal(err)
+	}
+	if err := model.Update(ctx, &s.workspace, db.Values{"whatsapp_default": nil}); err != nil {
+		t.Fatal(err)
+	}
+	guest.Get("/c/quote-link").AssertProp("phone_required", true)
+	guest.PostJSON("/c/quote-link/quotes", anonymous).
+		AssertUnprocessable().AssertInvalid("buyer_phone")
+	s.client.AssertDatabaseCount("quote_requests", 1)
+}
+
 func TestBuyerQuotePhoneIsCanonicalizedForAdminWhatsAppLink(t *testing.T) {
 	s := newQuoteSetup(t)
 	guest := s.client.NewBrowser()

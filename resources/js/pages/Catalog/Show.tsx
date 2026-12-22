@@ -1,5 +1,5 @@
 import { Form } from '@inertiajs/react';
-import { Check, Search } from 'lucide-react';
+import { Check, Plus, Search } from 'lucide-react';
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
     BuyerProductCard,
@@ -144,6 +144,76 @@ const ProductGridItem = memo(function ProductGridItem({
     );
 });
 
+const BUYER_NAME_KEY = 'bulto.buyer_name';
+
+// Restricted WebViews may throw on storage access.
+function savedBuyerName() {
+    try {
+        return window.localStorage.getItem(BUYER_NAME_KEY) ?? '';
+    } catch {
+        return '';
+    }
+}
+
+function saveBuyerName(name: string) {
+    try {
+        window.localStorage.setItem(BUYER_NAME_KEY, name);
+    } catch {
+        // The buyer types it again next time.
+    }
+}
+
+function NameField({ demo, error }: { demo: boolean; error?: string }) {
+    const [initial] = useState(() => (demo ? 'Ferretería San Martín' : savedBuyerName()));
+    return (
+        <label className="grid gap-1.5 text-xs text-neutral-400" htmlFor="buyer-name">
+            Tu nombre o comercio (opcional)
+            <TextInput
+                id="buyer-name"
+                name="buyer_name"
+                maxLength={120}
+                autoComplete="organization"
+                placeholder="Ej.: Ferretería San Martín"
+                defaultValue={initial}
+                aria-invalid={error ? true : undefined}
+            />
+            {error && <span className="text-red-400">{error}</span>}
+        </label>
+    );
+}
+
+/** Closed until asked for, so the send button stays in reach on small phones. */
+function NoteField({ error }: { error?: string }) {
+    const [open, setOpen] = useState(false);
+    if (!open) {
+        return (
+            <button
+                type="button"
+                onClick={() => setOpen(true)}
+                className={`-my-2 flex h-11 cursor-pointer items-center gap-1.5 justify-self-start rounded-lg text-sm font-medium text-neutral-300 hover:text-white ${focus}`}
+            >
+                <Plus className="size-4" aria-hidden /> Agregar nota
+            </button>
+        );
+    }
+    return (
+        <label className="grid gap-1.5 text-xs text-neutral-400" htmlFor="buyer-note">
+            Nota (opcional)
+            <Textarea
+                id="buyer-note"
+                name="buyer_note"
+                autoFocus
+                maxLength={1000}
+                rows={2}
+                className="min-h-16"
+                placeholder="Horario de entrega, forma de pago…"
+                aria-invalid={error ? true : undefined}
+            />
+            {error && <span className="text-red-400">{error}</span>}
+        </label>
+    );
+}
+
 export default function Show({
     workspace,
     link,
@@ -152,6 +222,7 @@ export default function Show({
     locked,
     products,
     categories,
+    phone_required = false,
     onDemoOrder,
 }: {
     workspace: { id: number; name: string; slug: string };
@@ -162,6 +233,8 @@ export default function Show({
     locked: boolean;
     products?: Product[];
     categories?: Category[];
+    /** No WhatsApp number takes this link's orders: the rep needs a phone to answer. */
+    phone_required?: boolean;
     /** Set by /demo: orders come here and nothing is tracked or sent to the server. */
     onDemoOrder?: (order: DemoOrder) => void;
 }) {
@@ -717,17 +790,20 @@ export default function Show({
                         <Form
                             action={`/c/${link.token}/quotes`}
                             method="post"
-                            className="grid gap-4 px-5 pb-5"
+                            className="grid grid-cols-1 gap-4 px-5 pb-5"
                             options={{ preserveState: true }}
                             transform={(values) => ({
                                 buyer_name: values.buyer_name,
-                                buyer_phone: values.buyer_phone,
+                                buyer_phone: values.buyer_phone ?? '',
                                 buyer_note: values.buyer_note || null,
                                 items: lines.map((line) => ({ tier_id: line.tier.id, packs: line.packs })),
                             })}
                             onBefore={(visit) => {
-                                if (!onDemoOrder) return;
                                 const { buyer_name, buyer_note } = visit.data as Record<string, string | null>;
+                                if (!onDemoOrder) {
+                                    saveBuyerName(buyer_name?.trim() ?? '');
+                                    return;
+                                }
                                 onDemoOrder({ buyerName: buyer_name ?? '', buyerNote: buyer_note ?? '', lines });
                                 clearCart();
                                 setCartOpen(false);
@@ -785,23 +861,8 @@ export default function Show({
                                         <span className="text-sm text-neutral-400">Total · {totalUnits} u.</span>
                                         <span className="text-xl font-semibold text-white tabular-nums">{total}</span>
                                     </div>
-                                    <div className="grid gap-3 sm:grid-cols-2">
-                                        <label className="grid gap-1.5 text-xs text-neutral-400" htmlFor="buyer-name">
-                                            Tu nombre o comercio
-                                            <TextInput
-                                                id="buyer-name"
-                                                name="buyer_name"
-                                                required
-                                                maxLength={120}
-                                                autoComplete="organization"
-                                                placeholder="Ej.: Ferretería San Martín"
-                                                defaultValue={demo ? 'Ferretería San Martín' : undefined}
-                                                aria-invalid={errors.buyer_name ? true : undefined}
-                                            />
-                                            {errors.buyer_name && (
-                                                <span className="text-red-400">{errors.buyer_name}</span>
-                                            )}
-                                        </label>
+                                    <NameField demo={demo} error={errors.buyer_name} />
+                                    {phone_required && (
                                         <label className="grid gap-1.5 text-xs text-neutral-400" htmlFor="buyer-phone">
                                             Teléfono de contacto
                                             <TextInput
@@ -809,31 +870,17 @@ export default function Show({
                                                 name="buyer_phone"
                                                 type="tel"
                                                 required
-                                                minLength={6}
                                                 maxLength={40}
                                                 autoComplete="tel"
                                                 placeholder="11 5555-5555"
-                                                defaultValue={demo ? '11 5555-5555' : undefined}
                                                 aria-invalid={errors.buyer_phone ? true : undefined}
                                             />
                                             {errors.buyer_phone && (
                                                 <span className="text-red-400">{errors.buyer_phone}</span>
                                             )}
                                         </label>
-                                    </div>
-                                    <label className="grid gap-1.5 text-xs text-neutral-400" htmlFor="buyer-note">
-                                        Nota (opcional)
-                                        <Textarea
-                                            id="buyer-note"
-                                            name="buyer_note"
-                                            maxLength={1000}
-                                            rows={2}
-                                            className="min-h-16"
-                                            placeholder="Horario de entrega, forma de pago…"
-                                            aria-invalid={errors.buyer_note ? true : undefined}
-                                        />
-                                        {errors.buyer_note && <span className="text-red-400">{errors.buyer_note}</span>}
-                                    </label>
+                                    )}
+                                    <NoteField error={errors.buyer_note} />
                                     {Object.entries(errors)
                                         .filter(([field]) => field === 'items' || field.startsWith('items.'))
                                         .flatMap(([field, message]) =>
@@ -852,13 +899,19 @@ export default function Show({
                                         disabled={processing}
                                         className={`flex h-12 cursor-pointer items-center justify-center gap-2 rounded-xl bg-emerald-400 text-[15px] font-semibold text-neutral-950 shadow-[inset_0_1px_0_rgb(255_255_255/0.3),0_1px_2px_rgb(0_0_0/0.3)] transition-[filter,transform] duration-150 ease-out hover:brightness-105 active:scale-[0.98] disabled:cursor-default disabled:opacity-60 ${focus}`}
                                     >
-                                        <WhatsAppIcon className="size-5" />
-                                        {demo ? 'Ver el mensaje de WhatsApp' : 'Enviar pedido por WhatsApp'}
+                                        {!phone_required && <WhatsAppIcon className="size-5" />}
+                                        {demo
+                                            ? 'Ver el mensaje de WhatsApp'
+                                            : phone_required
+                                              ? 'Enviar pedido'
+                                              : 'Enviar pedido por WhatsApp'}
                                     </button>
                                     <p className="-mt-1 text-center text-xs text-neutral-500">
                                         {demo
                                             ? 'Es un ejemplo: no se guarda ni se envía nada.'
-                                            : 'Guardamos tu pedido y lo abrimos en WhatsApp para tu vendedor.'}
+                                            : phone_required
+                                              ? 'Guardamos tu pedido y tu vendedor te contacta a ese teléfono.'
+                                              : 'Guardamos tu pedido y lo abrimos en WhatsApp para tu vendedor.'}
                                     </p>
                                 </>
                             )}

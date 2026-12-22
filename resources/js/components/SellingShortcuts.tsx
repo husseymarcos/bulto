@@ -9,7 +9,7 @@ export type Selling = {
     links: { id: number; token: string; title: string; client_label: string | null }[];
     new_quotes: {
         id: number;
-        buyer_name: string;
+        buyer_label: string;
         buyer_whatsapp_url: string;
         link_title: string;
         currency: string;
@@ -69,7 +69,7 @@ export function SellingShortcuts({ workspace, selling }: { workspace: Workspace;
                         {selling.new_quotes.map((quote) => (
                             <li key={quote.id} className="flex flex-wrap items-center gap-x-3 gap-y-2">
                                 <span className="min-w-40 flex-1 text-sm [overflow-wrap:anywhere]">
-                                    <strong className="font-medium text-white">{quote.buyer_name}</strong>{' '}
+                                    <strong className="font-medium text-white">{quote.buyer_label}</strong>{' '}
                                     <span className="text-neutral-500">#{quote.id}</span>
                                     <span className="block text-xs text-neutral-500">
                                         {quote.link_title} · {new Date(quote.created_at).toLocaleDateString('es-AR')}
@@ -84,7 +84,7 @@ export function SellingShortcuts({ workspace, selling }: { workspace: Workspace;
                                         href={quote.buyer_whatsapp_url}
                                         target="_blank"
                                         rel="noreferrer"
-                                        aria-label={`Abrir WhatsApp con ${quote.buyer_name}`}
+                                        aria-label={`Abrir WhatsApp con ${quote.buyer_label}`}
                                     >
                                         <WhatsAppIcon /> WhatsApp
                                     </a>

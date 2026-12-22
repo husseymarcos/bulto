@@ -48,6 +48,11 @@ func Show(r *web.Request) *web.Response {
 	if !page.Locked {
 		props["products"] = page.ProductsJSON
 		props["categories"] = page.CategoriesJSON
+		phoneRequired, err := visit.PhoneRequired(r)
+		if err != nil {
+			return web.Fail(err)
+		}
+		props["phone_required"] = phoneRequired
 	}
 	mergeHead(r, visit.Link, visit.Workspace, page.CoverImage, !page.Locked)
 	resp := inertia.Render("Catalog/Show", props)

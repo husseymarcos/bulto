@@ -51,9 +51,9 @@ func TestRepHomeOpensWithTheirLinksAndNewQuotes(t *testing.T) {
 		AssertProp("selling.links.0.token", "mine-3").
 		AssertProp("selling.links.2.token", "mine-1").
 		AssertProp("selling.new_quotes_total", 4).
-		AssertProp("selling.new_quotes.0.buyer_name", "Comprador 3").
+		AssertProp("selling.new_quotes.0.buyer_label", "Comprador 3").
 		AssertProp("selling.new_quotes.0.link_title", "Mío 3").
-		AssertProp("selling.new_quotes.2.buyer_name", "Comprador 1").
+		AssertProp("selling.new_quotes.2.buyer_label", "Comprador 1").
 		AssertPropMissing("selling.links.3").
 		AssertPropMissing("selling.new_quotes.3")
 

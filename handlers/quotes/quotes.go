@@ -37,6 +37,7 @@ type statusCounts struct {
 
 type quoteRow struct {
 	models.QuoteRequest
+	BuyerLabel        string `json:"buyer_label"`
 	BuyerPhoneDisplay string `json:"buyer_phone_display"`
 	BuyerWhatsAppURL  string `json:"buyer_whatsapp_url"`
 }
@@ -96,7 +97,11 @@ func Index(r *web.Request) *web.Response {
 	}
 	rows := quotes.Map(func(quote models.QuoteRequest) quoteRow {
 		display, link := phone.DisplayAndURL(quote.BuyerPhone)
-		return quoteRow{QuoteRequest: quote, BuyerPhoneDisplay: display, BuyerWhatsAppURL: link}
+		var clientLabel *string
+		if quote.CatalogLink != nil {
+			clientLabel = quote.CatalogLink.ClientLabel
+		}
+		return quoteRow{QuoteRequest: quote, BuyerLabel: quote.BuyerLabel(clientLabel), BuyerPhoneDisplay: display, BuyerWhatsAppURL: link}
 	})
 	return inertia.Render("Admin/Quotes", inertia.Props{
 		"workspace": workspace, "quotes": rows, "filter": filters.Status, "counts": counts,

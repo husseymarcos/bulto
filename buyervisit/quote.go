@@ -15,9 +15,9 @@ import (
 	"app/offers"
 )
 
-// QuoteInput is one buyer's submitted cart for this visit. BuyerNote is
-// the raw form value; PlaceQuote trims it and stores nil when it is
-// blank.
+// QuoteInput is one buyer's submitted cart for this visit. BuyerName and
+// BuyerPhone may be empty. BuyerNote is the raw form value; PlaceQuote
+// trims it and stores nil when it is blank.
 type QuoteInput struct {
 	BuyerName  string
 	BuyerPhone string
@@ -40,7 +40,8 @@ type Receipt struct {
 // attributed to the link's owner. It also builds the WhatsApp handoff:
 // the order message for the rep and a wa.me URL for the first
 // reachable number, trying the link owner's own number before the
-// workspace default.
+// workspace default. When neither is reachable, a quote without a
+// buyer phone answers ErrPhoneRequired and stores nothing.
 //
 // A locked buyer answers ErrLocked before anything is priced.
 // Pricing failures are *offers.Error values passed through as-is, so
@@ -55,6 +56,13 @@ func (v Visit) PlaceQuote(ctx context.Context, in QuoteInput) (Receipt, error) {
 		priced, err := v.Offer.Price(ctx, in.Lines)
 		if err != nil {
 			return err
+		}
+		handoff, reachable, err := v.handoffPhone(ctx)
+		if err != nil {
+			return err
+		}
+		if !reachable && in.BuyerPhone == "" {
+			return ErrPhoneRequired
 		}
 		request := models.QuoteRequest{
 			WorkspaceID: v.Link.WorkspaceID, CatalogLinkID: v.Link.ID, RepMemberID: v.Link.CreatedByMemberID,
@@ -85,15 +93,9 @@ func (v Visit) PlaceQuote(ctx context.Context, in QuoteInput) (Receipt, error) {
 			return err
 		}
 		saved.Message = message
-		phones, err := v.repPhones(ctx)
-		if err != nil {
-			return err
-		}
-		for _, number := range phones {
-			if url, err := phone.WhatsAppURL(number, message); err == nil {
-				saved.WhatsAppURL = &url
-				break
-			}
+		if reachable {
+			url := handoff.WhatsAppURL(message)
+			saved.WhatsAppURL = &url
 		}
 		return nil
 	})
@@ -103,20 +105,41 @@ func (v Visit) PlaceQuote(ctx context.Context, in QuoteInput) (Receipt, error) {
 	return saved, nil
 }
 
-func (v Visit) repPhones(ctx context.Context) ([]string, error) {
-	phones := []string{}
+// PhoneRequired reports whether this visit's quotes need a buyer phone
+// because no WhatsApp number can take them.
+func (v Visit) PhoneRequired(ctx context.Context) (bool, error) {
+	// The workspace is already loaded: most visits need no query.
+	if _, ok := usablePhone(v.Workspace.WhatsappDefault); ok {
+		return false, nil
+	}
+	_, reachable, err := v.handoffPhone(ctx)
+	return !reachable, err
+}
+
+// handoffPhone is the number quotes open a chat with: the active link
+// owner's own, or else the workspace default. It is false when neither
+// is usable.
+func (v Visit) handoffPhone(ctx context.Context) (phone.Phone, bool, error) {
 	owner, err := model.Query[models.WorkspaceMember]().
 		WhereEq("workspace_id", v.Link.WorkspaceID).WhereEq("id", v.Link.CreatedByMemberID).First(ctx)
 	if err != nil && !db.IsNotFound(err) {
-		return nil, err
+		return phone.Phone{}, false, err
 	}
-	if err == nil && owner.Active && owner.WhatsappNumber != nil {
-		phones = append(phones, *owner.WhatsappNumber)
+	if err == nil && owner.Active {
+		if number, ok := usablePhone(owner.WhatsappNumber); ok {
+			return number, true, nil
+		}
 	}
-	if v.Workspace.WhatsappDefault != nil {
-		phones = append(phones, *v.Workspace.WhatsappDefault)
+	number, ok := usablePhone(v.Workspace.WhatsappDefault)
+	return number, ok, nil
+}
+
+func usablePhone(raw *string) (phone.Phone, bool) {
+	if raw == nil {
+		return phone.Phone{}, false
 	}
-	return phones, nil
+	number, err := phone.Parse(*raw)
+	return number, err == nil
 }
 
 func note(raw *string) *string {

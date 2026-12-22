@@ -16,6 +16,9 @@ import (
 	"app/models"
 )
 
+// maxGeneratedSKU keeps SKUs made from long names readable.
+const maxGeneratedSKU = 40
+
 // ProductPatch describes an import-style product write, keyed by SKU.
 // Pointer fields stay nil when the source left them alone: an existing
 // product keeps the stored value, a new one takes the default (in stock,
@@ -55,7 +58,8 @@ type TierInput struct {
 // SaveProduct stores a full product record from the editor. A zero-ID
 // product is created; any other product is replaced in place, keeping
 // its ID and curated link picks. The SKU must stay unique in the
-// workspace, and a named category must belong to it.
+// workspace, and a named category must belong to it. A blank SKU keeps
+// the stored one, or gets one made from the name on a new product.
 func (w Writer) SaveProduct(ctx context.Context, product models.Product, in ProductInput) (models.Product, error) {
 	if !validStockStatus(in.StockStatus) {
 		return models.Product{}, fmt.Errorf("catalogwrite: stock status %q must be in_stock, low_stock or out_of_stock", in.StockStatus)
@@ -68,6 +72,16 @@ func (w Writer) SaveProduct(ctx context.Context, product models.Product, in Prod
 		if !found {
 			return models.Product{}, ErrCategoryNotFound
 		}
+	}
+	if in.SKU == "" {
+		in.SKU = product.SKU
+	}
+	if in.SKU == "" {
+		sku, err := w.skuFor(ctx, in.Name)
+		if err != nil {
+			return models.Product{}, err
+		}
+		in.SKU = sku
 	}
 	exists, err := scoped[models.Product](w.workspaceID).WhereEq("sku", in.SKU).WhereNe("id", product.ID).Exists(ctx)
 	if err != nil {
@@ -92,6 +106,32 @@ func (w Writer) SaveProduct(ctx context.Context, product models.Product, in Prod
 		return models.Product{}, err
 	}
 	return product, nil
+}
+
+// skuFor makes a free SKU out of a product name: "Taza blanca" becomes
+// TAZA-BLANCA, then TAZA-BLANCA-2 once that one is taken.
+func (w Writer) skuFor(ctx context.Context, name string) (string, error) {
+	base := strings.ToUpper(Slug(name))
+	if len(base) > maxGeneratedSKU {
+		base = strings.TrimRight(base[:maxGeneratedSKU], "-")
+	}
+	if base == "" {
+		base = "PRODUCTO"
+	}
+	// A slug holds only letters, digits and hyphens, so it has no LIKE wildcards.
+	similar, err := scoped[models.Product](w.workspaceID).WhereLike("sku", base+"%", true).Get(ctx)
+	if err != nil {
+		return "", err
+	}
+	taken := make(map[string]bool, len(similar))
+	for _, product := range similar {
+		taken[product.SKU] = true
+	}
+	sku := base
+	for n := 2; taken[sku]; n++ {
+		sku = fmt.Sprintf("%s-%d", base, n)
+	}
+	return sku, nil
 }
 
 // SetTiers replaces a product's tiers with the inputs, in input order:

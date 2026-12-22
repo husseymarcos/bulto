@@ -132,6 +132,46 @@ func (s Service) Attach(ctx context.Context, product models.Product, upload Uplo
 	})
 }
 
+// ReplaceCover puts an uploaded photo where the product's first one was,
+// so it becomes the photo buyers see. A product without photos just
+// gets it attached. Like Attach and Remove, files move only on commit.
+func (s Service) ReplaceCover(ctx context.Context, product models.Product, upload Upload) (models.ProductImage, error) {
+	return db.TransactionValue(ctx, func(tx context.Context) (models.ProductImage, error) {
+		cover, err := s.cover(tx, product.ID)
+		if err != nil && !db.IsNotFound(err) {
+			return models.ProductImage{}, err
+		}
+		replacing := err == nil
+		image, err := s.Attach(tx, product, upload)
+		if err != nil || !replacing {
+			return image, err
+		}
+		// One below the old cover: another photo may share its sort order,
+		// and ties go to the lowest ID.
+		if err := model.Update(tx, &image, db.Values{"sort_order": cover.SortOrder - 1}); err != nil {
+			return models.ProductImage{}, err
+		}
+		return image, s.Remove(tx, cover)
+	})
+}
+
+// RemoveCover deletes the product's first photo, if it has one.
+func (s Service) RemoveCover(ctx context.Context, product models.Product) error {
+	cover, err := s.cover(ctx, product.ID)
+	if db.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return s.Remove(ctx, cover)
+}
+
+func (s Service) cover(ctx context.Context, productID int64) (models.ProductImage, error) {
+	return s.scoped().WhereEq("product_id", productID).
+		OrderBy("sort_order").OrderBy("id").First(ctx)
+}
+
 func readUpload(upload Upload) ([]byte, error) {
 	file, err := upload.Open()
 	if err != nil {

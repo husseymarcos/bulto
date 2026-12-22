@@ -365,6 +365,35 @@ func TestSlugIsTheOneImplementation(t *testing.T) {
 	}
 }
 
+func TestSaveProductMakesASKUWhenItIsBlank(t *testing.T) {
+	s := newWriteSetup(t)
+	ctx := s.client.Context()
+	save := func(product models.Product, name string) models.Product {
+		t.Helper()
+		saved, err := s.writes.SaveProduct(ctx, product, catalogwrite.ProductInput{
+			Name: name, StockStatus: models.InStock, Active: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return saved
+	}
+	first := save(models.Product{}, "Lámpara LED 9W")
+	for _, c := range []struct{ name, want string }{
+		{"Lámpara LED 9W", "LAMPARA-LED-9W-2"},
+		{"Lámpara LED 9W", "LAMPARA-LED-9W-3"},
+		{"Lámpara", "LAMPARA"},
+		{"¿?", "PRODUCTO"},
+	} {
+		if got := save(models.Product{}, c.name).SKU; got != c.want {
+			t.Errorf("SKU for %q = %q, want %q", c.name, got, c.want)
+		}
+	}
+	if got := save(first, "Otro nombre").SKU; got != "LAMPARA-LED-9W" {
+		t.Errorf("SKU after renaming = %q, want the stored LAMPARA-LED-9W", got)
+	}
+}
+
 func TestSaveProductRejectsDuplicateSKUAndForeignCategory(t *testing.T) {
 	s := newWriteSetup(t)
 	ctx := s.client.Context()

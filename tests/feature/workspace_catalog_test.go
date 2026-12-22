@@ -284,26 +284,32 @@ func TestRepsSeeOnlyTheirOwnLinksAndQuotes(t *testing.T) {
 	}
 }
 
-func TestProductImageDestroyRequiresMatchingProduct(t *testing.T) {
+func TestProductUpdateRemovesItsOwnPhotoOnly(t *testing.T) {
 	client := tests.New(t)
 	workspace := client.Create(factories.Workspace)
 	admin := client.Create(factories.WorkspaceMember.For("workspace", workspace).State(factories.Admin))
 	product := client.Create(factories.Product.For("workspace", workspace))
 	otherProduct := client.Create(factories.Product.For("workspace", workspace))
 	image := client.Create(factories.ProductImage.For("product", product))
+	otherImage := client.Create(factories.ProductImage.For("product", otherProduct))
 
-	adminClient := client.ActingAs(admin.User)
-	base := fmt.Sprintf("/admin/%d", workspace.ID)
-	adminClient.DeleteJSON(fmt.Sprintf("%s/products/%d/images/%d", base, otherProduct.ID, image.ID)).
-		AssertNotFound()
-	if _, err := model.Find[models.ProductImage](client.Context(), image.ID); err != nil {
-		t.Fatalf("image under the wrong product URL was deleted: %v", err)
+	products := fmt.Sprintf("/admin/%d/products", workspace.ID)
+	form := map[string]any{
+		"name": product.Name, "stock_status": "in_stock", "active": true,
+		"tiers": []map[string]any{{"id": 0, "label": "Unidad", "units_per_pack": 1, "min_packs": 1}},
 	}
-
-	adminClient.DeleteJSON(fmt.Sprintf("%s/products/%d/images/%d", base, product.ID, image.ID)).
-		AssertRedirect(fmt.Sprintf("%s/products/%d/edit", base, product.ID))
+	adminClient := client.ActingAs(admin.User)
+	adminClient.PutJSON(fmt.Sprintf("%s/%d", products, product.ID), form).AssertRedirect(products)
+	if _, err := model.Find[models.ProductImage](client.Context(), image.ID); err != nil {
+		t.Fatalf("saving without touching the photo lost it: %v", err)
+	}
+	form["remove_image"] = true
+	adminClient.PutJSON(fmt.Sprintf("%s/%d", products, product.ID), form).AssertRedirect(products)
 	if _, err := model.Find[models.ProductImage](client.Context(), image.ID); !db.IsNotFound(err) {
-		t.Fatalf("image still exists after destroy: %v", err)
+		t.Fatalf("photo still exists after removing it: %v", err)
+	}
+	if _, err := model.Find[models.ProductImage](client.Context(), otherImage.ID); err != nil {
+		t.Fatalf("another product's photo was deleted: %v", err)
 	}
 }
 

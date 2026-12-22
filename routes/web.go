@@ -35,7 +35,6 @@ import (
 	"app/handlers/pricelists/prices"
 	"app/handlers/products"
 	"app/handlers/products/categories"
-	"app/handlers/products/images"
 	"app/handlers/quotes"
 	"app/handlers/registrations"
 	"app/handlers/sessions"
@@ -98,8 +97,6 @@ func Web(route *routing.Router, cfg *config.Config) {
 		manage.Get("/products/{product}/edit", products.Edit).Name("products.edit")
 		manage.Put("/products/{product}", products.Update)
 		manage.Delete("/products/{product}", products.Destroy)
-		manage.Post("/products/{product}/images", images.Store)
-		manage.Delete("/products/{product}/images/{image}", images.Destroy)
 
 		manage.Get("/categories", categories.Index).Name("categories.index")
 		manage.Post("/categories", categories.Store)

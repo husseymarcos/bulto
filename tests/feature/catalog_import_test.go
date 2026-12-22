@@ -198,9 +198,13 @@ func TestProductImageUploadGeneratesWebPVariants(t *testing.T) {
 	queued := queuetest.New(client)
 	product := client.Create(factories.Product.Recycle(workspace))
 
-	client.Upload(fmt.Sprintf("%s/products/%d/images", base, product.ID), nil,
-		webtest.FakeImage("image", "foto.png", 1200, 900)).
-		AssertRedirect(fmt.Sprintf("%s/products/%d/edit", base, product.ID))
+	client.Upload(fmt.Sprintf("%s/products/%d", base, product.ID), url.Values{
+		"_method": {"PUT"}, "sku": {product.SKU}, "name": {product.Name},
+		"stock_status": {"in_stock"}, "active": {"1"},
+		"tiers[0][id]": {"0"}, "tiers[0][label]": {"Unidad"},
+		"tiers[0][units_per_pack]": {"1"}, "tiers[0][min_packs]": {"1"},
+	}, webtest.FakeImage("image", "foto.png", 1200, 900)).
+		AssertRedirect(base + "/products")
 
 	pushed := queued.Pushed[productimages.OptimizeProductImage]()
 	if len(pushed) != 1 {

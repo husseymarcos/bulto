@@ -316,7 +316,7 @@ function ContactLink({ href, className = '' }: { href: string; className?: strin
 const questions = [
     {
         q: '¿Cuánto cuesta?',
-        a: 'Nada durante la beta, y no pedimos tarjeta. Antes de que haya un plan pago te avisamos.',
+        a: 'Nada, y no pedimos tarjeta. Antes de que haya un plan pago te avisamos.',
     },
     {
         q: '¿Mi comprador necesita crear una cuenta?',

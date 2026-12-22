@@ -59,7 +59,7 @@ export function Hero() {
                     </CTA>
                 </div>
                 <p {...rise(6)} className="landing-rise mt-4 text-sm text-neutral-500">
-                    Gratis durante la beta, sin tarjeta.
+                    Gratis, sin tarjeta.
                 </p>
             </div>
             <div>

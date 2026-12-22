@@ -45,6 +45,9 @@ registry:
 # x86_64 with limited RAM/disk headroom).
 builder:
     arch: amd64
+    cache:
+        type: registry
+        options: mode=max
 
 # SQLite database (including queue tables), product
 # images (public disk) and import spreadsheets (local disk) live here.

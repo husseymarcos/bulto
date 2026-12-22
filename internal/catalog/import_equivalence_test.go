@@ -56,7 +56,7 @@ func referenceImportCSV(data []byte) ([]ImportRow, []RowError, error) {
 	if len(records) == 0 {
 		return nil, nil, fmt.Errorf("the file is empty")
 	}
-	return ParseImportRows(records)
+	return parseTextRows(records)
 }
 
 // csvImportMode is one way ParseImportCSV can run: serial, or split

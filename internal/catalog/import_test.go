@@ -98,8 +98,38 @@ func TestParsePriceTextErrorMessages(t *testing.T) {
 	}
 }
 
+// parseTextRows is ParseImportRows over typed text cells.
+func parseTextRows(rows [][]string) ([]ImportRow, []RowError, error) {
+	all := make([][]Cell, len(rows))
+	for i, row := range rows {
+		all[i] = textCells(nil, row)
+	}
+	return ParseImportRows(all)
+}
+
+func TestNumberCellPrices(t *testing.T) {
+	tests := []struct {
+		text string
+		want int64
+	}{
+		{"19.99", 1999}, {"12.125", 1213}, {"12.124", 1212}, {"850", 85000},
+		{"0.1", 10}, {"0.005", 1}, {"9.999", 1000}, {"1234567.5", 123456750},
+	}
+	for _, test := range tests {
+		got, err := parseNumberPrice(test.text)
+		if err != nil || got != test.want {
+			t.Errorf("parseNumberPrice(%q) = %d, %v, want %d", test.text, got, err, test.want)
+		}
+	}
+	for _, text := range []string{"-3.5", "92233720368547758.08", "99999999999999999999"} {
+		if _, err := parseNumberPrice(text); err == nil {
+			t.Errorf("parseNumberPrice(%q) succeeded, want an error", text)
+		}
+	}
+}
+
 func TestParseImportRows(t *testing.T) {
-	rows, errs, err := ParseImportRows([][]string{
+	rows, errs, err := parseTextRows([][]string{
 		{"SKU", "Nombre", "Categoría", "Precio", "tier_label", "units_per_pack"},
 		{"TAZA-12", "Taza", "Bazar", "1.234,56", "Unidad", "1"},
 		{"", "Sin sku", "Bazar", "10,00", "Unidad", "1"},
@@ -125,7 +155,7 @@ func TestParseImportRows(t *testing.T) {
 }
 
 func TestParseImportRowsMissingHeaderColumn(t *testing.T) {
-	_, _, err := ParseImportRows([][]string{{"name"}, {"Taza"}})
+	_, _, err := parseTextRows([][]string{{"name"}, {"Taza"}})
 	if err == nil {
 		t.Fatal("want fatal error for missing sku column")
 	}
@@ -136,7 +166,7 @@ func TestReadCSVRowsSemicolonDelimiter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	parsed, errs, err := ParseImportRows(rows)
+	parsed, errs, err := parseTextRows(rows)
 	if err != nil || len(errs) != 0 || len(parsed) != 1 {
 		t.Fatalf("parsed=%+v errs=%+v err=%v", parsed, errs, err)
 	}
@@ -146,7 +176,7 @@ func TestReadCSVRowsSemicolonDelimiter(t *testing.T) {
 }
 
 func TestParseImportRowsCaseAndShortRows(t *testing.T) {
-	rows, errs, err := ParseImportRows([][]string{
+	rows, errs, err := parseTextRows([][]string{
 		{"sku", "name", "stock_status", "active", "price", "price"},
 		{"A-1", "Taza", "IN_STOCK", "SÍ", "2,50", "9,99"},
 		{"B-2", "Plato"},
@@ -247,7 +277,7 @@ func parseViaPipeline(t *testing.T, in string) ([]ImportRow, []RowError, error) 
 	if err != nil {
 		return nil, nil, err
 	}
-	return ParseImportRows(raw)
+	return parseTextRows(raw)
 }
 
 func equalStrPtr(a, b *string) bool {

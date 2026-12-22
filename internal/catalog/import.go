@@ -41,6 +41,14 @@ type ImportRow struct {
 	PriceCents   *int64
 }
 
+// Cell is one spreadsheet cell. Number marks a cell the spreadsheet stored
+// as a number, whose Text is a plain decimal with a '.' separator. Every
+// other cell is text somebody typed, where "12.125" means twelve thousand.
+type Cell struct {
+	Text   string
+	Number bool
+}
+
 // ParsePriceText converts a spreadsheet price to integer cents. It accepts
 // LATAM ("1.234,56") and US ("1,234.56") grouping, an optional "$" or "US$"
 // prefix, and plain integers ("850" means 850.00). A lone separator followed
@@ -71,6 +79,44 @@ func ParsePriceText(text string) (cents int64, present bool, err error) {
 		return 0, false, fmt.Errorf("price %q: %w", text, err)
 	}
 	return total, true, nil
+}
+
+// parseNumberPrice converts a number cell to integer cents, rounding halves
+// up: a computed 12.125 is 12.13.
+func parseNumberPrice(text string) (int64, error) {
+	if strings.HasPrefix(text, "-") {
+		return 0, fmt.Errorf("price %q must not be negative", text)
+	}
+	whole, frac, _ := strings.Cut(text, ".")
+	if !allDigits(whole) || (frac != "" && !allDigits(frac)) {
+		return 0, fmt.Errorf("price %q: %w", text, errNotNumber)
+	}
+	padded := frac + "000"
+	var acc priceAcc
+	acc.addString(whole)
+	acc.addString(padded[:2])
+	cents, err := acc.result()
+	if err == nil && padded[2] >= '5' {
+		if cents == math.MaxInt64 {
+			err = errPriceOutOfRange
+		}
+		cents++
+	}
+	if err != nil {
+		return 0, fmt.Errorf("price %q is out of range", text)
+	}
+	return cents, nil
+}
+
+func priceCell(cells []Cell, idx int) (cents int64, present bool, err error) {
+	if idx < 0 || idx >= len(cells) {
+		return 0, false, nil
+	}
+	if cells[idx].Number {
+		cents, err = parseNumberPrice(cells[idx].Text)
+		return cents, err == nil, err
+	}
+	return ParsePriceText(cellAt(cells, idx))
 }
 
 func lowerASCII(b byte) byte {
@@ -292,7 +338,7 @@ var importColumns = map[string]string{
 // ParseImportRows normalizes raw spreadsheet rows (header first) into import
 // rows. A missing required column is fatal. Invalid values reject only their
 // own row and are reported in RowErrors; blank rows are skipped silently.
-func ParseImportRows(all [][]string) ([]ImportRow, []RowError, error) {
+func ParseImportRows(all [][]Cell) ([]ImportRow, []RowError, error) {
 	headerAt := -1
 	for i, row := range all {
 		if anyNonEmpty(row) {
@@ -331,7 +377,7 @@ func ParseImportRows(all [][]string) ([]ImportRow, []RowError, error) {
 }
 
 // ImportRowParser incrementally normalizes spreadsheet rows without requiring
-// the caller to materialize a full [][]string table first. Its output and
+// the caller to materialize a full [][]Cell table first. Its output and
 // errors match ParseImportRows identically.
 type ImportRowParser struct {
 	columns    importColumnIdx
@@ -348,8 +394,8 @@ func NewImportRowParser(hint int) *ImportRowParser {
 }
 
 // Feed processes one 1-based spreadsheet row. The caller may reuse the cells
-// slice after Feed returns (its string elements must remain immutable).
-func (p *ImportRowParser) Feed(rowNumber int64, cells []string) error {
+// slice after Feed returns (the cells' text must remain immutable).
+func (p *ImportRowParser) Feed(rowNumber int64, cells []Cell) error {
 	if !anyNonEmpty(cells) {
 		return nil
 	}
@@ -387,13 +433,13 @@ func (p *ImportRowParser) Finish() ([]ImportRow, []RowError, error) {
 
 // importColumnsFor maps a header row to column indexes. A missing required
 // column is fatal, matching ParseImportRows.
-func importColumnsFor(header []string) (importColumnIdx, error) {
+func importColumnsFor(header []Cell) (importColumnIdx, error) {
 	columns := importColumnIdx{
 		sku: -1, name: -1, description: -1, category: -1, stockStatus: -1,
 		active: -1, tierLabel: -1, unitsPerPack: -1, minPacks: -1, price: -1,
 	}
 	for i, cell := range header {
-		key := strings.ToLower(strings.TrimSpace(cell))
+		key := strings.ToLower(strings.TrimSpace(cell.Text))
 		if field, ok := importColumns[key]; ok {
 			columns.set(field, i)
 		}
@@ -503,14 +549,14 @@ func trimSpaceFast(s string) string {
 	return strings.TrimSpace(s)
 }
 
-func cellAt(cells []string, idx int) string {
+func cellAt(cells []Cell, idx int) string {
 	if idx < 0 || idx >= len(cells) {
 		return ""
 	}
-	return trimSpaceFast(cells[idx])
+	return trimSpaceFast(cells[idx].Text)
 }
 
-func parseImportRow(cells []string, columns importColumnIdx, arenas *importArenas, rowNumber int64) (ImportRow, *RowError) {
+func parseImportRow(cells []Cell, columns importColumnIdx, arenas *importArenas, rowNumber int64) (ImportRow, *RowError) {
 	row := ImportRow{
 		Row: rowNumber, SKU: cellAt(cells, columns.sku), Name: cellAt(cells, columns.name),
 		TierLabel: cellAt(cells, columns.tierLabel), UnitsPerPack: 1, MinPacks: 1,
@@ -557,7 +603,7 @@ func parseImportRow(cells []string, columns importColumnIdx, arenas *importArena
 	if err != nil {
 		return fail(err.Error())
 	}
-	if cents, present, perr := ParsePriceText(cellAt(cells, columns.price)); perr != nil {
+	if cents, present, perr := priceCell(cells, columns.price); perr != nil {
 		return fail(perr.Error())
 	} else if present {
 		row.PriceCents = arenas.centsPtr(cents)
@@ -667,9 +713,16 @@ func parsePackCount(v string, fallback int64) (int64, error) {
 	return n, nil
 }
 
-func anyNonEmpty(cells []string) bool {
+func textCells(cells []Cell, texts []string) []Cell {
+	for _, text := range texts {
+		cells = append(cells, Cell{Text: text})
+	}
+	return cells
+}
+
+func anyNonEmpty(cells []Cell) bool {
 	for _, c := range cells {
-		if hasNonSpace(c) {
+		if hasNonSpace(c.Text) {
 			return true
 		}
 	}
@@ -721,7 +774,7 @@ func ParseImportCSV(data []byte) ([]ImportRow, []RowError, error) {
 	var columns importColumnIdx
 	recordsSeen := 0
 	dataStart := -1
-	fields := make([]string, 0, 16)
+	fields := make([]Cell, 0, 16)
 	var slab quoteSlab
 	for pos := 0; pos < len(data) && dataStart < 0; {
 		lineEnd, next := csvLineBounds(data, pos, len(data))
@@ -837,9 +890,10 @@ func parseImportCSVFallback(data []byte, delim byte) ([]ImportRow, []RowError, e
 		rows       []ImportRow
 		errs       []RowError
 		arenas     importArenas
+		rec        []Cell
 	)
 	for {
-		rec, err := reader.Read()
+		texts, err := reader.Read()
 		if err == io.EOF {
 			break
 		}
@@ -847,6 +901,7 @@ func parseImportCSVFallback(data []byte, delim byte) ([]ImportRow, []RowError, e
 			return nil, nil, err
 		}
 		records++
+		rec = textCells(rec[:0], texts)
 		if !haveHeader {
 			if !anyNonEmpty(rec) {
 				continue
@@ -938,7 +993,7 @@ func (s *quoteSlab) unescape(src []byte) string {
 // Lines without any '"' go straight to splitCSVLine. Returns ok=false when
 // the line has a multiline/unclosed quote, a bare quote in an unquoted field,
 // or trailing characters after a closing quote.
-func splitCSVLineAny(data []byte, text string, delim byte, start, lineEnd int, fields []string, slab *quoteSlab) ([]string, bool) {
+func splitCSVLineAny(data []byte, text string, delim byte, start, lineEnd int, fields []Cell, slab *quoteSlab) ([]Cell, bool) {
 	if bytes.IndexByte(data[start:lineEnd], '"') < 0 {
 		return splitCSVLine(data, text, delim, start, lineEnd, fields), true
 	}
@@ -947,7 +1002,7 @@ func splitCSVLineAny(data []byte, text string, delim byte, start, lineEnd int, f
 
 // splitCSVLineQuoted splits one line containing at least one '"' according to
 // encoding/csv rules (TrimLeadingSpace=true, LazyQuotes=false).
-func splitCSVLineQuoted(data []byte, text string, delim byte, start, lineEnd int, fields []string, slab *quoteSlab) ([]string, bool) {
+func splitCSVLineQuoted(data []byte, text string, delim byte, start, lineEnd int, fields []Cell, slab *quoteSlab) ([]Cell, bool) {
 	for {
 		fs := start
 		if fs < lineEnd && (data[fs] <= ' ' || data[fs] >= 0x80) {
@@ -974,9 +1029,9 @@ func splitCSVLineQuoted(data []byte, text string, delim byte, start, lineEnd int
 					return fields, false
 				}
 				if hasEscaped {
-					fields = append(fields, slab.unescape(data[contentStart:q]))
+					fields = append(fields, Cell{Text: slab.unescape(data[contentStart:q])})
 				} else {
-					fields = append(fields, text[contentStart:q])
+					fields = append(fields, Cell{Text: text[contentStart:q]})
 				}
 				if q+1 == lineEnd {
 					return fields, true
@@ -993,7 +1048,7 @@ func splitCSVLineQuoted(data []byte, text string, delim byte, start, lineEnd int
 		if bytes.IndexByte(data[fs:end], '"') >= 0 {
 			return fields, false
 		}
-		fields = append(fields, text[fs:end])
+		fields = append(fields, Cell{Text: text[fs:end]})
 		if end == lineEnd {
 			return fields, true
 		}
@@ -1030,7 +1085,7 @@ func csvLineBounds(data []byte, pos, end int) (lineEnd, next int) {
 
 // splitCSVLine fills fields with the line's fields (leading spaces trimmed),
 // reusing the caller's buffer.
-func splitCSVLine(data []byte, text string, delim byte, start, lineEnd int, fields []string) []string {
+func splitCSVLine(data []byte, text string, delim byte, start, lineEnd int, fields []Cell) []Cell {
 	for {
 		end := lineEnd
 		if i := bytes.IndexByte(data[start:lineEnd], delim); i >= 0 {
@@ -1040,7 +1095,7 @@ func splitCSVLine(data []byte, text string, delim byte, start, lineEnd int, fiel
 		if fs >= end || data[fs] <= ' ' || data[fs] >= 0x80 {
 			fs = trimLeadingSpace(data, start, end)
 		}
-		fields = append(fields, text[fs:end])
+		fields = append(fields, Cell{Text: text[fs:end]})
 		if end == lineEnd {
 			return fields
 		}
@@ -1089,7 +1144,7 @@ func parseImportCSVRange(data []byte, text string, delim byte, columns importCol
 	arenas := newImportArenas(hint)
 	var errs []RowError
 	var records int64
-	fields := make([]string, 0, 16)
+	fields := make([]Cell, 0, 16)
 	var slab quoteSlab
 	for pos := start; pos < end; {
 		lineEnd, next := csvLineBounds(data, pos, end)

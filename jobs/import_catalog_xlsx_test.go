@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"archive/zip"
 	"bytes"
 	"reflect"
 	"testing"
@@ -24,7 +25,66 @@ func parseXLSXViaExcelize(data []byte) ([]catalog.ImportRow, []catalog.RowError,
 	if err != nil {
 		return nil, nil, err
 	}
-	return catalog.ParseImportRows(raw)
+	all := make([][]catalog.Cell, len(raw))
+	for i, row := range raw {
+		for _, text := range row {
+			all[i] = append(all[i], catalog.Cell{Text: text})
+		}
+	}
+	return catalog.ParseImportRows(all)
+}
+
+// xlsxWithPriceCell builds a one-product workbook whose price cell is raw
+// worksheet XML, because excelize writes shorter numbers than Excel does.
+func xlsxWithPriceCell(t *testing.T, cell string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	text := func(ref, value string) string {
+		return `<c r="` + ref + `" t="inlineStr"><is><t>` + value + `</t></is></c>`
+	}
+	for name, content := range map[string]string{
+		"xl/workbook.xml": `<workbook><sheets><sheet name="Lista" sheetId="1"/></sheets></workbook>`,
+		"xl/worksheets/sheet1.xml": `<worksheet><sheetData><row r="1">` +
+			text("A1", "sku") + text("B1", "nombre") + text("C1", "precio") +
+			`</row><row r="2">` + text("A2", "T-1") + text("B2", "Taza") + cell + `</row></sheetData></worksheet>`,
+	} {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestXLSXPricesAsExcelStoresThem(t *testing.T) {
+	tests := []struct {
+		name, cell string
+		want       int64
+	}{
+		{"binary noise", `<c r="C2"><v>19.989999999999998</v></c>`, 1999},
+		{"computed fraction", `<c r="C2"><f>48.5/4*1</f><v>12.125</v></c>`, 1213},
+		{"explicit number type", `<c r="C2" t="n"><v>1234.5</v></c>`, 123450},
+		{"exponent", `<c r="C2"><v>1.25E3</v></c>`, 125000},
+		{"typed text keeps thousands", `<c r="C2" t="inlineStr"><is><t>12.125</t></is></c>`, 1212500},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			rows, errs, err := parseStoredImport(xlsxWithPriceCell(t, test.cell), "imports/lista.xlsx")
+			if err != nil || len(errs) != 0 || len(rows) != 1 || rows[0].PriceCents == nil {
+				t.Fatalf("rows=%+v errs=%+v err=%v", rows, errs, err)
+			}
+			if *rows[0].PriceCents != test.want {
+				t.Fatalf("price = %d, want %d", *rows[0].PriceCents, test.want)
+			}
+		})
+	}
 }
 
 func TestParseXLSXStreamMatchesExcelize(t *testing.T) {

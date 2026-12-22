@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"math"
 	"path"
 	"strconv"
 	"strings"
@@ -233,7 +234,7 @@ func readSharedStrings(f *zip.File) ([]string, error) {
 // parser with a single reusable row slice.
 func streamWorksheet(r io.Reader, sharedStrings []string, parser *catalog.ImportRowParser) error {
 	br := bufio.NewReaderSize(r, 64<<10)
-	cells := make([]string, 0, 16)
+	cells := make([]catalog.Cell, 0, 16)
 	var valBuf strings.Builder
 
 	var (
@@ -243,7 +244,7 @@ func streamWorksheet(r io.Reader, sharedStrings []string, parser *catalog.Import
 		inCell    bool
 		cellCol   int
 		prevCol   int
-		cellType  byte // 0=num/default, 's'=shared, 'b'=bool, 'i'=inlineStr, 't'=str/e
+		cellType  byte // 0=number, 's'=shared, 'b'=bool, 'i'=inlineStr, 't'=str/e
 		inVal     bool
 		inInline  bool
 		inInlineT bool
@@ -338,10 +339,10 @@ func streamWorksheet(r io.Reader, sharedStrings []string, parser *catalog.Import
 			valBuf.Reset()
 		case closing && string(name) == "c" && inCell:
 			val := resolveCellValue(cellType, valBuf.String(), sharedStrings)
-			if val != "" {
+			if val.Text != "" {
 				if cellCol >= len(cells) {
 					for len(cells) <= cellCol {
-						cells = append(cells, "")
+						cells = append(cells, catalog.Cell{})
 					}
 				}
 				cells[cellCol] = val
@@ -374,25 +375,53 @@ func streamWorksheet(r io.Reader, sharedStrings []string, parser *catalog.Import
 	}
 }
 
-func resolveCellValue(cellType byte, raw string, sharedStrings []string) string {
+func resolveCellValue(cellType byte, raw string, sharedStrings []string) catalog.Cell {
 	switch cellType {
+	case 0:
+		return numberCell(raw)
 	case 's':
 		idx, err := strconv.Atoi(raw)
 		if err == nil && idx >= 0 && idx < len(sharedStrings) {
-			return sharedStrings[idx]
+			return catalog.Cell{Text: sharedStrings[idx]}
 		}
-		return ""
+		return catalog.Cell{}
 	case 'b':
 		if raw == "1" {
-			return "TRUE"
+			return catalog.Cell{Text: "TRUE"}
 		}
 		if raw == "0" {
-			return "FALSE"
+			return catalog.Cell{Text: "FALSE"}
 		}
-		return raw
-	default:
-		return raw
 	}
+	return catalog.Cell{Text: raw}
+}
+
+// numberCell reads a stored number the way Excel shows it. Excel writes the
+// nearest binary double with 17 digits (19.99 is stored as
+// 19.989999999999998) but only ever displays 15 significant ones.
+func numberCell(raw string) catalog.Cell {
+	raw = strings.TrimSpace(raw)
+	if len(raw) <= 15 && isDigits(raw) {
+		return catalog.Cell{Text: raw, Number: raw != ""}
+	}
+	value, err := strconv.ParseFloat(raw, 64)
+	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
+		return catalog.Cell{Text: raw}
+	}
+	shown, err := strconv.ParseFloat(strconv.FormatFloat(value, 'e', 14, 64), 64)
+	if err != nil {
+		return catalog.Cell{Text: raw}
+	}
+	return catalog.Cell{Text: strconv.FormatFloat(shown, 'f', -1, 64), Number: true}
+}
+
+func isDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func readTag(br *bufio.Reader) ([]byte, error) {
@@ -544,6 +573,8 @@ func parseCellType(tag []byte) byte {
 		return 0
 	}
 	switch string(val) {
+	case "n":
+		return 0
 	case "s":
 		return 's'
 	case "b":

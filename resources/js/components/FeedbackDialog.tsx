@@ -190,7 +190,7 @@ export function FeedbackDialog({
             onClick={(event) => {
                 if (event.target === event.currentTarget) onClose();
             }}
-            className="sheet-in mx-0 mt-auto mb-[var(--keyboard,0px)] max-h-[calc(100dvh-var(--keyboard,0px)-0.75rem)] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-2xl border-0 bg-neutral-900 p-0 text-inherit backdrop:bg-black/60 sm:m-auto sm:max-w-md sm:rounded-2xl"
+            className="sheet-in bottom-[var(--keyboard,0px)] mx-0 mt-auto mb-0 max-h-[calc(100dvh-var(--keyboard,0px)-0.75rem)] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-2xl border-0 bg-neutral-900 p-0 text-inherit backdrop:bg-black/60 sm:m-auto sm:max-w-md sm:rounded-2xl"
         >
             <div
                 ref={panelRef}
@@ -294,6 +294,7 @@ export function FeedbackDialog({
                                 id={messageId}
                                 ref={textareaRef}
                                 rows={4}
+                                readOnly={form.processing}
                                 value={form.data.message}
                                 onChange={(event) => {
                                     form.setData('message', event.target.value);

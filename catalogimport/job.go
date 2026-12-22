@@ -1,10 +1,11 @@
-package jobs
+package catalogimport
 
 import (
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 
 	"go.laravel.com/db"
 	"go.laravel.com/model"
@@ -17,7 +18,7 @@ import (
 
 // errImporterNotAdmin aborts the whole import when the member who queued
 // it is no longer an active admin of the workspace.
-var errImporterNotAdmin = errors.New("jobs: importer is no longer an active admin of this workspace")
+var errImporterNotAdmin = errors.New("catalogimport: importer is no longer an active admin of this workspace")
 
 // importChunkSize bounds how many rows one chunk transaction applies
 // before committing and re-checking the importer's admin membership.
@@ -26,7 +27,8 @@ const importChunkSize = 1000
 // ImportCatalog reads one stored spreadsheet (CSV or XLSX) and applies it to
 // the spreadsheet. Existing SKUs update in place, so shared catalog links keep
 // pointing at the same products. Rows run in bounded chunks, and a bad
-// row is recorded on the import and never aborts the valid rows.
+// row is recorded on the import and never aborts the valid rows. The
+// messages it records are shown to the wholesaler as they are.
 type ImportCatalog struct {
 	ImportID int64
 }
@@ -38,17 +40,10 @@ func (j ImportCatalog) Handle(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	fail := func(message string) error {
-		imp.Status = models.ImportFailed
-		imp.Errors = db.NewJSON([]spreadsheet.RowError{{Message: message}})
-		_ = updateImport(ctx, &imp, db.Values{
-			"status": imp.Status, "errors_json": imp.Errors, "failed_rows": imp.TotalRows,
-		})
-		return nil
-	}
+	fail := func(message string) error { return recordFailure(ctx, imp.ID, message) }
 	if _, err := models.RequireActiveAdminByMemberID(ctx, imp.ImportedByMemberID, imp.WorkspaceID); err != nil {
 		if errors.Is(err, models.ErrMemberNotActive) || errors.Is(err, models.ErrMemberNotAdmin) {
-			return fail("the importer is no longer an active admin of this workspace")
+			return fail(demotedMessage)
 		}
 		return err
 	}
@@ -58,20 +53,20 @@ func (j ImportCatalog) Handle(ctx context.Context) error {
 		return err
 	}
 	if !listed {
-		return fail("the target price list is not part of this workspace")
+		return fail("La lista de precios elegida ya no existe.")
 	}
 
 	data, err := readStored(ctx, imp.StoragePath)
 	if err != nil {
-		return fail(fmt.Sprintf("could not read the uploaded file: %v", err))
+		slog.ErrorContext(ctx, "reading an uploaded price list failed", "import_id", imp.ID, "err", err)
+		return fail("No pudimos leer el archivo. Volvé a subirlo.")
 	}
 	rows, errs, err := spreadsheet.Read(imp.StoragePath, data)
 	if err != nil {
 		return fail(err.Error())
 	}
 
-	imp.Status = models.ImportRunning
-	if err := updateImport(ctx, &imp, db.Values{"status": imp.Status}); err != nil {
+	if err := model.Update(ctx, &imp, db.Values{"status": models.ImportRunning}); err != nil {
 		return err
 	}
 	imported := int64(0)
@@ -79,7 +74,7 @@ func (j ImportCatalog) Handle(ctx context.Context) error {
 		end := min(start+importChunkSize, len(rows))
 		count, chunkErrs, err := applyImportChunk(ctx, imp, imported, rows[start:end])
 		if errors.Is(err, errImporterNotAdmin) {
-			return fail("the importer is no longer an active admin of this workspace")
+			return fail(demotedMessage)
 		}
 		if err != nil {
 			return err
@@ -88,24 +83,42 @@ func (j ImportCatalog) Handle(ctx context.Context) error {
 		errs = append(errs, chunkErrs...)
 	}
 	failed := int64(len(errs))
-	imp.Status = models.ImportCompleted
-	imp.TotalRows = imported + failed
-	imp.ImportedRows = imported
-	imp.FailedRows = failed
-	imp.Errors = db.NewJSON(errs)
-	err = updateImport(ctx, &imp, db.Values{
-		"status": imp.Status, "total_rows": imp.TotalRows,
-		"imported_rows": imp.ImportedRows, "failed_rows": imp.FailedRows,
-		"errors_json": imp.Errors,
+	return model.Update(ctx, &imp, db.Values{
+		"status": models.ImportCompleted, "total_rows": imported + failed,
+		"imported_rows": imported, "failed_rows": failed, "errors_json": db.NewJSON(errs),
+	})
+}
+
+// Failed closes an import whose job gave up, so nobody waits on it forever.
+func (j ImportCatalog) Failed(ctx context.Context, _ error) error {
+	return recordFailure(ctx, j.ImportID, interruptedMessage)
+}
+
+const (
+	demotedMessage     = "Quien subió el archivo ya no es administrador de esta empresa."
+	interruptedMessage = "La importación se interrumpió. Volvé a subir el archivo: no se duplica nada."
+)
+
+// recordFailure ends an import early. Rows its finished chunks brought in stay
+// counted in imported_rows.
+func recordFailure(ctx context.Context, importID int64, message string) error {
+	_, err := model.Query[models.CatalogImport]().WhereEq("id", importID).Update(ctx, db.Values{
+		"status": models.ImportFailed, "errors_json": db.NewJSON([]spreadsheet.RowError{{Message: message}}),
 	})
 	return err
 }
 
-func updateImport(ctx context.Context, imp *models.CatalogImport, values db.Values) error {
-	return db.Transaction(ctx, func(tx context.Context) error {
-		_, err := model.Query[models.CatalogImport]().WhereEq("id", imp.ID).Update(tx, values)
-		return err
-	})
+// rowMessage words why the catalog writer rejected a row the spreadsheet
+// reader accepted.
+func rowMessage(ctx context.Context, row spreadsheet.Row, err error) string {
+	switch {
+	case errors.Is(err, catalogwrite.ErrPriceTooLarge):
+		return "el precio supera el máximo permitido."
+	case errors.Is(err, catalogwrite.ErrCategoryName) && row.Category != nil:
+		return fmt.Sprintf("la categoría %q necesita letras o números.", *row.Category)
+	}
+	slog.ErrorContext(ctx, "storing an imported row failed", "sku", row.SKU, "err", err)
+	return "no pudimos guardar esta fila. Volvé a subir el archivo."
 }
 
 func readStored(ctx context.Context, storagePath string) ([]byte, error) {
@@ -126,7 +139,7 @@ func readStored(ctx context.Context, storagePath string) ([]byte, error) {
 
 // applyImportChunk writes one chunk of rows after the importedBefore ones and
 // records the new count with them, so the stored import never claims fewer
-// rows than the catalog holds.
+// rows than the catalog holds. A retried job starts over, hence the max.
 func applyImportChunk(ctx context.Context, imp models.CatalogImport, importedBefore int64, rows []spreadsheet.Row) (int64, []spreadsheet.RowError, error) {
 	var imported int64
 	var errs []spreadsheet.RowError
@@ -164,10 +177,10 @@ func applyImportChunk(ctx context.Context, imp models.CatalogImport, importedBef
 		imported = int64(applied)
 		for _, rowErr := range rowErrs {
 			row := rows[rowErr.Index]
-			errs = append(errs, spreadsheet.RowError{Row: row.Row, SKU: row.SKU, Message: rowErr.Err.Error()})
+			errs = append(errs, spreadsheet.RowError{Row: row.Row, SKU: row.SKU, Message: rowMessage(ctx, row, rowErr.Err)})
 		}
 		_, err = model.Query[models.CatalogImport]().WhereEq("id", imp.ID).
-			Update(tx, db.Values{"imported_rows": importedBefore + imported})
+			Update(tx, db.Values{"imported_rows": db.Raw("max(imported_rows, ?)", importedBefore+imported)})
 		return err
 	})
 	if errors.Is(err, models.ErrMemberNotActive) || errors.Is(err, models.ErrMemberNotAdmin) {

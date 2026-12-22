@@ -9,8 +9,8 @@ import (
 	"go.laravel.com/model"
 	"go.laravel.com/storage"
 
+	"app/catalogimport"
 	"app/database/factories"
-	"app/jobs"
 	"app/models"
 	"app/tests"
 )
@@ -46,7 +46,7 @@ func BenchmarkImportCatalogJobReimport(b *testing.B) {
 	if err := model.Create(ctx, &seedImp); err != nil {
 		b.Fatal(err)
 	}
-	if err := (jobs.ImportCatalog{ImportID: seedImp.ID}).Handle(ctx); err != nil {
+	if err := (catalogimport.ImportCatalog{ImportID: seedImp.ID}).Handle(ctx); err != nil {
 		b.Fatal(err)
 	}
 
@@ -82,7 +82,7 @@ func BenchmarkImportCatalogJobReimport(b *testing.B) {
 			id = imp2.ID
 		}
 		i++
-		if err := (jobs.ImportCatalog{ImportID: id}).Handle(ctx); err != nil {
+		if err := (catalogimport.ImportCatalog{ImportID: id}).Handle(ctx); err != nil {
 			b.Fatal(err)
 		}
 	}

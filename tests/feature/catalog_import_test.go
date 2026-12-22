@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"testing"
 
 	"github.com/gen2brain/webp"
@@ -18,8 +19,10 @@ import (
 	"go.laravel.com/storage"
 	"go.laravel.com/webtest"
 
+	"app/catalogimport"
 	"app/database/factories"
-	"app/jobs"
+	"app/database/migrations"
+	"app/internal/spreadsheet"
 	"app/models"
 	"app/productimages"
 	"app/tests"
@@ -49,7 +52,7 @@ func TestImportUploadQueuesTheJob(t *testing.T) {
 		webtest.File{Field: "file", Name: "precios.csv", Content: []byte(importCSV)}).
 		AssertRedirect(base + "/imports")
 
-	pushed := queued.Pushed[jobs.ImportCatalog]()
+	pushed := queued.Pushed[catalogimport.ImportCatalog]()
 	if len(pushed) != 1 {
 		t.Fatalf("pushed %d import jobs, want 1", len(pushed))
 	}
@@ -245,7 +248,7 @@ func TestImportJobFailsWhenImporterIsDemoted(t *testing.T) {
 	if err := model.Update(ctx, &admin, db.Values{"role": models.RoleRep}); err != nil {
 		t.Fatal(err)
 	}
-	client.Attempt(jobs.ImportCatalog{ImportID: imp.ID}).AssertSucceeded()
+	client.Attempt(catalogimport.ImportCatalog{ImportID: imp.ID}).AssertSucceeded()
 
 	got, err := model.Find[models.CatalogImport](ctx, imp.ID)
 	if err != nil {
@@ -293,7 +296,7 @@ func TestImportJobCanceledContextReturnsCanceled(t *testing.T) {
 	}
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	err := jobs.ImportCatalog{ImportID: imp.ID}.Handle(canceled)
+	err := catalogimport.ImportCatalog{ImportID: imp.ID}.Handle(canceled)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Handle with canceled context = %v, want context.Canceled", err)
 	}
@@ -359,7 +362,7 @@ func runImport(t *testing.T, client *laraveltest.Client, workspace models.Worksp
 	if err := model.Create(ctx, &imp); err != nil {
 		t.Fatal(err)
 	}
-	client.Attempt(jobs.ImportCatalog{ImportID: imp.ID}).AssertSucceeded()
+	client.Attempt(catalogimport.ImportCatalog{ImportID: imp.ID}).AssertSucceeded()
 	got, err := model.Find[models.CatalogImport](ctx, imp.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -382,4 +385,87 @@ func priceCents(t *testing.T, client *laraveltest.Client, workspace models.Works
 		out[item.PackagingTierID] = item.UnitPriceCents
 	}
 	return out
+}
+
+func TestAnImportWhoseJobGaveUpStopsWaiting(t *testing.T) {
+	client, workspace, admin, _ := importSetup(t)
+	list := client.Create(factories.PriceList.Recycle(workspace))
+	ctx := client.Context()
+	imp := models.CatalogImport{
+		WorkspaceID: workspace.ID, PriceListID: list.ID, ImportedByMemberID: admin.ID,
+		Filename: "lista.csv", StoragePath: "imports/lista.csv", Status: models.ImportRunning, ImportedRows: 1000,
+	}
+	if err := model.Create(ctx, &imp); err != nil {
+		t.Fatal(err)
+	}
+	if err := (catalogimport.ImportCatalog{ImportID: imp.ID}).Failed(ctx, errors.New("boom")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := model.Find[models.CatalogImport](ctx, imp.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != models.ImportFailed || got.ImportedRows != 1000 || len(got.Errors.V) != 1 {
+		t.Fatalf("import = %+v, want failed, keeping its 1000 rows and one reason", got)
+	}
+}
+
+func TestRowsTheCatalogRejectsAreExplainedInSpanish(t *testing.T) {
+	client, workspace, admin, _ := importSetup(t)
+	list := client.Create(factories.PriceList.Recycle(workspace))
+	imp := runImport(t, client, workspace, admin, list, "imports/rechazos.csv",
+		[]byte("sku;name;category;price\nA-1;Taza;!!!;1,00\nB-2;Vaso;Bazar;20.000.000.000\n"))
+	want := []spreadsheet.RowError{
+		{Row: 2, SKU: "A-1", Message: `la categoría "!!!" necesita letras o números.`},
+		{Row: 3, SKU: "B-2", Message: "el precio supera el máximo permitido."},
+	}
+	if !slices.Equal(imp.Errors.V, want) {
+		t.Fatalf("errors = %+v, want %+v", imp.Errors.V, want)
+	}
+}
+
+func TestStoredImportErrorsAreReworded(t *testing.T) {
+	client, workspace, admin, _ := importSetup(t)
+	list := client.Create(factories.PriceList.Recycle(workspace))
+	ctx := client.Context()
+	english := []string{
+		"sku is required", `missing required column "name"`, `price "a\"b": not a number`,
+		`pack count "1,5" must be a whole number between 1 and 2147483647`,
+		"catalogwrite: price over maximum", "algo que nadie previó",
+	}
+	want := []string{
+		"falta el SKU.", `Falta la columna "nombre".`, `el precio "a\"b" no es válido. Usá, por ejemplo, 1.234,56.`,
+		`"1,5" no es una cantidad válida. Usá un número entero desde 1.`,
+		"el precio supera el máximo permitido.", "algo que nadie previó",
+	}
+	var stored []spreadsheet.RowError
+	for i, message := range english {
+		stored = append(stored, spreadsheet.RowError{Row: int64(i), SKU: "A-1", Message: message})
+	}
+	imp := models.CatalogImport{
+		WorkspaceID: workspace.ID, PriceListID: list.ID, ImportedByMemberID: admin.ID,
+		Filename: "vieja.csv", StoragePath: "imports/vieja.csv", Status: models.ImportCompleted, Errors: db.NewJSON(stored),
+	}
+	if err := model.Create(ctx, &imp); err != nil {
+		t.Fatal(err)
+	}
+	for _, migration := range migrations.All {
+		if migration.Name == "2026_12_22_100000_word_catalog_import_errors_in_spanish" {
+			if err := migration.Run(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	got, err := model.Find[models.CatalogImport](ctx, imp.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, rowErr := range got.Errors.V {
+		if rowErr.Message != want[i] || rowErr.Row != int64(i) || rowErr.SKU != "A-1" {
+			t.Errorf("error %d = %+v, want message %q", i, rowErr, want[i])
+		}
+	}
+	if len(got.Errors.V) != len(want) {
+		t.Fatalf("errors = %d, want %d", len(got.Errors.V), len(want))
+	}
 }

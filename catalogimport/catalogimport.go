@@ -1,20 +1,19 @@
-// Package catalogimport accepts an uploaded price-list spreadsheet and
-// queues the job that applies it. The admin importer and the setup wizard
-// both start imports here.
+// Package catalogimport owns a price-list import from upload to outcome:
+// which files it accepts, the job that applies them in chunks, how far it
+// got, and what went wrong, worded for the wholesaler. The admin importer
+// and the setup wizard both go through it.
 package catalogimport
 
 import (
 	"context"
 	"fmt"
 
-	"go.laravel.com/db"
 	"go.laravel.com/model"
 	"go.laravel.com/queue"
 	"go.laravel.com/storage"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
-	"app/jobs"
 	"app/models"
 )
 
@@ -25,8 +24,11 @@ const MaxKilobytes = 10240
 // CSV columns with semicolons, which content detection reports as plain text,
 // so the filename has to tell those apart from other text files.
 func Spreadsheet(file **web.Upload) rule.FieldRules {
-	return rule.Field(file, rule.Required, rule.Extensions("csv", "xlsx"),
-		rule.Mimes("csv", "txt", "xlsx"), rule.Max(MaxKilobytes))
+	const wrongType = "Subí un archivo .xlsx o .csv."
+	return rule.Field(file, rule.Required.Message("Elegí un archivo."),
+		rule.Extensions("csv", "xlsx").Message(wrongType),
+		rule.Mimes("csv", "txt", "xlsx").Message(wrongType),
+		rule.Max(MaxKilobytes).Message("El archivo supera los 10 MB."))
 }
 
 // MayHaveAddedProducts reports whether any import has written, or may be
@@ -55,8 +57,8 @@ func Start(r *web.Request, member models.WorkspaceMember, priceListID int64, fil
 		_ = storage.Delete(r, storagePath)
 		return err
 	}
-	if _, err := queue.Dispatch(r, jobs.ImportCatalog{ImportID: imp.ID}); err != nil {
-		_ = model.Update(r, &imp, db.Values{"status": models.ImportFailed})
+	if _, err := queue.Dispatch(r, ImportCatalog{ImportID: imp.ID}); err != nil {
+		_ = recordFailure(r, imp.ID, interruptedMessage)
 		return err
 	}
 	return nil

@@ -1,8 +1,11 @@
 package jobs
 
-import "app/productimages"
+import (
+	"app/catalogimport"
+	"app/productimages"
+)
 
 var All = []any{
-	ImportCatalog{},
+	catalogimport.ImportCatalog{},
 	productimages.OptimizeProductImage{},
 }

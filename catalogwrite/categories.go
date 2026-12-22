@@ -18,7 +18,7 @@ func (w Writer) EnsureCategory(ctx context.Context, name string) (models.Categor
 	trimmed := strings.TrimSpace(name)
 	slug := Slug(trimmed)
 	if slug == "" {
-		return models.Category{}, fmt.Errorf("category %q has no usable name", name)
+		return models.Category{}, fmt.Errorf("%w: %q", ErrCategoryName, name)
 	}
 	category, err := scoped[models.Category](w.workspaceID).WhereEq("slug", slug).First(ctx)
 	if err == nil {

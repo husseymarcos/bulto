@@ -498,7 +498,7 @@ func (s *stagedBatch) stageRow(row Row) error {
 			s.categorySlugs[name] = slug
 		}
 		if slug == "" {
-			return fmt.Errorf("category %q has no usable name", *row.Category)
+			return fmt.Errorf("%w: %q", ErrCategoryName, *row.Category)
 		}
 		cat = s.categories[slug]
 		pendingName, pendingSlug = name, slug

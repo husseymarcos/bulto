@@ -17,9 +17,9 @@ import (
 	"go.laravel.com/model"
 	"go.laravel.com/storage"
 
+	"app/catalogimport"
 	"app/catalogwrite"
 	"app/database/factories"
-	"app/jobs"
 	"app/models"
 	"app/pricelists"
 	"app/productimages"
@@ -239,7 +239,7 @@ func TestPublicCatalogCacheInvalidatesOnMutations(t *testing.T) {
 	if err := model.Create(ctx, &imp); err != nil {
 		t.Fatal(err)
 	}
-	if err := (jobs.ImportCatalog{ImportID: imp.ID}).Handle(ctx); err != nil {
+	if err := (catalogimport.ImportCatalog{ImportID: imp.ID}).Handle(ctx); err != nil {
 		t.Fatal(err)
 	}
 	bodyAfterImport := guest.Get("/c/" + link.Token).AssertOK().Body

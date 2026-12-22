@@ -3,7 +3,6 @@ import type { SubmitEvent } from 'react';
 import { Upload } from 'lucide-react';
 import { AdminShell, EmptyState, Field, adminUrl, type Page, type Workspace } from '../../components/Admin';
 import { Button, Select } from '../../components/ui';
-import { importErrorText } from '../../lib/importErrors';
 
 type PriceList = { id: number; name: string; currency: string };
 type RowError = { row: number; sku?: string; message: string };
@@ -50,7 +49,7 @@ export default function Import({
                             existentes se actualizan; los links ya compartidos no se rompen.
                         </p>
                         <div className="admin-fields">
-                            <Field label="Archivo" error={errors.file && importErrorText(errors.file)}>
+                            <Field label="Archivo" error={errors.file}>
                                 {(input) => (
                                     <input
                                         {...input}
@@ -111,8 +110,9 @@ export default function Import({
                                             <ul>
                                                 {imp.errors.map((err, index) => (
                                                     <li key={index} className="admin-error">
-                                                        Fila {err.row}
-                                                        {err.sku ? ` (${err.sku})` : ''}: {importErrorText(err.message)}
+                                                        {err.row > 0 &&
+                                                            `Fila ${err.row}${err.sku ? ` (${err.sku})` : ''}: `}
+                                                        {err.message}
                                                     </li>
                                                 ))}
                                             </ul>

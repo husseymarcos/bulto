@@ -89,16 +89,8 @@ func (j OptimizeProductImage) Handle(ctx context.Context) error {
 	if err := storage.Use("public").Put(ctx, thumbPath, thumbBytes); err != nil {
 		return fmt.Errorf("store %s: %w", thumbPath, err)
 	}
-	var updated int64
-	err = db.Transaction(ctx, func(tx context.Context) error {
-		var err error
-		updated, err = model.Query[models.ProductImage]().WhereEq("id", row.ID).
-			Update(tx, db.Values{"thumb_path": thumbPath})
-		if err != nil || updated == 0 {
-			return err
-		}
-		return models.BumpCatalogVersion(tx, j.WorkspaceID)
-	})
+	updated, err := model.Query[models.ProductImage]().WhereEq("id", row.ID).
+		Update(ctx, db.Values{"thumb_path": thumbPath})
 	if err != nil {
 		return err
 	}

@@ -46,9 +46,6 @@ func (w Writer) writePrice(ctx context.Context, priceListID int64, existing *mod
 			}); err != nil {
 				return models.PriceListItem{}, err
 			}
-			if err := models.BumpCatalogVersion(ctx, w.workspaceID); err != nil {
-				return models.PriceListItem{}, err
-			}
 			staged.UnitPriceCents, staged.UpdatedAt = cents, now
 		}
 		return staged, nil
@@ -65,9 +62,6 @@ func (w Writer) writePrice(ctx context.Context, priceListID int64, existing *mod
 		"created_at": now, "updated_at": now,
 	})
 	if err != nil {
-		return models.PriceListItem{}, err
-	}
-	if err := models.BumpCatalogVersion(ctx, w.workspaceID); err != nil {
 		return models.PriceListItem{}, err
 	}
 	staged.ID = id

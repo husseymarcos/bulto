@@ -31,9 +31,6 @@ func (w Writer) EnsureCategory(ctx context.Context, name string) (models.Categor
 	if err := model.Create(ctx, &category); err != nil {
 		return models.Category{}, err
 	}
-	if err := models.BumpCatalogVersion(ctx, w.workspaceID); err != nil {
-		return models.Category{}, err
-	}
 	return category, nil
 }
 
@@ -55,17 +52,27 @@ func (w Writer) SaveCategory(ctx context.Context, category models.Category, name
 		if err := model.Create(ctx, &category); err != nil {
 			return models.Category{}, err
 		}
-		if err := models.BumpCatalogVersion(ctx, w.workspaceID); err != nil {
-			return models.Category{}, err
-		}
 		return category, nil
 	}
 	if err := model.Update(ctx, &category, db.Values{"name": name, "slug": slug}); err != nil {
 		return models.Category{}, err
 	}
-	if err := models.BumpCatalogVersion(ctx, w.workspaceID); err != nil {
-		return models.Category{}, err
-	}
 	category.Name, category.Slug = name, slug
 	return category, nil
+}
+
+// DeleteCategory removes one of this workspace's categories, refusing
+// while a product uses it (ErrCategoryInUse).
+func (w Writer) DeleteCategory(ctx context.Context, category models.Category) error {
+	if category.WorkspaceID != w.workspaceID {
+		return ErrCategoryNotFound
+	}
+	inUse, err := scoped[models.Product](w.workspaceID).WhereEq("category_id", category.ID).Exists(ctx)
+	if err != nil {
+		return err
+	}
+	if inUse {
+		return ErrCategoryInUse
+	}
+	return model.Delete(ctx, &category)
 }

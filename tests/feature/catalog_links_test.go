@@ -536,11 +536,6 @@ func TestPublicCatalogOGImageFallsBackToFirstProductWithPhoto(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// The direct row stands in for productimages.Attach, which bumps the
-	// workspace catalog_version the buyer page cache keys on.
-	if err := models.BumpCatalogVersion(ctx, workspace.ID); err != nil {
-		t.Fatal(err)
-	}
 	guest.Get("/c/og-fallback-link").AssertOK().
 		AssertInertia("Catalog/Show").
 		AssertProp("products.0.id", first.ID).

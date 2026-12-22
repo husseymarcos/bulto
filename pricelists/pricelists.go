@@ -102,9 +102,6 @@ func (s Service) Create(ctx context.Context, in Input) (models.PriceList, error)
 	if err := model.Create(ctx, &list); err != nil {
 		return models.PriceList{}, err
 	}
-	if err := models.BumpCatalogVersion(ctx, s.workspaceID); err != nil {
-		return models.PriceList{}, err
-	}
 	return list, nil
 }
 
@@ -135,9 +132,6 @@ func (s Service) Update(ctx context.Context, list models.PriceList, in Input) (m
 	}); err != nil {
 		return models.PriceList{}, err
 	}
-	if err := models.BumpCatalogVersion(ctx, s.workspaceID); err != nil {
-		return models.PriceList{}, err
-	}
 	list.Name, list.Currency, list.ShowPrices, list.IsDefault = in.Name, in.Currency, in.ShowPrices, in.IsDefault
 	return list, nil
 }
@@ -156,10 +150,7 @@ func (s Service) Delete(ctx context.Context, list models.PriceList) error {
 	if inUse {
 		return ErrInUse
 	}
-	if err := model.Delete(ctx, &list); err != nil {
-		return err
-	}
-	return models.BumpCatalogVersion(ctx, s.workspaceID)
+	return model.Delete(ctx, &list)
 }
 
 func (s Service) clearDefaults(ctx context.Context, exceptID int64) error {

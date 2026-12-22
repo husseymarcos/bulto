@@ -107,13 +107,9 @@ func (s Service) Attach(ctx context.Context, product models.Product, upload Uplo
 		if err := model.Create(tx, &image); err != nil {
 			return models.ProductImage{}, err
 		}
-		if err := models.BumpCatalogVersion(tx, s.workspaceID); err != nil {
-			return models.ProductImage{}, err
-		}
 		imageID := image.ID
 		compensate := func(ctx context.Context) {
 			_, _ = s.scoped().WhereEq("id", imageID).Delete(ctx)
-			_ = models.BumpCatalogVersion(ctx, workspaceID)
 		}
 		err = db.AfterCommit(tx, func(ctx context.Context) error {
 			if err := disk.Put(ctx, storagePath, data); err != nil {
@@ -165,9 +161,6 @@ func (s Service) Remove(ctx context.Context, image models.ProductImage) error {
 	if _, err := s.scoped().WhereEq("id", image.ID).Delete(ctx); err != nil {
 		return err
 	}
-	if err := models.BumpCatalogVersion(ctx, s.workspaceID); err != nil {
-		return err
-	}
 	return db.AfterCommit(ctx, func(ctx context.Context) error {
 		s.deleteFiles(ctx, []models.ProductImage{image})
 		return nil
@@ -182,9 +175,6 @@ func (s Service) RemoveProduct(ctx context.Context, product models.Product) erro
 		return err
 	}
 	if err := model.Delete(ctx, &product); err != nil {
-		return err
-	}
-	if err := models.BumpCatalogVersion(ctx, s.workspaceID); err != nil {
 		return err
 	}
 	return db.AfterCommit(ctx, func(ctx context.Context) error {

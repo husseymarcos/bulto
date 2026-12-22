@@ -18,6 +18,7 @@ Domain terms used in Bulto's code, and what the UI (Spanish) calls them. Module 
 - **Share link**: a tokenized catalog URL (`/c/{token}`) for one buyer or client (`CatalogLink`, `sharelinks`). It can expire, carry a PIN, and curate a subset of products. The UI calls it *link* / *enlace*.
 - **Offer**: what a share link offers a buyer: its products, tiers and prices from the link's price list (`offers`).
 - **Buyer visit**: one buyer's resolved visit to a share link (`buyervisit.Visit`): the link, workspace, price list, buyer and offer. Each public route resolves it once, then renders the page, records an event, or places a quote.
+- **Catalog version**: a per-workspace counter (`Workspace.CatalogVersion`) that database triggers advance on every change to a row of the buyer catalog. The buyer page cache keys on it ([ADR 0001](docs/adr/0001-catalog-version-lives-in-triggers.md)).
 - **Quote**: a priced cart a buyer sends (`QuoteRequest`), handed to the rep over WhatsApp. The UI calls it *pedido*.
 - **Phone**: a normalized WhatsApp number (`internal/phone`). Every stored number goes through `phone.Parse`. Argentine numbers become `549` plus ten national digits, and other numbers must carry their country code.
 

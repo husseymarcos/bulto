@@ -22,8 +22,8 @@ const (
 	// DefaultCacheBytes caps the combined pre-encoded JSON size held in the
 	// cache so large multi-thousand-product catalogs cannot exhaust memory.
 	DefaultCacheBytes = 64 << 20
-	// DefaultCacheTTL bounds how long an entry may be served even if an
-	// out-of-band write bypassed workspace catalog_version bumps.
+	// DefaultCacheTTL bounds how long an entry may be served even if
+	// workspaces.catalog_version did not move.
 	DefaultCacheTTL = 5 * time.Minute
 
 	// pageLoadTimeout bounds a shared load, which no visitor's request does.

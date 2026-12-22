@@ -188,14 +188,10 @@ func TestPublicCatalogCacheInvalidatesOnMutations(t *testing.T) {
 	}
 	// Attach dispatches OptimizeProductImage after commit; in this
 	// harness the job may already have run inline and set thumb_path.
-	// Reset the row to its pre-optimization state (original only, with
-	// the version bump Attach performed) so the worker step below is
+	// Reset the row to its pre-optimization state (original only) so the worker step below is
 	// exercised deterministically.
 	if _, err := db.Table("product_images").WhereEq("id", imgRow.ID).
 		Update(ctx, db.Values{"thumb_path": nil}); err != nil {
-		t.Fatal(err)
-	}
-	if err := models.BumpCatalogVersion(ctx, s.workspace.ID); err != nil {
 		t.Fatal(err)
 	}
 	bodyAfterAttach := guest.Get("/c/" + link.Token).AssertOK().Body
@@ -206,7 +202,7 @@ func TestPublicCatalogCacheInvalidatesOnMutations(t *testing.T) {
 		t.Fatalf("thumbnail %q shown before optimization ran", productimages.ThumbPath(imgRow))
 	}
 
-	// Simulate worker completing thumbnail optimization (updates thumb_path + bumps catalog_version).
+	// Simulate worker completing thumbnail optimization.
 	if err := (productimages.OptimizeProductImage{
 		WorkspaceID: s.workspace.ID, ProductImageID: imgRow.ID,
 	}).Handle(ctx); err != nil {

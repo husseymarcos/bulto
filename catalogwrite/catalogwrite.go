@@ -20,6 +20,7 @@ var (
 	ErrSKUInUse           = errors.New("catalogwrite: SKU already in use in this workspace")
 	ErrCategoryNotFound   = errors.New("catalogwrite: category not found in this workspace")
 	ErrCategoryName       = errors.New("catalogwrite: category has no usable name")
+	ErrCategoryInUse      = errors.New("catalogwrite: products still use this category")
 	ErrSlugInUse          = errors.New("catalogwrite: category slug already in use in this workspace")
 	ErrPriceListNotFound  = errors.New("catalogwrite: price list not found in this workspace")
 	ErrTierNotFound       = errors.New("catalogwrite: packaging tier not found in this workspace")

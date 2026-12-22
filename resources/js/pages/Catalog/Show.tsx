@@ -497,7 +497,7 @@ export default function Show({
     return (
         <div className="min-h-dvh bg-neutral-950 pb-28 text-neutral-100" lang="es-AR">
             <header className="sticky top-0 z-20 border-b border-neutral-600/20 bg-neutral-950/85 backdrop-blur-xl">
-                <div className="mx-auto grid max-w-6xl gap-3 px-4 pt-4 pb-3">
+                <div className="mx-auto grid max-w-6xl gap-3 px-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-3">
                     <div className="flex items-center gap-3">
                         <span className="gloss-raised grid size-9 shrink-0 place-items-center rounded-lg text-xs font-semibold text-white">
                             {initials}

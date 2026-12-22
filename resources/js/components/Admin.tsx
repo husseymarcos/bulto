@@ -131,7 +131,7 @@ export function AdminShell({
             />
 
             <div className="min-w-0 flex-1 lg:py-2 lg:pr-2">
-                <main className="admin-main min-h-full bg-neutral-900/60 px-4 py-6 max-lg:pt-4 max-lg:pb-28 sm:px-6 lg:gloss lg:rounded-xl lg:px-8">
+                <main className="admin-main min-h-full bg-neutral-900/60 px-4 py-6 max-lg:pt-[calc(1rem+env(safe-area-inset-top))] max-lg:pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-6 lg:gloss lg:rounded-xl lg:px-8">
                     <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
                         <div className="flex min-w-0 items-center gap-3">
                             <Link href="/admin" aria-label="Bulto" className="shrink-0 lg:hidden">

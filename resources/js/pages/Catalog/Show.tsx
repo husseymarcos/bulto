@@ -4,12 +4,14 @@ import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useSta
 import {
     BuyerProductCard,
     CloseButton,
+    CompanyMark,
     PackStepper,
     ProductImage,
     Sheet,
     StockTag,
     WhatsAppIcon,
     focus,
+    type Logo,
 } from '../../components/Catalog';
 import { Button, TextInput, Textarea } from '../../components/ui';
 import type { DemoOrder } from '../../demo/message';
@@ -216,6 +218,7 @@ function NoteField({ error }: { error?: string }) {
 
 export default function Show({
     workspace,
+    logo,
     link,
     currency,
     show_prices,
@@ -226,6 +229,7 @@ export default function Show({
     onDemoOrder,
 }: {
     workspace: { id: number; name: string; slug: string };
+    logo?: Logo | null;
     link: { token: string; title: string; scope: string };
     price_list: { currency: string; show_prices: boolean };
     currency: string;
@@ -486,12 +490,6 @@ export default function Show({
         cartProductsRef.current = productPacks;
     }, [report, locked, productPacks]);
 
-    const initials = workspace.name
-        .split(/\s+/)
-        .filter(Boolean)
-        .slice(0, 2)
-        .map((word) => word[0]?.toUpperCase())
-        .join('');
     const selectedBase = selected ? smallestTier(selected) : undefined;
 
     return (
@@ -499,9 +497,7 @@ export default function Show({
             <header className="sticky top-0 z-20 border-b border-neutral-600/20 bg-neutral-950/85 backdrop-blur-xl">
                 <div className="mx-auto grid max-w-6xl gap-3 px-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-3">
                     <div className="flex items-center gap-3">
-                        <span className="gloss-raised grid size-9 shrink-0 place-items-center rounded-lg text-xs font-semibold text-white">
-                            {initials}
-                        </span>
+                        <CompanyMark name={workspace.name} logo={logo} />
                         <div className="min-w-0 flex-1">
                             <p className="truncate text-sm font-semibold text-white">{workspace.name}</p>
                             <p className="truncate text-xs text-neutral-500">{link.title}</p>

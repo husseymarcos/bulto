@@ -12,14 +12,18 @@ const (
 )
 
 type Workspace struct {
-	ID              int64      `json:"id"`
-	Name            string     `json:"name"`
-	Slug            string     `json:"slug"`
-	DefaultCurrency Currency   `json:"default_currency"`
-	WhatsappDefault *string    `json:"whatsapp_default"`
-	LogoPath        *string    `json:"logo_path"`
-	BrandColor      *string    `json:"brand_color"`
-	OnboardedAt     *time.Time `json:"onboarded_at"`
+	ID              int64    `json:"id"`
+	Name            string   `json:"name"`
+	Slug            string   `json:"slug"`
+	DefaultCurrency Currency `json:"default_currency"`
+	WhatsappDefault *string  `json:"whatsapp_default"`
+	// LogoPath is the logo on the public disk; companylogo writes it with its
+	// size and resolves its URL.
+	LogoPath    *string    `json:"-"`
+	LogoWidth   *int64     `json:"-"`
+	LogoHeight  *int64     `json:"-"`
+	BrandColor  *string    `json:"brand_color"`
+	OnboardedAt *time.Time `json:"onboarded_at"`
 	// CatalogVersion moves whenever a row of the buyer catalog changes.
 	// Database triggers write it; Go code only reads it.
 	CatalogVersion int64 `json:"-"`

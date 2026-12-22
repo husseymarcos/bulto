@@ -104,11 +104,11 @@ func optimizeImage(data []byte) ([]byte, error) {
 	if canPassthroughWebP(data, thumbWidth) {
 		return data, nil
 	}
-	img, err := decodeImage(data)
+	img, err := DecodeImage(data)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errDecodeOriginal, err)
 	}
-	return encodeVariant(resizeToWidth(img, thumbWidth))
+	return encodeVariant(ResizeToWidth(img, thumbWidth))
 }
 
 func isWebP(data []byte) bool {
@@ -200,7 +200,8 @@ func canPassthroughWebP(data []byte, maxWidth int) bool {
 	return true
 }
 
-func decodeImage(data []byte) (image.Image, error) {
+// DecodeImage reads any image format an upload may carry.
+func DecodeImage(data []byte) (image.Image, error) {
 	if isWebP(data) {
 		return webp.Decode(bytes.NewReader(data), webp.Options{AutoRotate: true})
 	}
@@ -274,7 +275,7 @@ func encodeVariant(img image.Image) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// resizeToWidth downscales src to maxWidth pixels wide, preserving aspect
+// ResizeToWidth downscales src to maxWidth pixels wide, preserving aspect
 // ratio. Large reductions first halve the image with 2x2 box averages
 // (a cheap tent prefilter) until the remaining scale factor is at most 2x,
 // so the kernel scale never visits a wide source footprint per output
@@ -287,7 +288,7 @@ func encodeVariant(img image.Image) ([]byte, error) {
 // halving is required, the first halving is fused with the RGBA
 // conversion: the full-resolution RGBA image is never materialized.
 // The fused result is byte-identical to halveImage(toRGBA(src)).
-func resizeToWidth(src image.Image, maxWidth int) image.Image {
+func ResizeToWidth(src image.Image, maxWidth int) image.Image {
 	bounds := src.Bounds()
 	width, height := bounds.Dx(), bounds.Dy()
 	if width <= maxWidth || width == 0 {
@@ -373,7 +374,7 @@ func ycbcrToRGB(yy1, cb1, cr1 int32) (uint8, uint8, uint8) {
 // pixels with (sum+2)>>2, edge blocks average the pixels that exist
 // with (sum+n/2)/n, matching halveImage's two paths. Alpha is 255
 // throughout because YCbCr is opaque. Callers must apply the
-// preconditions (420, origin bounds); resizeToWidth does.
+// preconditions (420, origin bounds); ResizeToWidth does.
 func halveYCbCr420(src *image.YCbCr) *image.RGBA {
 	w, h := src.Bounds().Dx(), src.Bounds().Dy()
 	dw, dh := (w+1)/2, (h+1)/2

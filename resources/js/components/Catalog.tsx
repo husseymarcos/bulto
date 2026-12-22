@@ -553,3 +553,32 @@ export function WhatsAppIcon({ className = 'size-4' }: { className?: string }) {
         </svg>
     );
 }
+
+export type Logo = { url: string; width: number; height: number };
+
+/** The company in the catalog header: its logo, or its initials until it uploads one. */
+export function CompanyMark({ name, logo }: { name: string; logo?: Logo | null }) {
+    if (logo) {
+        // The name is right beside it, so the logo itself stays silent.
+        return (
+            <img
+                src={logo.url}
+                width={logo.width}
+                height={logo.height}
+                alt=""
+                className="h-auto max-h-10 w-auto max-w-28 shrink-0 rounded-md"
+            />
+        );
+    }
+    const initials = name
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((word) => word[0]?.toUpperCase())
+        .join('');
+    return (
+        <span className="gloss-raised grid size-9 shrink-0 place-items-center rounded-lg text-xs font-semibold text-white">
+            {initials}
+        </span>
+    );
+}

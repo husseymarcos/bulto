@@ -45,7 +45,7 @@ func TestResizeToWidthDimensions(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			src := solidImage(tc.srcW, tc.srcH, color.RGBA{R: 200, G: 120, B: 40, A: 255})
-			got := resizeToWidth(src, tc.maxW)
+			got := ResizeToWidth(src, tc.maxW)
 			b := got.Bounds()
 			if b.Dx() != tc.wantW || b.Dy() != tc.wantH {
 				t.Fatalf("resize %dx%d to max %d: got %dx%d, want %dx%d",
@@ -57,7 +57,7 @@ func TestResizeToWidthDimensions(t *testing.T) {
 
 func TestResizeToWidthDoesNotUpscale(t *testing.T) {
 	src := solidImage(640, 480, color.RGBA{R: 10, G: 20, B: 30, A: 255})
-	got := resizeToWidth(src, 800)
+	got := ResizeToWidth(src, 800)
 	if got != image.Image(src) {
 		t.Fatalf("width below max returned a resized copy, want source unchanged")
 	}
@@ -66,7 +66,7 @@ func TestResizeToWidthDoesNotUpscale(t *testing.T) {
 func TestResizeToWidthPreservesSolidColor(t *testing.T) {
 	want := color.RGBA{R: 200, G: 120, B: 40, A: 255}
 	src := solidImage(400, 300, want)
-	got := resizeToWidth(src, 80)
+	got := ResizeToWidth(src, 80)
 	rgba, ok := got.(*image.RGBA)
 	if !ok {
 		t.Fatalf("resized type = %T, want *image.RGBA", got)
@@ -150,14 +150,14 @@ func TestResizeToWidthLargeYCbCrMatchesSequential(t *testing.T) {
 	for i := range src.Cr {
 		src.Cr[i] = uint8((i*5 + 90) % 256)
 	}
-	got := resizeToWidth(src, 800).(*image.RGBA)
+	got := ResizeToWidth(src, 800).(*image.RGBA)
 
 	ref := image.NewRGBA(image.Rect(0, 0, w, h))
 	stdraw.Draw(ref, ref.Bounds(), src, src.Bounds().Min, stdraw.Src)
 	want := image.NewRGBA(image.Rect(0, 0, 800, 600))
 	xdraw.BiLinear.Scale(want, want.Bounds(), ref, ref.Bounds(), xdraw.Src, nil)
 	if !bytes.Equal(got.Pix, want.Pix) {
-		t.Fatalf("resizeToWidth large YCbCr pixels differ from sequential reference")
+		t.Fatalf("ResizeToWidth large YCbCr pixels differ from sequential reference")
 	}
 }
 
@@ -256,7 +256,7 @@ func TestHalveYCbCr420MatchesConvertThenHalve(t *testing.T) {
 	}
 }
 
-// resizeToWidth on a 420 photo that requires halving must produce
+// ResizeToWidth on a 420 photo that requires halving must produce
 // exactly the unfused pipeline's pixels (convert, halve, kernel scale).
 func TestResizeToWidth420HalvingMatchesReference(t *testing.T) {
 	reference := func(src image.Image, maxWidth int) *image.RGBA {
@@ -295,7 +295,7 @@ func TestResizeToWidth420HalvingMatchesReference(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			src := patternedYCbCr(tc.w, tc.h, image.YCbCrSubsampleRatio420, 0)
 			want := reference(src, tc.maxW)
-			got := resizeToWidth(src, tc.maxW)
+			got := ResizeToWidth(src, tc.maxW)
 			rgba, ok := got.(*image.RGBA)
 			if !ok {
 				t.Fatalf("resized type = %T, want *image.RGBA", got)

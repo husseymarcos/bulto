@@ -288,26 +288,20 @@ html[data-theme='dark'] {
     .admin-actions {
         @apply flex flex-wrap items-center gap-x-4 gap-y-2.5;
     }
+    /* On a phone the save button stays in reach however long the form gets. */
+    .admin-save-bar {
+        @apply max-lg:sticky max-lg:bottom-0 max-lg:z-10 max-lg:-mx-4 max-lg:border-t max-lg:border-white/5 max-lg:bg-neutral-950 max-lg:px-4 max-lg:pt-3 sm:max-lg:-mx-6 sm:max-lg:px-6;
+        padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+    }
     .admin-pagination {
         @apply mt-4;
     }
     .admin-delete {
         @apply mt-6;
     }
-    .admin-danger {
-        @apply border border-red-400/30;
-    }
-    .admin-danger h2 {
-        @apply text-red-400;
-    }
-    .admin-danger .admin-delete {
-        @apply mt-0;
-    }
-    .admin-tier,
     .admin-price-row {
         @apply grid items-end gap-x-4 gap-y-2.5 border-t border-white/5 py-3;
     }
-    .admin-tier button,
     .admin-price-row button,
     .admin-panel > button,
     .admin-delete button {
@@ -336,9 +330,6 @@ html[data-theme='dark'] {
         }
         .admin-fields {
             grid-template-columns: 1fr 1fr;
-        }
-        .admin-tier {
-            grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto;
         }
         .admin-price-row {
             grid-template-columns: minmax(0, 1fr) minmax(0, 16rem) auto;

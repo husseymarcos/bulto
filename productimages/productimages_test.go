@@ -152,6 +152,45 @@ func TestAttachRecordsAfterExistingPhotos(t *testing.T) {
 	}
 }
 
+func TestReplaceCoverPutsTheNewPhotoFirstAndKeepsTheRest(t *testing.T) {
+	s := newImageSetup(t)
+	ctx := s.client.Context()
+	s.put(t, "products/cover.jpg", "products/other.jpg")
+	var rows []models.ProductImage
+	for _, path := range []string{"products/cover.jpg", "products/other.jpg"} {
+		row := models.ProductImage{WorkspaceID: s.workspace.ID, ProductID: s.product.ID, StoragePath: path}
+		if err := model.Create(ctx, &row); err != nil {
+			t.Fatal(err)
+		}
+		rows = append(rows, row)
+	}
+
+	replaced, err := s.svc.ReplaceCover(ctx, s.product, fakeUpload{name: "new.jpg"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	images, err := s.svc.Images(ctx, s.product.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(images) != 2 || images[0].ID != replaced.ID || images[1].ID != rows[1].ID {
+		t.Fatalf("display order = %+v, want the new photo, then the untouched one", images)
+	}
+	s.missing(t, "products/cover.jpg")
+
+	// The second removal is a retry of the same save.
+	for range 2 {
+		if err := s.svc.RemoveFrom(ctx, s.product, replaced.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.missing(t, replaced.StoragePath)
+	images, err = s.svc.Images(ctx, s.product.ID)
+	if err != nil || len(images) != 1 || images[0].ID != rows[1].ID {
+		t.Fatalf("photos after removing the cover = %+v, err %v, want the untouched one", images, err)
+	}
+}
+
 func TestAttachFailureLeavesNoFileRowOrDispatch(t *testing.T) {
 	s := newImageSetup(t)
 	ctx := s.client.Context()

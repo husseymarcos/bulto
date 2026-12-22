@@ -27,9 +27,10 @@ type productForm struct {
 	StockStatus models.StockStatus `json:"stock_status"`
 	Active      *bool              `json:"active"`
 	Tiers       []tierForm         `json:"tiers"`
-	// Image is the optional photo attached while creating a product. The
-	// edit form never sends one; photos there go through the images handler.
-	Image *web.Upload `json:"image"`
+	// Image is the photo buyers see. On an existing product it takes the
+	// place of the current one; RemoveImageID names a photo to delete instead.
+	Image         *web.Upload `json:"image"`
+	RemoveImageID *int64      `json:"remove_image_id"`
 }
 
 type tierForm struct {
@@ -42,7 +43,7 @@ type tierForm struct {
 func (f *productForm) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.CategoryID, rule.Min(1)),
-		rule.Field(&f.SKU, rule.Required, rule.Max(255)),
+		rule.Field(&f.SKU, rule.Max(255)),
 		rule.Field(&f.Name, rule.Required, rule.Max(255)),
 		rule.Field(&f.StockStatus, rule.Required, rule.In(models.InStock, models.LowStock, models.OutOfStock)),
 		rule.Field(&f.Active, rule.Required),
@@ -186,10 +187,12 @@ func save(r *web.Request, creating bool) *web.Response {
 		if err != nil {
 			return err
 		}
-		if creating && form.Image != nil {
-			if _, err := svc.Attach(r, saved, form.Image); err != nil {
-				return err
-			}
+		if form.Image != nil {
+			_, err := svc.ReplaceCover(r, saved, form.Image)
+			return err
+		}
+		if form.RemoveImageID != nil {
+			return svc.RemoveFrom(r, saved, *form.RemoveImageID)
 		}
 		return nil
 	})

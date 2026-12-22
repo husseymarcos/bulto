@@ -166,14 +166,21 @@ export function SegmentedControl<T extends string>({
     options,
     value,
     onChange,
+    fill = false,
 }: {
     label: string;
     options: { value: T; label: string; count?: number }[];
     value: T;
     onChange: (value: T) => void;
+    /** Equal, taller segments across the full width, for forms used on a phone. */
+    fill?: boolean;
 }) {
     return (
-        <div role="group" aria-label={label} className="gloss-inset inline-flex gap-0.5 rounded-[10px] p-[3px]">
+        <div
+            role="group"
+            aria-label={label}
+            className={`gloss-inset gap-0.5 rounded-[10px] p-[3px] ${fill ? 'flex' : 'inline-flex'}`}
+        >
             {options.map((option) => {
                 const on = option.value === value;
                 return (
@@ -182,9 +189,9 @@ export function SegmentedControl<T extends string>({
                         type="button"
                         aria-pressed={on}
                         onClick={() => onChange(option.value)}
-                        className={`inline-flex h-7 cursor-pointer items-center gap-2 rounded-[7px] px-3 text-sm transition ${focus} ${
-                            on ? 'gloss-raised text-white' : 'text-neutral-400 hover:text-neutral-100'
-                        }`}
+                        className={`inline-flex cursor-pointer items-center gap-2 rounded-[7px] text-sm transition ${focus} ${
+                            fill ? 'h-10 flex-1 justify-center px-1 whitespace-nowrap lg:h-8' : 'h-7 px-3'
+                        } ${on ? 'gloss-raised text-white' : 'text-neutral-400 hover:text-neutral-100'}`}
                     >
                         {option.label}
                         {option.count !== undefined && (

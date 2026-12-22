@@ -1,9 +1,10 @@
-import { Link, router, useForm } from '@inertiajs/react';
-import { ImagePlus } from 'lucide-react';
+import { Link, useForm } from '@inertiajs/react';
+import { Camera, ChevronDown, LoaderCircle, Plus, X } from 'lucide-react';
 import { useEffect, useRef, useState, type SubmitEvent } from 'react';
 import { AdminShell, DeleteRecord, Field, adminUrl, type Workspace } from '../../components/Admin';
 import { BuyerProductCard, stockLabels, type StockStatus } from '../../components/Catalog';
-import { Button, Select, Textarea, TextInput } from '../../components/ui';
+import { Button, IconButton, SegmentedControl, Select, Textarea, TextInput } from '../../components/ui';
+import { shrinkPhoto } from '../../lib/photo';
 
 type Tier = { id: number; label: string; units_per_pack: number; min_packs: number };
 type CatalogProduct = {
@@ -55,20 +56,117 @@ function BuyerPreview({
     );
 }
 
+const commonTiers = ['Unidad', 'Caja', 'Bulto'];
+const stockOptions = (Object.keys(stockLabels) as StockStatus[]).map((value) => ({ value, label: stockLabels[value] }));
+
+// 16px text keeps iOS from zooming into a field; 44px is a comfortable tap on a phone.
+const touch = 'max-lg:h-11! max-lg:text-base!';
+
+/** The one photo buyers see. The file travels with the rest of the form when it is saved. */
+function PhotoPicker({
+    src,
+    busy,
+    error,
+    onPick,
+    onRemove,
+}: {
+    src: string | null;
+    busy: boolean;
+    error?: string;
+    onPick: (file: File) => void;
+    onRemove: () => void;
+}) {
+    const input = useRef<HTMLInputElement>(null);
+    const open = () => input.current?.click();
+    return (
+        <div
+            onDragOver={(event) => event.preventDefault()}
+            onDrop={(event) => {
+                event.preventDefault();
+                const file = event.dataTransfer.files[0];
+                if (file) onPick(file);
+            }}
+        >
+            <input
+                ref={input}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                aria-label="Foto del producto"
+                onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    // Lets the same file be chosen again after removing it.
+                    event.target.value = '';
+                    if (file) onPick(file);
+                }}
+            />
+            {src || busy ? (
+                <div className="flex items-center gap-4">
+                    <button
+                        type="button"
+                        onClick={open}
+                        disabled={busy}
+                        aria-label="Cambiar foto"
+                        className="gloss-inset relative grid size-28 shrink-0 cursor-pointer place-items-center overflow-hidden rounded-xl"
+                    >
+                        {busy ? (
+                            <LoaderCircle className="size-6 animate-spin text-neutral-400" aria-hidden />
+                        ) : (
+                            src && <img src={src} alt="" className="absolute inset-0 size-full object-cover" />
+                        )}
+                    </button>
+                    {busy ? (
+                        <p className="admin-muted" role="status">
+                            Preparando la foto…
+                        </p>
+                    ) : (
+                        <div className="grid justify-items-start gap-2">
+                            <Button className={touch} onClick={open}>
+                                Cambiar foto
+                            </Button>
+                            <Button className={touch} variant="ghost" onClick={onRemove}>
+                                Quitar
+                            </Button>
+                        </div>
+                    )}
+                </div>
+            ) : (
+                <button
+                    type="button"
+                    onClick={open}
+                    className="flex min-h-28 w-full cursor-pointer items-center justify-center gap-3 rounded-xl border border-dashed border-neutral-600 px-4 text-left transition hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400"
+                >
+                    <Camera className="size-7 shrink-0 text-neutral-400" strokeWidth={1.6} aria-hidden />
+                    <span className="grid gap-0.5">
+                        <span className="text-base font-medium text-neutral-100">Agregar foto</span>
+                        <span className="text-sm text-neutral-400">Sacala ahora o elegila de la galería</span>
+                    </span>
+                </button>
+            )}
+            {error && (
+                <p className="admin-error mt-2" role="alert">
+                    {error}
+                </p>
+            )}
+        </div>
+    );
+}
+
 export default function ProductEditor({
     workspace,
     product,
     categories,
-    images = [],
+    images,
 }: {
     workspace: Workspace;
     product: CatalogProduct | null;
     categories: { id: number; name: string }[];
-    images?: ProductImage[];
+    images: ProductImage[] | null;
 }) {
     const url = adminUrl(workspace, 'products');
-    const initialTiers =
-        product?.packaging_tiers ?? (product ? [] : [{ id: 0, label: 'Unidad', units_per_pack: 1, min_packs: 1 }]);
+    const initialTiers = product?.packaging_tiers?.length
+        ? product.packaging_tiers
+        : [{ id: 0, label: 'Unidad', units_per_pack: 1, min_packs: 1 }];
     const nextKey = useRef(initialTiers.length);
     const form = useForm({
         category_id: product?.category_id ? String(product.category_id) : '',
@@ -79,28 +177,55 @@ export default function ProductEditor({
         active: product?.active ?? true,
         tiers: initialTiers.map(toTierInput),
         image: null as File | null,
+        remove_image_id: null as number | null,
     });
     const { data, errors, setData, processing } = form;
-    const imageUpload = useForm({ image: null as File | null });
-    const [pendingPreview, setPendingPreview] = useState<string | null>(null);
-    const pendingPreviewRef = useRef<string | null>(null);
-    const pendingInput = useRef<HTMLInputElement>(null);
+
+    const saved = images?.[0];
+    const [preview, setPreview] = useState<string | null>(null);
+    const [preparing, setPreparing] = useState(false);
+    const latestPick = useRef(0);
+    const formElement = useRef<HTMLFormElement>(null);
+    const photo = preview ?? (data.remove_image_id ? null : (saved?.thumb_url ?? null));
 
     useEffect(
         () => () => {
-            if (pendingPreviewRef.current) URL.revokeObjectURL(pendingPreviewRef.current);
+            if (preview) URL.revokeObjectURL(preview);
         },
-        [],
+        [preview],
     );
 
-    function choosePendingImage(file: File | null) {
-        if (pendingPreviewRef.current) URL.revokeObjectURL(pendingPreviewRef.current);
-        const preview = file ? URL.createObjectURL(file) : null;
-        pendingPreviewRef.current = preview;
-        setPendingPreview(preview);
-        form.setData('image', file);
+    async function pickPhoto(file: File) {
+        const pick = ++latestPick.current;
+        setPreparing(true);
+        const light = await shrinkPhoto(file);
+        if (pick !== latestPick.current) return;
+        setPreparing(false);
+        setPreview(URL.createObjectURL(light));
+        setData((current) => ({ ...current, image: light, remove_image_id: null }));
         form.clearErrors('image');
-        if (pendingInput.current) pendingInput.current.value = '';
+    }
+
+    /** Drops a photo that was just picked, back to the saved one; only then does it remove the saved one. */
+    function removePhoto() {
+        setPreview(null);
+        setData((current) => ({
+            ...current,
+            image: null,
+            remove_image_id: current.image ? null : (saved?.id ?? null),
+        }));
+        form.clearErrors('image');
+    }
+
+    const [minimums, setMinimums] = useState(() => initialTiers.some((tier) => tier.min_packs > 1));
+    const [focusTier, setFocusTier] = useState<number | null>(null);
+    const showMinimums = minimums || data.tiers.some((_, index) => errors[`tiers.${index}.min_packs`]);
+
+    function addTier(label: string) {
+        const key = nextKey.current++;
+        const units_per_pack = label === 'Unidad' ? '1' : '';
+        setData('tiers', [...data.tiers, { key, id: 0, label, units_per_pack, min_packs: '1' }]);
+        setFocusTier(key);
     }
 
     function updateTier(key: number, field: 'label' | 'units_per_pack' | 'min_packs', value: string) {
@@ -110,8 +235,42 @@ export default function ProductEditor({
         );
     }
 
+    function removeTier(tier: TierInput) {
+        if (
+            tier.id &&
+            !window.confirm('Al guardar, se eliminará esta presentación con sus precios. ¿Quitar presentación?')
+        )
+            return;
+        form.clearErrors();
+        setData(
+            'tiers',
+            data.tiers.filter((row) => row.key !== tier.key),
+        );
+    }
+
+    const [more, setMore] = useState(false);
+    const moreHasErrors = Boolean(errors.category_id || errors.description || errors.sku || errors.active);
+    const showMore = more || moreHasErrors;
+    const moreSummary = [
+        categories.find((category) => String(category.id) === data.category_id)?.name,
+        data.sku,
+        !data.active && 'Oculto del catálogo',
+    ]
+        .filter(Boolean)
+        .join(' · ');
+
+    // The save bar is always in reach, so the field that failed may be off screen.
+    function showFirstError() {
+        setTimeout(() => {
+            formElement.current
+                ?.querySelector('[aria-invalid="true"], [role="alert"]')
+                ?.scrollIntoView({ block: 'center' });
+        });
+    }
+
     function submit(event: SubmitEvent) {
         event.preventDefault();
+        if (preparing) return;
         form.transform(({ image, ...values }) => ({
             ...values,
             category_id: values.category_id || null,
@@ -122,10 +281,11 @@ export default function ProductEditor({
                 units_per_pack,
                 min_packs,
             })),
-            ...(product || !image ? {} : { image }),
+            ...(image ? { image } : {}),
         }));
-        if (product) form.put(`${url}/${product.id}`);
-        else form.post(url, { forceFormData: true });
+        const options = { preserveScroll: 'errors' as const, onError: showFirstError };
+        if (product) form.put(`${url}/${product.id}`, options);
+        else form.post(url, options);
     }
 
     return (
@@ -135,336 +295,289 @@ export default function ProductEditor({
             title={product ? product.name : 'Nuevo producto'}
             action={<Link href={url}>Volver a productos</Link>}
         >
-            <div className="grid gap-4">
-                <form id="product-form" className="admin-editor-split" onSubmit={submit}>
-                    <section className="admin-panel" aria-labelledby="product-details">
-                        <h2 id="product-details">Datos del producto</h2>
-                        <div className="admin-fields">
-                            <Field label="Nombre" error={errors.name}>
-                                {(input) => (
-                                    <TextInput
-                                        {...input}
-                                        required
-                                        maxLength={255}
-                                        value={data.name}
-                                        onChange={(event) => setData('name', event.target.value)}
-                                    />
-                                )}
-                            </Field>
-                            <Field label="SKU" error={errors.sku}>
-                                {(input) => (
-                                    <TextInput
-                                        {...input}
-                                        required
-                                        maxLength={255}
-                                        value={data.sku}
-                                        onChange={(event) => setData('sku', event.target.value)}
-                                    />
-                                )}
-                            </Field>
-                            <Field label="Categoría" error={errors.category_id}>
-                                {(input) => (
-                                    <Select
-                                        {...input}
-                                        value={data.category_id}
-                                        onChange={(event) => setData('category_id', event.target.value)}
-                                    >
-                                        <option value="">Sin categoría</option>
-                                        {categories.map((category) => (
-                                            <option key={category.id} value={category.id}>
-                                                {category.name}
-                                            </option>
-                                        ))}
-                                    </Select>
-                                )}
-                            </Field>
-                            <Field label="Stock" error={errors.stock_status}>
-                                {(input) => (
-                                    <Select
-                                        {...input}
-                                        value={data.stock_status}
-                                        onChange={(event) => {
-                                            const value = event.target.value;
-                                            if (
-                                                value === 'in_stock' ||
-                                                value === 'low_stock' ||
-                                                value === 'out_of_stock'
-                                            )
-                                                setData('stock_status', value);
-                                        }}
-                                    >
-                                        {Object.entries(stockLabels).map(([value, label]) => (
-                                            <option key={value} value={value}>
-                                                {label}
-                                            </option>
-                                        ))}
-                                    </Select>
-                                )}
-                            </Field>
-                        </div>
-                        <Field label="Descripción" error={errors.description}>
+            <form ref={formElement} className="admin-editor-split" onSubmit={submit}>
+                <div className="grid min-w-0 gap-4">
+                    <section className="admin-panel" aria-label="Producto">
+                        <PhotoPicker
+                            src={photo}
+                            busy={preparing}
+                            error={
+                                errors.image && 'No pudimos usar esa foto. Probá con otra en JPG o PNG, de hasta 10 MB.'
+                            }
+                            onPick={(file) => void pickPhoto(file)}
+                            onRemove={removePhoto}
+                        />
+                        <Field label="Nombre" error={errors.name}>
                             {(input) => (
-                                <Textarea
+                                <TextInput
                                     {...input}
-                                    placeholder="Ej.: Caja de 12 unidades, ideal para reventa. Material, medidas, colores disponibles…"
-                                    rows={3}
-                                    value={data.description}
-                                    onChange={(event) => setData('description', event.target.value)}
+                                    className={touch}
+                                    required
+                                    maxLength={255}
+                                    placeholder="Ej.: Termo de acero 1 L"
+                                    autoComplete="off"
+                                    value={data.name}
+                                    onChange={(event) => setData('name', event.target.value)}
                                 />
                             )}
                         </Field>
-                        <label className="admin-toggle">
-                            <input
-                                type="checkbox"
-                                checked={data.active}
-                                onChange={(event) => setData('active', event.target.checked)}
-                            />{' '}
-                            Producto activo
-                        </label>
+                        <div className="admin-field">
+                            <span className="text-sm font-medium text-neutral-300">Stock</span>
+                            <SegmentedControl
+                                fill
+                                label="Stock"
+                                options={stockOptions}
+                                value={data.stock_status}
+                                onChange={(value) => setData('stock_status', value)}
+                            />
+                            {errors.stock_status && (
+                                <p className="admin-error" role="alert">
+                                    {errors.stock_status}
+                                </p>
+                            )}
+                        </div>
                     </section>
+
                     <section className="admin-panel" aria-labelledby="product-tiers">
-                        <h2 id="product-tiers">Presentaciones</h2>
+                        <h2 id="product-tiers">¿Cómo lo vendés?</h2>
                         {errors.tiers && (
                             <p className="admin-error" role="alert">
                                 {errors.tiers}
                             </p>
                         )}
-                        {data.tiers.map((tier, index) => (
-                            <fieldset className="admin-tier" key={tier.key}>
-                                <legend className="sr-only">Presentación {index + 1}</legend>
-                                <Field label="Presentación" error={errors[`tiers.${index}.label`]}>
-                                    {(input) => (
+                        <div className="grid gap-3">
+                            <div
+                                className="grid grid-cols-[minmax(0,1fr)_5.5rem_2.75rem] gap-2 text-sm text-neutral-400"
+                                aria-hidden
+                            >
+                                <span>Presentación</span>
+                                <span>Unidades</span>
+                            </div>
+                            {data.tiers.map((tier, index) => {
+                                const name = tier.label.trim() || `presentación ${index + 1}`;
+                                const invalid = (field: keyof Omit<TierInput, 'key'>) =>
+                                    errors[`tiers.${index}.${field}`] ? true : undefined;
+                                const rowErrors = (['label', 'units_per_pack', 'min_packs', 'id'] as const)
+                                    .map((field) => errors[`tiers.${index}.${field}`])
+                                    .filter(Boolean);
+                                const adding = tier.key === focusTier;
+                                return (
+                                    <fieldset
+                                        key={tier.key}
+                                        className="grid min-w-0 grid-cols-[minmax(0,1fr)_5.5rem_2.75rem] items-center gap-2"
+                                    >
+                                        <legend className="sr-only">Presentación {index + 1}</legend>
                                         <TextInput
-                                            {...input}
+                                            className={touch}
+                                            aria-label="Presentación"
+                                            aria-invalid={invalid('label')}
                                             required
                                             maxLength={255}
-                                            placeholder="Caja x12"
+                                            placeholder="Ej.: Pack"
+                                            autoFocus={adding && !tier.label}
                                             value={tier.label}
                                             onChange={(event) => updateTier(tier.key, 'label', event.target.value)}
                                         />
-                                    )}
-                                </Field>
-                                <Field label="Unidades por pack" error={errors[`tiers.${index}.units_per_pack`]}>
-                                    {(input) => (
                                         <TextInput
-                                            {...input}
+                                            className={touch}
+                                            aria-label={`Unidades por ${name}`}
+                                            aria-invalid={invalid('units_per_pack')}
                                             type="number"
+                                            inputMode="numeric"
                                             min={1}
                                             max={2147483647}
                                             required
+                                            placeholder="12"
+                                            autoFocus={adding && tier.label !== '' && tier.units_per_pack === ''}
                                             value={tier.units_per_pack}
                                             onChange={(event) =>
                                                 updateTier(tier.key, 'units_per_pack', event.target.value)
                                             }
                                         />
-                                    )}
-                                </Field>
-                                <Field label="Mínimo de packs" error={errors[`tiers.${index}.min_packs`]}>
-                                    {(input) => (
-                                        <TextInput
-                                            {...input}
-                                            type="number"
-                                            min={1}
-                                            max={2147483647}
-                                            required
-                                            value={tier.min_packs}
-                                            onChange={(event) => updateTier(tier.key, 'min_packs', event.target.value)}
-                                        />
-                                    )}
-                                </Field>
-                                <Button
-                                    type="button"
-                                    variant="danger"
-                                    onClick={() => {
-                                        if (
-                                            tier.id &&
-                                            !window.confirm(
-                                                'Al guardar, se eliminará esta presentación con sus precios. ¿Quitar presentación?',
-                                            )
-                                        )
-                                            return;
-                                        form.clearErrors();
-                                        setData(
-                                            'tiers',
-                                            data.tiers.filter((row) => row.key !== tier.key),
-                                        );
-                                    }}
-                                >
-                                    Quitar
-                                </Button>
-                                {errors[`tiers.${index}.id`] && (
-                                    <p className="admin-error" role="alert">
-                                        {errors[`tiers.${index}.id`]}
-                                    </p>
-                                )}
-                            </fieldset>
-                        ))}
-                        <Button
-                            type="button"
-                            variant="secondary"
-                            onClick={() => {
-                                const key = nextKey.current++;
-                                setData('tiers', [
-                                    ...data.tiers,
-                                    toTierInput({ id: 0, label: '', units_per_pack: 1, min_packs: 1 }, key),
-                                ]);
-                            }}
-                        >
-                            Agregar presentación
-                        </Button>
-                    </section>
-                    {!product && (
-                        <section className="admin-panel" aria-labelledby="product-image">
-                            <h2 id="product-image">Foto (opcional)</h2>
-                            <div
-                                className="grid gap-3"
-                                onDragOver={(event) => event.preventDefault()}
-                                onDrop={(event) => {
-                                    event.preventDefault();
-                                    choosePendingImage(event.dataTransfer.files?.[0] ?? null);
-                                }}
-                            >
-                                <input
-                                    ref={pendingInput}
-                                    type="file"
-                                    accept="image/*"
-                                    className="hidden"
-                                    aria-label="Foto del producto (opcional)"
-                                    onChange={(event) => choosePendingImage(event.target.files?.[0] ?? null)}
-                                />
-                                {pendingPreview ? (
-                                    <div className="flex flex-wrap items-center gap-2.5">
-                                        <Button
-                                            type="button"
-                                            variant="secondary"
-                                            onClick={() => pendingInput.current?.click()}
-                                        >
-                                            Cambiar foto
-                                        </Button>
-                                        <Button type="button" variant="danger" onClick={() => choosePendingImage(null)}>
-                                            Quitar foto
-                                        </Button>
-                                    </div>
-                                ) : (
-                                    <>
-                                        <div>
-                                            <Button
-                                                type="button"
-                                                variant="secondary"
-                                                icon={<ImagePlus className="size-4" aria-hidden />}
-                                                onClick={() => pendingInput.current?.click()}
+                                        {data.tiers.length > 1 && (
+                                            <IconButton
+                                                label={`Quitar ${name}`}
+                                                className="size-11!"
+                                                onClick={() => removeTier(tier)}
                                             >
-                                                Elegir foto
-                                            </Button>
-                                        </div>
-                                        <p className="admin-muted">
-                                            Arrastrá una imagen acá o elegila desde tu dispositivo. La miniatura web se
-                                            genera al guardar, igual que en la edición.
-                                        </p>
-                                    </>
-                                )}
-                                {errors.image && (
-                                    <p className="admin-error" role="alert">
-                                        {errors.image}
-                                    </p>
-                                )}
-                            </div>
-                        </section>
-                    )}
-                    <aside className="admin-panel admin-preview" aria-labelledby="product-preview">
-                        <h2 id="product-preview">Vista del comprador</h2>
-                        <BuyerPreview
-                            name={data.name}
-                            stockStatus={data.stock_status}
-                            active={data.active}
-                            thumbUrl={pendingPreview ?? images[0]?.thumb_url ?? null}
-                            tierLabels={data.tiers.map((tier) => tier.label)}
-                        />
-                        <p className="admin-muted">
-                            Así se ve la tarjeta en el catálogo. Los precios se cargan desde las listas de precios.
-                        </p>
-                    </aside>
-                </form>
-                {product && (
-                    <section className="admin-panel" aria-labelledby="product-images">
-                        <h2 id="product-images">Fotos</h2>
-                        {images.length > 0 && (
-                            <div className="admin-fields">
-                                {images.map((image) => (
-                                    <figure key={image.id}>
-                                        <img src={image.thumb_url} alt="" width={160} />
-                                        <figcaption>
-                                            <Button
-                                                type="button"
-                                                variant="danger"
-                                                onClick={() => {
-                                                    if (window.confirm('¿Eliminar esta foto del producto?'))
-                                                        router.delete(`${url}/${product.id}/images/${image.id}`);
-                                                }}
-                                            >
-                                                Eliminar
-                                            </Button>
-                                        </figcaption>
-                                    </figure>
+                                                <X />
+                                            </IconButton>
+                                        )}
+                                        {showMinimums && (
+                                            <label className="col-span-full grid grid-cols-[minmax(0,1fr)_5.5rem_2.75rem] items-center gap-2 text-sm text-neutral-400">
+                                                <span className="truncate text-right">Mínimo</span>
+                                                <TextInput
+                                                    className={touch}
+                                                    aria-label={`Mínimo por pedido de ${name}`}
+                                                    aria-invalid={invalid('min_packs')}
+                                                    type="number"
+                                                    inputMode="numeric"
+                                                    min={1}
+                                                    max={2147483647}
+                                                    required
+                                                    value={tier.min_packs}
+                                                    onChange={(event) =>
+                                                        updateTier(tier.key, 'min_packs', event.target.value)
+                                                    }
+                                                />
+                                            </label>
+                                        )}
+                                        {rowErrors.map((message) => (
+                                            <p key={message} className="admin-error col-span-full" role="alert">
+                                                {message}
+                                            </p>
+                                        ))}
+                                    </fieldset>
+                                );
+                            })}
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                            {commonTiers
+                                .filter(
+                                    (label) =>
+                                        !data.tiers.some((tier) =>
+                                            tier.label.trim().toLowerCase().startsWith(label.toLowerCase()),
+                                        ),
+                                )
+                                .map((label) => (
+                                    <Button
+                                        key={label}
+                                        className={touch}
+                                        icon={<Plus className="size-4" aria-hidden />}
+                                        onClick={() => addTier(label)}
+                                    >
+                                        {label}
+                                    </Button>
                                 ))}
-                            </div>
-                        )}
-                        <form
-                            className="admin-fields"
-                            onSubmit={(event) => {
-                                event.preventDefault();
-                                imageUpload.post(`${url}/${product.id}/images`, {
-                                    forceFormData: true,
-                                    preserveScroll: true,
-                                });
-                            }}
-                        >
-                            <Field label="Subir foto" error={imageUpload.errors.image}>
+                            <Button
+                                className={touch}
+                                icon={<Plus className="size-4" aria-hidden />}
+                                onClick={() => addTier('')}
+                            >
+                                Otra
+                            </Button>
+                            {!showMinimums && (
+                                <Button className={touch} variant="ghost" onClick={() => setMinimums(true)}>
+                                    Pedir un mínimo
+                                </Button>
+                            )}
+                        </div>
+                    </section>
+
+                    <section className="admin-panel">
+                        <h2>
+                            <button
+                                type="button"
+                                aria-expanded={showMore}
+                                aria-controls="product-more"
+                                disabled={moreHasErrors}
+                                onClick={() => setMore(!showMore)}
+                                className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400"
+                            >
+                                <span className="grid min-w-0 gap-0.5">
+                                    <span>Más datos (opcional)</span>
+                                    {!showMore && (
+                                        <span className="truncate text-sm font-normal text-neutral-400">
+                                            {moreSummary || 'Categoría, descripción y código'}
+                                        </span>
+                                    )}
+                                </span>
+                                <ChevronDown
+                                    className={`size-5 shrink-0 text-neutral-400 ${showMore ? 'rotate-180' : ''}`}
+                                    aria-hidden
+                                />
+                            </button>
+                        </h2>
+                        {/* Hidden by class: it carries `grid`, which would beat the hidden attribute. */}
+                        <div id="product-more" className={showMore ? 'grid gap-4' : 'hidden'}>
+                            {categories.length > 0 && (
+                                <Field label="Categoría" error={errors.category_id}>
+                                    {(input) => (
+                                        <Select
+                                            {...input}
+                                            className="max-lg:[&>button]:h-11 max-lg:[&>button]:text-base"
+                                            value={data.category_id}
+                                            onChange={(event) => setData('category_id', event.target.value)}
+                                        >
+                                            <option value="">Sin categoría</option>
+                                            {categories.map((category) => (
+                                                <option key={category.id} value={category.id}>
+                                                    {category.name}
+                                                </option>
+                                            ))}
+                                        </Select>
+                                    )}
+                                </Field>
+                            )}
+                            <Field label="Descripción" error={errors.description}>
                                 {(input) => (
-                                    <input
+                                    <Textarea
                                         {...input}
-                                        type="file"
-                                        accept="image/*"
-                                        required
-                                        onChange={(event) =>
-                                            imageUpload.setData('image', event.target.files?.[0] ?? null)
-                                        }
+                                        className="max-lg:text-base!"
+                                        placeholder="Material, medidas, colores…"
+                                        rows={3}
+                                        value={data.description}
+                                        onChange={(event) => setData('description', event.target.value)}
                                     />
                                 )}
                             </Field>
-                            <Button
-                                variant="secondary"
-                                type="submit"
-                                disabled={imageUpload.processing || !imageUpload.data.image}
-                            >
-                                Subir foto
-                            </Button>
-                        </form>
-                        <p className="admin-muted">
-                            La miniatura web optimizada se genera en segundo plano después de subir.
-                        </p>
+                            <Field label="Código (SKU)" error={errors.sku}>
+                                {(input) => (
+                                    <TextInput
+                                        {...input}
+                                        className={touch}
+                                        maxLength={255}
+                                        placeholder="Si lo dejás vacío, lo armamos nosotros"
+                                        autoComplete="off"
+                                        value={data.sku}
+                                        onChange={(event) => setData('sku', event.target.value)}
+                                    />
+                                )}
+                            </Field>
+                            <label className="admin-toggle min-h-11!">
+                                <input
+                                    type="checkbox"
+                                    checked={data.active}
+                                    onChange={(event) => setData('active', event.target.checked)}
+                                />{' '}
+                                Mostrar en el catálogo
+                            </label>
+                        </div>
                     </section>
-                )}
-                <div className="admin-actions">
-                    <Button variant="primary" type="submit" form="product-form" disabled={processing}>
-                        Guardar producto
-                    </Button>
-                    <Link href={url}>Cancelar</Link>
+
+                    <div className="admin-save-bar">
+                        <Button
+                            className={`${touch} max-lg:w-full`}
+                            variant="primary"
+                            type="submit"
+                            loading={processing}
+                            disabled={preparing}
+                        >
+                            Guardar producto
+                        </Button>
+                    </div>
                 </div>
-                {product && (
-                    <section className="admin-panel admin-danger" aria-labelledby="product-danger">
-                        <h2 id="product-danger">Zona de peligro</h2>
-                        <p className="admin-muted">
-                            Al eliminar el producto se borran también sus presentaciones y sus precios.
-                        </p>
-                        <DeleteRecord
-                            url={`${url}/${product.id}`}
-                            label="Eliminar producto"
-                            message="¿Eliminar este producto, sus presentaciones y sus precios?"
-                        />
-                    </section>
-                )}
-            </div>
+                <aside className="admin-panel admin-preview max-lg:hidden" aria-labelledby="product-preview">
+                    <h2 id="product-preview">Vista del comprador</h2>
+                    <BuyerPreview
+                        name={data.name}
+                        stockStatus={data.stock_status}
+                        active={data.active}
+                        thumbUrl={photo}
+                        tierLabels={data.tiers.map((tier) => tier.label)}
+                    />
+                    <p className="admin-muted">
+                        Así se ve la tarjeta en el catálogo. Los precios se cargan desde las listas de precios.
+                    </p>
+                </aside>
+            </form>
+            {product && (
+                <DeleteRecord
+                    url={`${url}/${product.id}`}
+                    label="Eliminar producto"
+                    message="¿Eliminar este producto, sus presentaciones y sus precios?"
+                />
+            )}
         </AdminShell>
     );
 }

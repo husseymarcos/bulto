@@ -14,7 +14,7 @@ import {
 import { Button, TextInput, Textarea } from '../../components/ui';
 import type { DemoOrder } from '../../demo/message';
 import { formatMoney } from '../../lib/money';
-import { buildTierIndex, cents, deriveCart, packCents } from './cart';
+import { cents, packCents, useBuyerCart } from './cart';
 import {
     DEFAULT_GRID_GAP,
     DEFAULT_ROW_HEIGHT,
@@ -69,53 +69,6 @@ function track(token: string, eventType: string, extra?: { product_id?: number; 
 }
 
 const priced = (tier: Tier) => !tier.hidden && tier.unit_price_cents !== null;
-
-function cartStorageKey(token: string) {
-    return `bulto.cart.${token}`;
-}
-
-// sessionStorage survives the reloads flaky in-app WebViews inflict on
-// buyers, but restricted WebViews may throw on access, so every touch
-// is wrapped. Entries for tiers the link no longer offers are pruned.
-function readStoredCart(token: string, products: Product[]): Record<number, number> {
-    try {
-        const raw = window.sessionStorage.getItem(cartStorageKey(token));
-        if (!raw) return {};
-        const parsed: unknown = JSON.parse(raw);
-        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-        const valid = new Set(products.flatMap((product) => product.tiers.map((tier) => tier.id)));
-        const cart: Record<number, number> = {};
-        for (const [key, value] of Object.entries(parsed)) {
-            const tierID = Number(key);
-            if (valid.has(tierID) && typeof value === 'number' && value > 0) {
-                cart[tierID] = value;
-            }
-        }
-        return cart;
-    } catch {
-        return {};
-    }
-}
-
-function writeStoredCart(token: string, cart: Record<number, number>) {
-    try {
-        if (Object.keys(cart).length === 0) {
-            window.sessionStorage.removeItem(cartStorageKey(token));
-        } else {
-            window.sessionStorage.setItem(cartStorageKey(token), JSON.stringify(cart));
-        }
-    } catch {
-        // Restricted WebView: the in-memory cart still works.
-    }
-}
-
-function clearStoredCart(token: string) {
-    try {
-        window.sessionStorage.removeItem(cartStorageKey(token));
-    } catch {
-        // Restricted WebView: nothing was stored.
-    }
-}
 
 function cheapest(product: Product): Tier | null {
     let best: Tier | null = null;
@@ -219,12 +172,20 @@ export default function Show({
         },
         [demo, link.token],
     );
-    const all = products ?? [];
+    const all = useMemo(() => products ?? [], [products]);
     const cats = categories ?? [];
     const [query, setQuery] = useState('');
     const deferredQuery = useDeferredValue(query);
     const [categoryID, setCategoryID] = useState(0);
-    const [cart, setCart] = useState<Record<number, number>>(() => readStoredCart(link.token, all));
+    const {
+        cart,
+        lines,
+        units: totalUnits,
+        cents: cartCentsTotal,
+        productPacks,
+        setPacks,
+        clear: clearCart,
+    } = useBuyerCart<Tier, Product>(link.token, locked ? null : all);
     const [selected, setSelected] = useState<Product | null>(null);
     const [productOpen, setProductOpen] = useState(false);
     const [cartOpen, setCartOpen] = useState(false);
@@ -354,24 +315,7 @@ export default function Show({
         return counts;
     }, [all]);
 
-    // Tier lookup built once per catalog: the cart derivations below then
-    // cost O(cart) per change instead of scanning every product and tier
-    // on every stepper tap.
-    const tierIndex = useMemo(() => buildTierIndex(all), [all]);
-    const cartDerivation = useMemo(() => deriveCart(tierIndex, cart), [tierIndex, cart]);
-    const { lines, units: totalUnits, cents: cartCentsTotal, productPacks } = cartDerivation;
     const total = show_prices ? formatMoney(cartCentsTotal, currency, false) : 'A cotizar';
-
-    const setPacks = (tier: Tier, packs: number) =>
-        setCart((current) => {
-            const next = { ...current };
-            if (packs < tier.min_packs) {
-                delete next[tier.id];
-            } else {
-                next[tier.id] = packs;
-            }
-            return next;
-        });
 
     const packsIn = (product: Product) => productPacks.get(product.id) ?? 0;
 
@@ -419,11 +363,6 @@ export default function Show({
     useEffect(() => {
         report('link_open');
     }, [report]);
-
-    useEffect(() => {
-        if (locked) return;
-        writeStoredCart(link.token, cart);
-    }, [link.token, locked, cart]);
 
     useEffect(() => {
         if (locked) return;
@@ -790,14 +729,13 @@ export default function Show({
                                 if (!onDemoOrder) return;
                                 const { buyer_name, buyer_note } = visit.data as Record<string, string | null>;
                                 onDemoOrder({ buyerName: buyer_name ?? '', buyerNote: buyer_note ?? '', lines });
-                                setCart({});
+                                clearCart();
                                 setCartOpen(false);
                                 return false;
                             }}
                             onSuccess={(page) => {
                                 const flashed = (page.flash ?? {}) as { quote?: Receipt };
-                                clearStoredCart(link.token);
-                                setCart({});
+                                clearCart();
                                 setCartOpen(false);
                                 if (flashed.quote?.whatsapp_url) {
                                     // Navigate this tab: async window.open is popup-blocked on mobile.

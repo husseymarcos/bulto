@@ -11,6 +11,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/buyervisit"
+	"app/companylogo"
 	"app/httperr"
 	"app/models"
 	"app/services"
@@ -37,8 +38,13 @@ func Show(r *web.Request) *web.Response {
 	if err != nil {
 		return buyervisit.Fail(err)
 	}
+	logo, err := companylogo.For(r, visit.Workspace)
+	if err != nil {
+		return web.Fail(err)
+	}
 	props := inertia.Props{
 		"workspace":   visit.Workspace,
+		"logo":        logo,
 		"link":        buyerLinkView(visit.Link),
 		"price_list":  visit.PriceList,
 		"locked":      page.Locked,
@@ -54,7 +60,7 @@ func Show(r *web.Request) *web.Response {
 		}
 		props["phone_required"] = phoneRequired
 	}
-	mergeHead(r, visit.Link, visit.Workspace, page.CoverImage, !page.Locked)
+	mergeHead(r, visit.Link, visit.Workspace, logo, page.CoverImage, !page.Locked)
 	resp := inertia.Render("Catalog/Show", props)
 	return visit.EnsureCookies(r, resp)
 }
@@ -92,7 +98,7 @@ func buyerLinkView(link models.CatalogLink) buyerLink {
 	return buyerLink{Token: link.Token, Title: link.Title, Scope: link.Scope}
 }
 
-func mergeHead(r *web.Request, link models.CatalogLink, workspace models.Workspace, productImage string, open bool) {
+func mergeHead(r *web.Request, link models.CatalogLink, workspace models.Workspace, logo *companylogo.View, productImage string, open bool) {
 	description := fmt.Sprintf("%s · Catálogo mayorista privado", workspace.Name)
 	if open {
 		description = fmt.Sprintf("%s · Precios por embalaje para mayoristas", workspace.Name)
@@ -104,13 +110,13 @@ func mergeHead(r *web.Request, link models.CatalogLink, workspace models.Workspa
 		SiteName:    workspace.Name,
 		Robots:      "noindex, nofollow",
 	}
-	image := productImage
-	if workspace.LogoPath != nil && *workspace.LogoPath != "" {
-		image = *workspace.LogoPath
+	image := head.Image{URL: productImage, Alt: workspace.Name}
+	if logo != nil {
+		image.URL, image.Width, image.Height = logo.URL, int(logo.Width), int(logo.Height)
 	}
-	if image == "" {
-		image = "/og-default.png"
+	if image.URL == "" {
+		image.URL = "/og-default.png"
 	}
-	merged.Images = []head.Image{{URL: image, Alt: workspace.Name}}
+	merged.Images = []head.Image{image}
 	head.Merge(r, merged)
 }

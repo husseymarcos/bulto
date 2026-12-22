@@ -6,6 +6,7 @@ Domain terms used in Bulto's code, and what the UI (Spanish) calls them. Module 
 
 - **Workspace**: one wholesaler's account. The UI calls it *empresa*. Every row is scoped to a workspace.
 - **Member**: a person in a workspace (`WorkspaceMember`), with the role *admin* or *rep*. The UI calls a rep a *vendedor*.
+- **Logo**: the image a workspace shows its buyers, in the catalog header and in link previews (`companylogo`). Admins set it on the page the UI calls *Marca*. Free for every workspace.
 - **Product**: an item in the workspace catalog. It has a SKU, a category, stock, and photos (`productimages`).
 - **Tier**: a way a product is sold (`PackagingTier`): a label, units per pack, and a minimum number of packs. The UI calls it *presentación*. Within a product, a label matches the first tier by `(sort_order, id)`.
 - **Price list**: a named set of unit prices per tier, in one currency (`pricelists`). A workspace has exactly one default list. A list's currency is locked once it holds prices, and a list cannot be deleted while a share link uses it. One cap, `pricelists.MaxUnitPriceCents`, applies wherever a price is stored.

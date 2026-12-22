@@ -29,8 +29,10 @@ type linksSetup struct {
 func newLinksSetup(t *testing.T) linksSetup {
 	t.Helper()
 	raw := tests.New(t)
-	logo := "brand/logo.png"
-	workspace := raw.Create(factories.Workspace, func(ws *models.Workspace) { ws.LogoPath = &logo })
+	logo := "logos/1/logo.webp"
+	workspace := raw.Create(factories.Workspace, func(ws *models.Workspace) {
+		ws.LogoPath, ws.LogoWidth, ws.LogoHeight = &logo, new(int64(400)), new(int64(120))
+	})
 	admin := raw.Create(factories.WorkspaceMember.Recycle(workspace).State(factories.Admin))
 	rep := raw.Create(factories.WorkspaceMember.Recycle(workspace))
 	otherRep := raw.Create(factories.WorkspaceMember.Recycle(workspace))
@@ -193,7 +195,8 @@ func TestPublicCatalogShowsProductsPricesAndOGTags(t *testing.T) {
 		AssertTitle("Catálogo Sur · Laravel").
 		AssertMeta("og:title", "Catálogo Sur · Laravel").
 		AssertMeta("og:description", s.workspace.Name+" · Precios por embalaje para mayoristas").
-		AssertMeta("og:image", "http://example.com/brand/logo.png").
+		AssertMeta("og:image", "http://example.com/storage/logos/1/logo.webp").
+		AssertProp("logo.width", int64(400)).
 		AssertPropMissing("link.client_label")
 }
 

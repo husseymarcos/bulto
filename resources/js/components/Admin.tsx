@@ -9,6 +9,7 @@ import {
     Link2,
     LogOut,
     MessageSquare,
+    Palette,
     PanelLeft,
     Plus,
     Search,
@@ -49,6 +50,7 @@ export const adminSections: Section[] = [
     { path: 'quotes', label: 'Pedidos' },
     { path: 'analytics', label: 'Analítica' },
     { path: 'members', label: 'Miembros' },
+    { path: 'brand', label: 'Marca' },
     { path: 'imports', label: 'Importar' },
 ];
 
@@ -69,6 +71,7 @@ const icons: Record<string, LucideIcon> = {
     quotes: ShoppingCart,
     analytics: BarChart3,
     members: Users,
+    brand: Palette,
     imports: Upload,
 };
 

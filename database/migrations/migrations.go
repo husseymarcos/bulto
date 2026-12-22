@@ -38,4 +38,5 @@ var All = []db.Migration{
 	{Name: "2026_12_22_100100_bump_catalog_version_with_triggers", Run: bumpCatalogVersionWithTriggers},
 	{Name: "2026_12_22_100200_add_signup_source_to_workspaces_table", Run: addSignupSourceToWorkspacesTable},
 	{Name: "2026_12_22_100300_create_partner_invites_table", Run: createPartnerInvitesTable},
+	{Name: "2026_12_22_100400_add_logo_size_to_workspaces_table", Run: addLogoSizeToWorkspacesTable},
 }

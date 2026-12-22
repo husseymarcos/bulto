@@ -7,7 +7,9 @@ FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS frontend
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
-COPY . .
+COPY vite.config.ts tsconfig.json ./
+COPY resources ./resources
+COPY public ./public
 RUN npm run build
 
 # --- Backend: single Go binary -----------------------------------------------
@@ -27,8 +29,24 @@ RUN if [ "$TARGETARCH" != "$BUILDARCH" ] && [ "$TARGETARCH" = "amd64" ]; then \
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
+# Pre-compile heavy third-party deps (especially mattn/go-sqlite3's C amalgamation
+# and go.laravel.com) into /root/.cache/go-build so the registry build cache reuses
+# them across deploys whenever go.mod/go.sum are unchanged.
+RUN CC=""; \
+    if [ "$TARGETARCH" != "$BUILDARCH" ] && [ "$TARGETARCH" = "amd64" ]; then CC=x86_64-linux-gnu-gcc; \
+    elif [ "$TARGETARCH" != "$BUILDARCH" ] && [ "$TARGETARCH" = "arm64" ]; then CC=aarch64-linux-gnu-gcc; fi; \
+    CGO_ENABLED=1 CC="$CC" GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath \
+        github.com/mattn/go-sqlite3 \
+        github.com/gen2brain/webp \
+        github.com/xuri/excelize/v2 \
+        go.laravel.com \
+        go.laravel.com/web \
+        go.laravel.com/console \
+        go.laravel.com/db \
+        go.laravel.com/inertia \
+        go.laravel.com/mail/resend
 COPY . .
-COPY --from=frontend /app/public/build ./public/build
 RUN CC=""; \
     if [ "$TARGETARCH" != "$BUILDARCH" ] && [ "$TARGETARCH" = "amd64" ]; then CC=x86_64-linux-gnu-gcc; \
     elif [ "$TARGETARCH" != "$BUILDARCH" ] && [ "$TARGETARCH" = "arm64" ]; then CC=aarch64-linux-gnu-gcc; fi; \
@@ -51,7 +69,8 @@ RUN apt-get update \
     && ldconfig
 WORKDIR /app
 COPY --from=build /out/app ./app
-COPY --from=build /src/public ./public
+COPY public ./public
+COPY --from=frontend /app/public/build ./public/build
 COPY entrypoint.sh ./entrypoint.sh
 RUN chmod +x ./entrypoint.sh \
     && mkdir -p storage/app/private storage/app/public storage/framework/sessions storage/logs

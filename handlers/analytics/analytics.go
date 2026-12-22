@@ -37,8 +37,7 @@ type linkOption struct {
 
 // Index is the buyer-intent dashboard. Admins see workspace-wide product
 // signals and per-rep/per-link activity; reps only ever see aggregates
-// over their own links because every query is scoped to the visible link
-// set before any number is computed.
+// over their own links and quotes (see intent.Metrics).
 func Index(r *web.Request) *web.Response {
 	access, err := admin.Resolve(r)
 	if err != nil {
@@ -61,10 +60,9 @@ func Index(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	linkIDs, scopedLinks := scopeLinks(links, f.LinkID)
+	scopedLinks := scopeLinks(links, f.LinkID)
 
-	report, err := intent.NewMetrics(workspace.ID, linkIDs, access.Quotes).
-		Analytics(r, rng, scopedLinks, access.IsAdmin())
+	report, err := intent.NewMetrics(access.Member, scopedLinks).Analytics(r, rng)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -95,18 +93,14 @@ func Index(r *web.Request) *web.Response {
 // scopeLinks narrows the visible links to the requested one. A link_id the
 // member cannot see yields an empty scope rather than an error, so reps
 // cannot probe other reps' links through the filter.
-func scopeLinks(links []models.CatalogLink, linkID int64) ([]int64, []models.CatalogLink) {
+func scopeLinks(links []models.CatalogLink, linkID int64) []models.CatalogLink {
 	if linkID == 0 {
-		ids := make([]int64, 0, len(links))
-		for _, link := range links {
-			ids = append(ids, link.ID)
-		}
-		return ids, links
+		return links
 	}
 	for _, link := range links {
 		if link.ID == linkID {
-			return []int64{link.ID}, []models.CatalogLink{link}
+			return []models.CatalogLink{link}
 		}
 	}
-	return []int64{}, []models.CatalogLink{}
+	return nil
 }

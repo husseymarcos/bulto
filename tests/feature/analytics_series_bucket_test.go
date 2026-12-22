@@ -21,9 +21,9 @@ func TestAnalyticsSeriesBucketsArgentinaMidnightEdge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	metrics := intent.NewMetrics(s.workspace.ID, []int64{s.repLink.ID}, visibleQuotes(s.admin))
+	metrics := intent.NewMetrics(s.admin, []models.CatalogLink{s.repLink})
 	series := func() []intent.DailyPoint {
-		report, err := metrics.Analytics(ctx, rng, []models.CatalogLink{s.repLink}, false)
+		report, err := metrics.Analytics(ctx, rng)
 		if err != nil {
 			t.Fatal(err)
 		}

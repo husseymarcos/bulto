@@ -29,13 +29,8 @@ func Show(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	linkIDs := make([]int64, 0, len(links))
-	for _, link := range links {
-		linkIDs = append(linkIDs, link.ID)
-	}
 
-	metrics := intent.NewMetrics(workspace.ID, linkIDs, access.Quotes)
-	dash, err := metrics.Dashboard(r, time.Now(), workspace.DefaultCurrency, links)
+	dash, err := intent.NewMetrics(access.Member, links).Dashboard(r, time.Now(), workspace.DefaultCurrency)
 	if err != nil {
 		return web.Fail(err)
 	}

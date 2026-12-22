@@ -302,12 +302,6 @@ func seedIntentEvent(t *testing.T, s linksSetup, link models.CatalogLink, produc
 	}
 }
 
-func visibleQuotes(member models.WorkspaceMember) func() *model.Builder[models.QuoteRequest] {
-	return func() *model.Builder[models.QuoteRequest] {
-		return models.QuoteRequestsVisibleTo(member)(model.Query[models.QuoteRequest]())
-	}
-}
-
 func TestAnalyticsReportCountsSessionsAndBreakdowns(t *testing.T) {
 	s := newLinksSetup(t)
 	ctx := s.client.Context()
@@ -347,8 +341,8 @@ func TestAnalyticsReportCountsSessionsAndBreakdowns(t *testing.T) {
 	quote(repLink, at, s.products[0], s.products[2])
 	quote(repLink, rng.Start.Add(-time.Hour), s.products[1])
 
-	metrics := intent.NewMetrics(s.workspace.ID, []int64{repLink.ID}, visibleQuotes(s.rep))
-	report, err := metrics.Analytics(ctx, rng, []models.CatalogLink{repLink}, true)
+	metrics := intent.NewMetrics(s.admin, []models.CatalogLink{repLink})
+	report, err := metrics.Analytics(ctx, rng)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -390,8 +384,8 @@ func TestDashboardActivityBucketsByArgentinaWeekEdges(t *testing.T) {
 	seedIntentEvent(t, s, link, &s.products[1], models.EventProductView, "edge1", weekOneStart.Add(30*time.Minute))
 	seedIntentEvent(t, s, link, nil, models.EventLinkOpen, "before", from.Add(-time.Hour))
 
-	metrics := intent.NewMetrics(s.workspace.ID, []int64{link.ID}, visibleQuotes(s.admin))
-	dash, err := metrics.Dashboard(ctx, now, models.ARS, []models.CatalogLink{link})
+	metrics := intent.NewMetrics(s.admin, []models.CatalogLink{link})
+	dash, err := metrics.Dashboard(ctx, now, models.ARS)
 	if err != nil {
 		t.Fatal(err)
 	}

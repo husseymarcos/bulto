@@ -29,4 +29,4 @@ Domain terms used in Bulto's code, and what the UI (Spanish) calls them. Module 
 ## Buyer intent
 
 - **Buyer intent**: what buyers do on share links: opens, product views, searches and quotes (`intent`, `CatalogEvent`).
-- **Intent read model**: the read side of buyer intent (`intent.Metrics`). `Analytics` returns the analytics page's whole report and `Dashboard` the home rollup. Both bucket days by the workspace's local day (UTC-3).
+- **Intent read model**: the read side of buyer intent (`intent.Metrics`). `Analytics` returns the analytics page's whole report and `Dashboard` the home rollup. It is built for one member over the links they may see, so the member's role decides which quotes count. Both bucket days by the workspace's local day (UTC-3). Counts come only from the daily rollup tables, which database triggers maintain; the tests recompute them from the stored rows.

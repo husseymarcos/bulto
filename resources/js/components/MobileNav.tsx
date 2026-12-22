@@ -53,7 +53,7 @@ export function MobileNav({
                     ref={menuButtonRef}
                     type="button"
                     aria-haspopup="dialog"
-                    onClick={() => menu.current?.showModal()}
+                    onClick={() => openSheet(menu.current)}
                     className={`${raised} flex h-14 min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-2xl px-4 text-base font-medium text-white`}
                 >
                     <span className="sr-only">Abrir menú. Estás en</span>
@@ -72,7 +72,7 @@ export function MobileNav({
                         type="button"
                         aria-haspopup="dialog"
                         aria-label="Crear"
-                        onClick={() => create.current?.showModal()}
+                        onClick={() => openSheet(create.current)}
                         className={createButton}
                     >
                         <Plus className="size-6" />
@@ -171,6 +171,12 @@ function NewBadge({ count }: { count: number }) {
     );
 }
 
+function openSheet(dialog: HTMLDialogElement | null) {
+    if (!dialog) return;
+    dialog.showModal();
+    dialog.focus({ preventScroll: true });
+}
+
 /** A native modal dialog (focus, Escape and Android's back gesture come with it) that can be dragged down to close. */
 function Sheet({ ref, label, children }: { ref: Ref<HTMLDialogElement>; label: string; children: ReactNode }) {
     const drag = useRef<{ id: number; startY: number; y: number; time: number; speed: number; active: boolean } | null>(
@@ -225,8 +231,9 @@ function Sheet({ ref, label, children }: { ref: Ref<HTMLDialogElement>; label: s
     return (
         <dialog
             ref={ref}
+            tabIndex={-1}
             aria-label={label}
-            className="nav-sheet"
+            className="nav-sheet focus:outline-none"
             onPointerDown={down}
             onPointerMove={move}
             onPointerUp={end}
@@ -247,7 +254,7 @@ function Sheet({ ref, label, children }: { ref: Ref<HTMLDialogElement>; label: s
                     type="button"
                     aria-label="Cerrar"
                     onClick={(event) => event.currentTarget.closest('dialog')?.close()}
-                    className="mx-auto -mt-1 grid h-11 w-24 cursor-pointer place-items-center rounded-lg focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:outline-none"
+                    className="mx-auto grid h-11 w-24 cursor-pointer place-items-center rounded-lg focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-inset focus-visible:outline-none"
                 >
                     <span className="h-1 w-9 rounded-full bg-neutral-500/50" aria-hidden />
                 </button>

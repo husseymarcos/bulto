@@ -198,6 +198,7 @@ func TestWorkspaceHandlersResolveAccess(t *testing.T) {
 		"handlers/members",
 		"handlers/imports",
 		"handlers/brand",
+		"handlers/company",
 	}
 
 	// Packages where every exported HTTP handler must call admin.Resolve or admin.ResolveAdmin.

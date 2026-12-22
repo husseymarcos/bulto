@@ -205,9 +205,10 @@ export default function ProductEditor({
         form.clearErrors('image');
     }
 
+    /** Drops a photo that was just picked, back to the saved one; only then does it remove the saved one. */
     function removePhoto() {
         setPreview(null);
-        setData((current) => ({ ...current, image: null, remove_image: true }));
+        setData((current) => ({ ...current, image: null, remove_image: !current.image }));
         form.clearErrors('image');
     }
 

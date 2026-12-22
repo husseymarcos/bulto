@@ -182,11 +182,9 @@ func TestReplaceCoverPutsTheNewPhotoFirstAndKeepsTheRest(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.missing(t, replaced.StoragePath)
-	if err := s.svc.RemoveCover(ctx, s.product); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.svc.RemoveCover(ctx, s.product); err != nil {
-		t.Fatalf("removing from a product without photos: %v", err)
+	images, err = s.svc.Images(ctx, s.product.ID)
+	if err != nil || len(images) != 1 || images[0].ID != rows[1].ID {
+		t.Fatalf("photos after removing the cover = %+v, err %v, want the untouched one", images, err)
 	}
 }
 

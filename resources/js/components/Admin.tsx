@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { FeedbackDialog } from './FeedbackDialog';
+import { InstallButton } from './InstallButton';
 import { Logo } from './Logo';
 import { Tooltip } from './Tooltip';
 import { Button } from './ui';
@@ -108,15 +109,18 @@ export function AdminShell({
 
             <div className="flex items-center justify-between border-b border-white/5 px-4 py-3 lg:hidden">
                 <Brand />
-                <button
-                    ref={menuButtonRef}
-                    type="button"
-                    className="rounded-lg p-2 text-neutral-300 hover:bg-white/5"
-                    onClick={() => setOpen(true)}
-                    aria-label="Abrir menú"
-                >
-                    <Menu className="size-5" />
-                </button>
+                <div className="flex items-center gap-2">
+                    <InstallButton placement="topbar" />
+                    <button
+                        ref={menuButtonRef}
+                        type="button"
+                        className="rounded-lg p-2 text-neutral-300 hover:bg-white/5"
+                        onClick={() => setOpen(true)}
+                        aria-label="Abrir menú"
+                    >
+                        <Menu className="size-5" />
+                    </button>
+                </div>
             </div>
 
             {open && (
@@ -349,6 +353,9 @@ function Sidebar({
 
             {auth?.user && (
                 <div className={`grid grid-cols-[minmax(0,1fr)] gap-2 ${narrow ? 'justify-items-center' : ''}`}>
+                    <div className="max-lg:hidden empty:hidden">
+                        <InstallButton placement="sidebar" narrow={narrow} />
+                    </div>
                     <Tooltip content={narrow ? 'Feedback y ayuda' : undefined} side="right">
                         <button
                             ref={feedbackButtonRef}

@@ -5,13 +5,19 @@ import { demoCatalog } from '../demo/catalog';
 import { type DemoOrder, orderMessage } from '../demo/message';
 import Show from './Catalog/Show';
 
+type Received = { from: string; text: string; time: string };
+
 /** The real buyer catalog over sample products: nothing is saved or sent. */
 export default function Demo() {
-    const [message, setMessage] = useState('');
+    const [received, setReceived] = useState<Received | null>(null);
     const [open, setOpen] = useState(false);
     const close = useCallback(() => setOpen(false), []);
     const showMessage = useCallback((order: DemoOrder) => {
-        setMessage(orderMessage(order));
+        setReceived({
+            from: order.buyerName.trim() || 'Tu comprador',
+            text: orderMessage(order),
+            time: new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }),
+        });
         setOpen(true);
     }, []);
 
@@ -44,11 +50,7 @@ export default function Demo() {
                             <CloseButton onClick={close} />
                         </div>
                     </div>
-                    <p className="rounded-xl rounded-tr-sm bg-[#005c4b] px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap text-white">
-                        {message
-                            .split(/\*([^*\n]+)\*/)
-                            .map((part, i) => (i % 2 === 1 ? <strong key={i}>{part}</strong> : part))}
-                    </p>
+                    {received && <ReceivedMessage {...received} />}
                     <p className="text-sm text-neutral-400">
                         En tu catálogo, además, el pedido queda guardado a nombre del vendedor.
                     </p>
@@ -61,5 +63,36 @@ export default function Demo() {
                 </div>
             </Sheet>
         </>
+    );
+}
+
+/**
+ * The order as the rep sees it: an incoming WhatsApp bubble. The colors are
+ * WhatsApp's own, so they are spelled out per theme instead of using ours.
+ */
+function ReceivedMessage({ from, text, time }: Received) {
+    return (
+        <div className="overflow-hidden rounded-2xl border border-[light-dark(#d9d2c7,#26343c)] bg-[light-dark(#efeae2,#0b141a)] text-[light-dark(#111b21,#e9edef)]">
+            <div className="flex items-center gap-3 bg-[light-dark(#fff,#202c33)] px-3 py-2.5">
+                <span
+                    aria-hidden="true"
+                    className="grid size-9 shrink-0 place-items-center rounded-full bg-[#00705a] text-sm font-semibold text-[#fff]"
+                >
+                    {Array.from(from)[0].toUpperCase()}
+                </span>
+                <p className="min-w-0 truncate text-[15px] font-semibold">{from}</p>
+            </div>
+            <div className="p-3 sm:pr-6">
+                <div className="w-fit max-w-full rounded-xl rounded-tl-none bg-[light-dark(#fff,#202c33)] px-3 pt-2 pb-1.5 shadow-sm">
+                    <p className="text-[15px] leading-snug [overflow-wrap:anywhere] whitespace-pre-wrap">
+                        {text
+                            .replaceAll('$ ', '$\u00a0') // Keep the sign with its amount on narrow phones.
+                            .split(/\*([^*\n]+)\*/)
+                            .map((part, i) => (i % 2 === 1 ? <strong key={i}>{part}</strong> : part))}
+                    </p>
+                    <p className="mt-0.5 text-right text-xs text-[light-dark(#5b6870,#9aa6ad)] tabular-nums">{time}</p>
+                </div>
+            </div>
+        </div>
     );
 }

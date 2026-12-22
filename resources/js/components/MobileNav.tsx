@@ -1,5 +1,5 @@
 import { Link } from '@inertiajs/react';
-import { ChevronUp, LogOut, MessageSquare, Plus, type LucideIcon } from 'lucide-react';
+import { Building2, ChevronUp, LogOut, MessageSquare, Plus, type LucideIcon } from 'lucide-react';
 import { useEffect, useRef, type PointerEvent, type ReactNode, type Ref, type RefObject } from 'react';
 import { InstallButton } from './InstallButton';
 import { ThemePicker } from './ThemePicker';
@@ -19,6 +19,7 @@ export function MobileNav({
     actions,
     user,
     workspaceName,
+    switchable = false,
     menuButtonRef,
     onOpenFeedback,
 }: {
@@ -26,6 +27,8 @@ export function MobileNav({
     actions: NavAction[];
     user?: { name: string } | null;
     workspaceName?: string;
+    /** The member belongs to several workspaces, so the footer links to the list. */
+    switchable?: boolean;
     menuButtonRef: RefObject<HTMLButtonElement | null>;
     onOpenFeedback: () => void;
 }) {
@@ -107,6 +110,16 @@ export function MobileNav({
                             <span className="block truncate text-sm font-medium text-white">{user.name}</span>
                             <span className="block truncate text-xs text-neutral-500">{workspaceName}</span>
                         </span>
+                        {switchable && workspaceName && (
+                            <Link
+                                href="/admin"
+                                aria-label="Cambiar de empresa"
+                                onClick={() => menu.current?.close()}
+                                className={accountButton}
+                            >
+                                <Building2 className="size-5" strokeWidth={1.75} />
+                            </Link>
+                        )}
                         <InstallButton placement="sheet" className={accountButton} />
                         <button
                             type="button"

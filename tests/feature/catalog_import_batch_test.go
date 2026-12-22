@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.laravel.com/db"
 	"go.laravel.com/model"
 
 	"app/database/factories"
@@ -104,4 +105,26 @@ func TestImportJobChunksPreserveRowErrorsAcrossBoundaries(t *testing.T) {
 	if _, err := model.Query[models.Product]().WhereEq("sku", "BOUNDARY").Sole(ctx); err == nil {
 		t.Fatal("BOUNDARY product exists, want none from the failed row")
 	}
+}
+
+// The importer loses their role once the first chunk is in. Its rows stay,
+// and the failed import still says how many it brought.
+func TestAnImportStoppedHalfwayReportsTheRowsItKept(t *testing.T) {
+	client, workspace, admin, _ := importSetup(t)
+	list := client.Create(factories.PriceList.Recycle(workspace))
+	if _, err := db.Exec(client.Context(), `create trigger demote_importer after insert on products
+		when new.sku = 'SKU-0001' begin update workspace_members set role = 'rep'; end`); err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	b.WriteString("sku,name\n")
+	for i := range 1500 {
+		fmt.Fprintf(&b, "SKU-%04d,Producto %d\n", i, i)
+	}
+
+	imp := runImport(t, client, workspace, admin, list, "imports/halfway.csv", []byte(b.String()))
+	if imp.Status != models.ImportFailed || imp.ImportedRows != 1000 {
+		t.Fatalf("status = %s with %d imported rows, want failed with 1000", imp.Status, imp.ImportedRows)
+	}
+	client.AssertDatabaseCount("products", 1000)
 }

@@ -13,6 +13,7 @@ import (
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/catalogimport"
 	"app/catalogwrite"
 	"app/handlers/admin"
 	"app/handlers/onboarding"
@@ -158,10 +159,10 @@ func Store(r *web.Request) *web.Response {
 }
 
 // typedProduct is the product this step created and may still edit, or a
-// zero Product. Once a spreadsheet brought rows in, the oldest product is
-// no longer known to be the typed one, so nothing is edited in place.
+// zero Product. Once an import may have added products, the oldest one is no
+// longer known to be the typed one, so nothing is edited in place.
 func typedProduct(ctx context.Context, access admin.Access) (models.Product, error) {
-	imported, err := admin.Scoped[models.CatalogImport](access).Where("imported_rows", ">", 0).Exists(ctx)
+	imported, err := catalogimport.MayHaveAddedProducts(ctx, access.Workspace.ID)
 	if err != nil || imported {
 		return models.Product{}, err
 	}

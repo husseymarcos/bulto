@@ -72,6 +72,50 @@ func TestTypingAProductAfterAnImportLeavesImportedOnesAlone(t *testing.T) {
 		AssertDatabaseHas("products", db.Values{"workspace_id": workspace.ID, "sku": "M-1", "name": "Mate"})
 }
 
+// A long import commits in chunks, so the catalog already holds imported
+// products while the import still runs.
+func TestTypingAProductWhileAnImportRunsLeavesImportedOnesAlone(t *testing.T) {
+	for _, status := range []models.ImportStatus{models.ImportQueued, models.ImportRunning} {
+		t.Run(string(status), func(t *testing.T) {
+			client, workspace := wizardImportSetup(t)
+			storeImport(t, client, workspace, status, 0)
+			client.Create(factories.Product.Recycle(workspace), func(p *models.Product) { p.SKU, p.Name = "A-1", "Taza" })
+
+			client.Get("/bienvenida/producto").AssertProp("product", nil)
+			client.PostJSON("/bienvenida/producto", map[string]any{"name": "Mate", "sku": "M-1", "unit_price": "6.400"}).
+				AssertRedirect("/bienvenida/enlace")
+			client.AssertDatabaseHas("products", db.Values{"workspace_id": workspace.ID, "sku": "A-1", "name": "Taza"}).
+				AssertDatabaseHas("products", db.Values{"workspace_id": workspace.ID, "sku": "M-1", "name": "Mate"})
+		})
+	}
+}
+
+func TestTheTypedProductStaysEditableAfterAnImportThatAddedNothing(t *testing.T) {
+	client, workspace := wizardImportSetup(t)
+	storeImport(t, client, workspace, models.ImportFailed, 0)
+	client.PostJSON("/bienvenida/producto", map[string]any{"name": "Mate", "sku": "M-1", "unit_price": "6.400"})
+	client.PostJSON("/bienvenida/producto", map[string]any{"name": "Mate imperial", "sku": "M-1", "unit_price": "6.400"}).
+		AssertRedirect("/bienvenida/enlace")
+	client.AssertDatabaseCount("products", 1).
+		AssertDatabaseHas("products", db.Values{"workspace_id": workspace.ID, "sku": "M-1", "name": "Mate imperial"})
+}
+
+func storeImport(t *testing.T, client *laraveltest.Client, workspace models.Workspace, status models.ImportStatus, imported int64) {
+	t.Helper()
+	ctx := client.Context()
+	member, err := model.Query[models.WorkspaceMember]().WhereEq("workspace_id", workspace.ID).First(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := client.Create(factories.PriceList.Recycle(workspace), func(l *models.PriceList) { l.IsDefault = true })
+	if err := model.Create(ctx, &models.CatalogImport{
+		WorkspaceID: workspace.ID, PriceListID: list.ID, ImportedByMemberID: member.ID,
+		Filename: "lista.csv", StoragePath: "imports/lista.csv", Status: status, ImportedRows: imported,
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRepsCannotImportThroughTheWizard(t *testing.T) {
 	client, workspace := wizardImportSetup(t)
 	rep := client.Create(factories.WorkspaceMember.Recycle(workspace))

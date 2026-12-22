@@ -56,9 +56,12 @@ func (j ImportCatalog) Handle(ctx context.Context) error {
 		}
 		return err
 	}
-	list, err := model.Query[models.PriceList]().
-		WhereEq("id", imp.PriceListID).WhereEq("workspace_id", imp.WorkspaceID).First(ctx)
+	listed, err := model.Query[models.PriceList]().
+		WhereEq("id", imp.PriceListID).WhereEq("workspace_id", imp.WorkspaceID).Exists(ctx)
 	if err != nil {
+		return err
+	}
+	if !listed {
 		return fail("the target price list is not part of this workspace")
 	}
 
@@ -78,7 +81,7 @@ func (j ImportCatalog) Handle(ctx context.Context) error {
 	imported := int64(0)
 	for start := 0; start < len(rows); start += importChunkSize {
 		end := min(start+importChunkSize, len(rows))
-		count, chunkErrs, err := applyImportChunk(ctx, imp.WorkspaceID, list.ID, imp.ImportedByMemberID, rows[start:end])
+		count, chunkErrs, err := applyImportChunk(ctx, imp, imported, rows[start:end])
 		if errors.Is(err, errImporterNotAdmin) {
 			return fail("the importer is no longer an active admin of this workspace")
 		}
@@ -143,10 +146,13 @@ func parseStoredImport(data []byte, storagePath string) ([]catalog.ImportRow, []
 	return catalog.ParseImportCSV(data)
 }
 
-func applyImportChunk(ctx context.Context, workspaceID, priceListID, importedByMemberID int64, rows []catalog.ImportRow) (int64, []catalog.RowError, error) {
+// applyImportChunk writes one chunk of rows after the importedBefore ones and
+// records the new count with them, so the stored import never claims fewer
+// rows than the catalog holds.
+func applyImportChunk(ctx context.Context, imp models.CatalogImport, importedBefore int64, rows []catalog.ImportRow) (int64, []catalog.RowError, error) {
 	var imported int64
 	var errs []catalog.RowError
-	err := models.WithWorkspaceAdminByMemberID(ctx, importedByMemberID, workspaceID, func(tx context.Context, _ models.WorkspaceMember) error {
+	err := models.WithWorkspaceAdminByMemberID(ctx, imp.ImportedByMemberID, imp.WorkspaceID, func(tx context.Context, _ models.WorkspaceMember) error {
 		categoryNames := make([]string, 0, len(rows))
 		skus := make([]string, 0, len(rows))
 		for _, row := range rows {
@@ -155,7 +161,7 @@ func applyImportChunk(ctx context.Context, workspaceID, priceListID, importedByM
 			}
 			skus = append(skus, row.SKU)
 		}
-		batch, err := catalogwrite.New(workspaceID).NewBatch(tx, priceListID, categoryNames, skus)
+		batch, err := catalogwrite.New(imp.WorkspaceID).NewBatch(tx, imp.PriceListID, categoryNames, skus)
 		if err != nil {
 			return err
 		}
@@ -182,7 +188,9 @@ func applyImportChunk(ctx context.Context, workspaceID, priceListID, importedByM
 			row := rows[rowErr.Index]
 			errs = append(errs, catalog.RowError{Row: row.Row, SKU: row.SKU, Message: rowErr.Err.Error()})
 		}
-		return nil
+		_, err = model.Query[models.CatalogImport]().WhereEq("id", imp.ID).
+			Update(tx, db.Values{"imported_rows": importedBefore + imported})
+		return err
 	})
 	if errors.Is(err, models.ErrMemberNotActive) || errors.Is(err, models.ErrMemberNotAdmin) {
 		return 0, nil, errImporterNotAdmin

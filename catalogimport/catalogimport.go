@@ -4,6 +4,7 @@
 package catalogimport
 
 import (
+	"context"
 	"fmt"
 
 	"go.laravel.com/db"
@@ -26,6 +27,17 @@ const MaxKilobytes = 10240
 func Spreadsheet(file **web.Upload) rule.FieldRules {
 	return rule.Field(file, rule.Required, rule.Extensions("csv", "xlsx"),
 		rule.Mimes("csv", "txt", "xlsx"), rule.Max(MaxKilobytes))
+}
+
+// MayHaveAddedProducts reports whether any import has written, or may be
+// about to write, products into the workspace.
+func MayHaveAddedProducts(ctx context.Context, workspaceID int64) (bool, error) {
+	return model.Query[models.CatalogImport]().WhereEq("workspace_id", workspaceID).
+		WhereGroup(func(q *model.Builder[models.CatalogImport]) *model.Builder[models.CatalogImport] {
+			return q.WhereIn("status", []models.ImportStatus{models.ImportQueued, models.ImportRunning}).
+				OrWhereGt("imported_rows", 0)
+		}).
+		Exists(ctx)
 }
 
 // Start stores the spreadsheet and queues its import into the price list,

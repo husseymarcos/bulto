@@ -14,7 +14,7 @@ export default function Register() {
             action="/register"
             submit="Crear cuenta"
             steps={steps}
-            joining
+            newPassword
             swap={{ href: '/login', label: 'Ya tengo cuenta' }}
         />
     );

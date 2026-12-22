@@ -27,6 +27,8 @@ import (
 	"app/handlers/onboarding/importing"
 	"app/handlers/onboarding/link"
 	"app/handlers/onboarding/product"
+	"app/handlers/passwords"
+	passwordlinks "app/handlers/passwords/links"
 	"app/handlers/pricebook"
 	"app/handlers/pricelists"
 	"app/handlers/pricelists/prices"
@@ -50,6 +52,13 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Post("/login", sessions.Store).Middleware(middleware.ThrottlePerMinute(20))
 		route.Get("/register", registrations.Create).Name("register")
 		route.Post("/register", registrations.Store).Middleware(middleware.ThrottlePerMinute(10))
+
+		route.Get("/forgot-password", passwordlinks.Create).Name("password.request")
+		route.Post("/forgot-password", passwordlinks.Store).
+			Middleware(middleware.ThrottlePerMinute(6).WithBucket("password-email"))
+		route.Get("/reset-password/{user}/{fingerprint}", passwords.Edit).Name("password.replace")
+		route.Post("/reset-password/{user}/{fingerprint}", passwords.Update).
+			Middleware(middleware.ThrottlePerMinute(10).WithBucket("password-reset"))
 	})
 
 	route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {

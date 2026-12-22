@@ -13,7 +13,6 @@ import (
 	"go.laravel.com/db"
 
 	"app/models"
-	"app/pricelists"
 )
 
 // Batch is preloaded catalog state for applying many import-style rows
@@ -32,9 +31,8 @@ type Batch struct {
 }
 
 // Row is one import-style row for Batch.ApplyRows. Category decides the
-// product's category by name: nil leaves any stored category alone, and
-// the patch's CategoryID is ignored. A nil PriceCents leaves any stored
-// price alone; clearing a price stays SetPrice's job.
+// product's category by name: nil leaves any stored category alone. A
+// nil PriceCents leaves any stored price alone.
 type Row struct {
 	Category   *string
 	Patch      ProductPatch
@@ -155,170 +153,65 @@ func (w Writer) NewBatch(ctx context.Context, priceListID int64, categoryNames, 
 	return b, nil
 }
 
-// ApplyRows writes rows in order, isolating each row's failure. Rows are
-// validated and staged against copies of the batch state first: a row
-// failing validation stages nothing and reports a RowError, exactly as
-// the legacy per-row savepoint rollback left no trace, so the next row
-// for the same SKU or category starts clean. The staged writes then
-// flush in bulk inside one transaction (a few statements per batch
-// instead of a savepoint plus three statements per row). If the flush
-// fails at the database it rolls back and the rows replay through
-// applyRowsPerRow, whose applyRow opens the per-row transaction, so
-// DB-level failures keep their original isolation; batch state commits
-// only after a successful flush.
+// ApplyRows writes rows in order, isolating each row's failure: a row that
+// breaks a rule or that the database refuses leaves no trace and comes
+// back in errs, and the rest are applied.
+//
+// All rows normally land in one bulk write. If the database refuses that
+// write, nothing says which row is at fault, so the rows run again one at
+// a time through the same write.
 //
 // err is reserved for fatal failures no single row owns (a canceled
-// context); row-level problems come back in errs. Work already applied
-// is counted in applied.
+// context). Work already applied is counted in applied.
 func (b *Batch) ApplyRows(ctx context.Context, rows []Row) (applied int, errs []RowError, err error) {
-	if len(rows) == 0 {
-		return 0, nil, nil
+	if applied, errs, err = b.write(ctx, rows); err == nil {
+		return applied, errs, nil
 	}
-	staged, applied, errs, ok := b.planRows(ctx, rows)
-	if !ok {
-		return b.applyRowsPerRow(ctx, rows)
+	applied, errs = 0, nil
+	for i := range rows {
+		n, rowErrs, err := b.write(ctx, rows[i:i+1])
+		switch {
+		case err == nil:
+			applied += n
+			for _, rowErr := range rowErrs {
+				rowErr.Index = i
+				errs = append(errs, rowErr)
+			}
+		case ctx.Err() != nil:
+			return applied, errs, ctx.Err()
+		case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
+			return applied, errs, err
+		default:
+			errs = append(errs, RowError{Index: i, SKU: rows[i].Patch.SKU, Err: err})
+		}
 	}
-	if err := db.Transaction(ctx, func(tx context.Context) error {
-		return staged.flush(tx)
-	}); err != nil {
-		return b.applyRowsPerRow(ctx, rows)
+	return applied, errs, nil
+}
+
+// write stages rows against a copy of the state they name, flushes the valid ones in
+// one transaction, and keeps the copy only if that commits. err means
+// nothing was written.
+func (b *Batch) write(ctx context.Context, rows []Row) (applied int, errs []RowError, err error) {
+	staged := b.newStagedBatch(rows)
+	for i, row := range rows {
+		if err := ctx.Err(); err != nil {
+			return 0, nil, err
+		}
+		if err := staged.stageRow(row); err != nil {
+			errs = append(errs, RowError{Index: i, SKU: row.Patch.SKU, Err: err})
+			continue
+		}
+		applied++
+	}
+	if err := db.Transaction(ctx, staged.flush); err != nil {
+		return 0, nil, err
 	}
 	staged.commit(b)
 	return applied, errs, nil
 }
 
-// planRows stages rows without touching the database. ok is false when
-// the context died mid-plan; the caller then runs the legacy path, which
-// owns the canceled-context return semantics.
-func (b *Batch) planRows(ctx context.Context, rows []Row) (s *stagedBatch, applied int, errs []RowError, ok bool) {
-	s = b.newStagedBatch()
-	for i, row := range rows {
-		if ctx.Err() != nil {
-			return nil, 0, nil, false
-		}
-		if err := s.stageRow(row); err != nil {
-			errs = append(errs, RowError{Index: i, SKU: row.Patch.SKU, Err: err})
-			continue
-		}
-		applied++
-	}
-	return s, applied, errs, true
-}
-
-// applyRowsPerRow writes one row at a time through applyRow, which opens
-// the per-row transaction its isolation needs. It runs only when
-// planning was interrupted or the bulk flush failed.
-func (b *Batch) applyRowsPerRow(ctx context.Context, rows []Row) (applied int, errs []RowError, err error) {
-	for i, row := range rows {
-		if err := b.applyRow(ctx, row); err != nil {
-			if ctx.Err() != nil {
-				return applied, errs, ctx.Err()
-			}
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				return applied, errs, err
-			}
-			errs = append(errs, RowError{Index: i, SKU: row.Patch.SKU, Err: err})
-			continue
-		}
-		applied++
-	}
-	return applied, errs, nil
-}
-
-type stagedRow struct {
-	categorySlug string
-	category     *models.Category
-	product      models.Product
-	tier         models.PackagingTier
-	item         *models.PriceListItem
-}
-
-func (b *Batch) applyRow(ctx context.Context, row Row) error {
-	var staged stagedRow
-	if err := db.Transaction(ctx, func(tx context.Context) error {
-		var err error
-		staged, err = b.writeRow(tx, row.Category, row.Patch, row.Tier, row.PriceCents)
-		return err
-	}); err != nil {
-		return err
-	}
-	if staged.category != nil {
-		b.categoriesBySlug[staged.categorySlug] = *staged.category
-	}
-	b.productsBySKU[staged.product.SKU] = staged.product
-	b.storeTier(staged.product.ID, staged.tier)
-	if staged.item != nil {
-		b.pricesByTierID[staged.tier.ID] = *staged.item
-	}
-	return nil
-}
-
-func (b *Batch) writeRow(ctx context.Context, category *string, patch ProductPatch, tierIn TierInput, priceCents *int64) (stagedRow, error) {
-	writes := Writer{workspaceID: b.workspaceID}
-
-	var stagedCategory *models.Category
-	categorySlug := ""
-	if category != nil {
-		name := strings.TrimSpace(*category)
-		if b.slugsByCategoryName == nil {
-			b.slugsByCategoryName = map[string]string{}
-		}
-		if slug, ok := b.slugsByCategoryName[name]; ok {
-			categorySlug = slug
-		} else {
-			categorySlug = Slug(name)
-			b.slugsByCategoryName[name] = categorySlug
-		}
-		if cached, ok := b.categoriesBySlug[categorySlug]; ok {
-			stagedCategory = &cached
-		} else {
-			ensured, err := writes.EnsureCategory(ctx, *category)
-			if err != nil {
-				return stagedRow{}, err
-			}
-			stagedCategory = &ensured
-		}
-	}
-	var categoryID *int64
-	if stagedCategory != nil {
-		categoryID = &stagedCategory.ID
-	}
-
-	var existingProduct *models.Product
-	if stored, ok := b.productsBySKU[patch.SKU]; ok {
-		existingProduct = &stored
-	}
-	stagedProduct, err := writes.writeProduct(ctx, existingProduct, categoryID, patch)
-	if err != nil {
-		return stagedRow{}, err
-	}
-
-	stagedTier, err := writes.writeTier(ctx, stagedProduct.ID, b.tiersByProductID[stagedProduct.ID], tierIn)
-	if err != nil {
-		return stagedRow{}, err
-	}
-
-	var stagedItem *models.PriceListItem
-	if priceCents != nil {
-		var existingItem *models.PriceListItem
-		if stored, ok := b.pricesByTierID[stagedTier.ID]; ok {
-			existingItem = &stored
-		}
-		item, err := writes.writePrice(ctx, b.priceListID, existingItem, stagedTier.ID, *priceCents)
-		if err != nil {
-			return stagedRow{}, err
-		}
-		stagedItem = &item
-	}
-
-	return stagedRow{
-		categorySlug: categorySlug, category: stagedCategory,
-		product: stagedProduct, tier: stagedTier, item: stagedItem,
-	}, nil
-}
-
-// stagedBatch is the in-memory plan for one ApplyRows call: copies of the
-// batch maps (so a failed flush leaves the batch untouched) plus change
+// stagedBatch is the in-memory plan for one write: copies of the batch state
+// its rows name (so a failed flush leaves the batch untouched) plus change
 // lists for the bulk flush. New rows carry temporary negative IDs, remapped
 // to real IDs by flush; commit writes the remapped state back to the Batch.
 type stagedBatch struct {
@@ -364,60 +257,51 @@ type stagedItem struct {
 	dirty bool
 }
 
-func (b *Batch) newStagedBatch() *stagedBatch {
+// newStagedBatch copies only what rows can reach, so writing one row does
+// not cost a copy of the whole batch.
+func (b *Batch) newStagedBatch(rows []Row) *stagedBatch {
 	s := &stagedBatch{
-		workspaceID:   b.workspaceID,
-		priceListID:   b.priceListID,
-		categories:    make(map[string]*models.Category, len(b.categoriesBySlug)),
-		categorySlugs: make(map[string]string, len(b.slugsByCategoryName)),
-		products:      make(map[string]*stagedProduct, len(b.productsBySKU)),
-		tiers:         make(map[int64][]*stagedTier, len(b.tiersByProductID)),
-		prices:        make(map[int64]*stagedItem, len(b.pricesByTierID)),
+		workspaceID: b.workspaceID,
+		priceListID: b.priceListID,
+		categories:  make(map[string]*models.Category),
+		// Shared, not copied: a name always has the same slug.
+		categorySlugs: b.slugsByCategoryName,
+		products:      make(map[string]*stagedProduct, len(rows)),
+		tiers:         make(map[int64][]*stagedTier, len(rows)),
+		prices:        make(map[int64]*stagedItem, len(rows)),
 		catRemap:      map[int64]int64{},
 		prodRemap:     map[int64]int64{},
 		tierRemap:     map[int64]int64{},
 	}
-	catPool := make([]models.Category, len(b.categoriesBySlug))
-	ci := 0
-	for slug, c := range b.categoriesBySlug {
-		catPool[ci] = c
-		s.categories[slug] = &catPool[ci]
-		ci++
-	}
-	for name, slug := range b.slugsByCategoryName {
-		s.categorySlugs[name] = slug
-	}
-	prodPool := make([]stagedProduct, len(b.productsBySKU))
-	pi := 0
-	for sku, p := range b.productsBySKU {
-		prodPool[pi].Product = p
-		s.products[sku] = &prodPool[pi]
-		pi++
-	}
-	totalTiers := 0
-	for _, list := range b.tiersByProductID {
-		totalTiers += len(list)
-	}
-	tierPool := make([]stagedTier, totalTiers)
-	tierPtrs := make([]*stagedTier, totalTiers)
-	ti := 0
-	for pid, list := range b.tiersByProductID {
-		start := ti
-		for _, tier := range list {
-			tierPool[ti].PackagingTier = tier
-			tierPtrs[ti] = &tierPool[ti]
-			ti++
+	for _, row := range rows {
+		if row.Category != nil {
+			slug := s.categorySlug(strings.TrimSpace(*row.Category))
+			if stored, ok := b.categoriesBySlug[slug]; ok && s.categories[slug] == nil {
+				s.categories[slug] = &stored
+			}
 		}
-		s.tiers[pid] = tierPtrs[start:ti:ti]
-	}
-	itemPool := make([]stagedItem, len(b.pricesByTierID))
-	ii := 0
-	for tid, item := range b.pricesByTierID {
-		itemPool[ii].PriceListItem = item
-		s.prices[tid] = &itemPool[ii]
-		ii++
+		product, ok := b.productsBySKU[row.Patch.SKU]
+		if !ok || s.products[row.Patch.SKU] != nil {
+			continue
+		}
+		s.products[row.Patch.SKU] = &stagedProduct{Product: product}
+		for _, tier := range b.tiersByProductID[product.ID] {
+			s.tiers[product.ID] = append(s.tiers[product.ID], &stagedTier{PackagingTier: tier})
+			if item, ok := b.pricesByTierID[tier.ID]; ok {
+				s.prices[tier.ID] = &stagedItem{PriceListItem: item}
+			}
+		}
 	}
 	return s
+}
+
+func (s *stagedBatch) categorySlug(name string) string {
+	slug, ok := s.categorySlugs[name]
+	if !ok {
+		slug = Slug(name)
+		s.categorySlugs[name] = slug
+	}
+	return slug
 }
 
 func (s *stagedBatch) tempID() int64 {
@@ -446,29 +330,6 @@ func (s *stagedBatch) resolveTier(id int64) int64 {
 	return id
 }
 
-func (b *Batch) storeTier(productID int64, tier models.PackagingTier) {
-	for i, held := range b.tiersByProductID[productID] {
-		if held.ID == tier.ID {
-			b.tiersByProductID[productID][i] = tier
-			return
-		}
-	}
-	b.tiersByProductID[productID] = append(b.tiersByProductID[productID], tier)
-}
-
-// updateRow updates one workspace row by ID, reporting a missing row
-// the way model.Update does.
-func updateRow(ctx context.Context, table string, workspaceID, id int64, values db.Values) error {
-	n, err := db.Table(table).WhereEq("workspace_id", workspaceID).WhereEq("id", id).Update(ctx, values)
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return &db.NotFoundError{Table: table}
-	}
-	return nil
-}
-
 // ptrEqual reports whether two optional fields hold the same value,
 // with nil equal only to nil.
 func ptrEqual[T comparable](a, b *T) bool {
@@ -478,9 +339,9 @@ func ptrEqual[T comparable](a, b *T) bool {
 	return *a == *b
 }
 
-// stageRow validates one row in writeRow's step order and, when valid,
-// stages its writes. Validation reads staged state but mutates none of it
-// (except the deterministic slug cache, as writeRow does), so a rejected
+// stageRow validates one row and, when valid, stages its writes.
+// Validation reads staged state but mutates none of it (except the
+// deterministic slug cache), so a rejected
 // row leaves no trace: no category, product, tier, or price is staged.
 func (s *stagedBatch) stageRow(row Row) error {
 	// Category: slug must be usable, checked before every other step.
@@ -492,11 +353,7 @@ func (s *stagedBatch) stageRow(row Row) error {
 	)
 	if row.Category != nil {
 		name := strings.TrimSpace(*row.Category)
-		slug, ok := s.categorySlugs[name]
-		if !ok {
-			slug = Slug(name)
-			s.categorySlugs[name] = slug
-		}
+		slug := s.categorySlug(name)
 		if slug == "" {
 			return fmt.Errorf("%w: %q", ErrCategoryName, *row.Category)
 		}
@@ -511,8 +368,7 @@ func (s *stagedBatch) stageRow(row Row) error {
 	if !productExists && (row.Patch.SKU == "" || row.Patch.Name == "") {
 		return fmt.Errorf("catalogwrite: sku and name are required to create a product")
 	}
-	// Tier: shape, then match against the product's staged tiers (in
-	// staged order, as writeTier sees them), then the duplicate-label
+	// Tier: shape, then match against the product's staged tiers, then the duplicate-label
 	// guard for ID-matched renames.
 	if err := pricingTier(row.Tier).Validate(); err != nil {
 		return err
@@ -533,7 +389,7 @@ func (s *stagedBatch) stageRow(row Row) error {
 	}
 	// Price: shared limits, checked before anything is staged.
 	if row.PriceCents != nil {
-		if err := priceError(pricelists.ValidateCents(*row.PriceCents)); err != nil {
+		if err := validatePrice(*row.PriceCents); err != nil {
 			return err
 		}
 	}
@@ -550,7 +406,7 @@ func (s *stagedBatch) stageRow(row Row) error {
 		}
 		categoryID = &cat.ID
 	}
-	// Stage: product create-or-patch, mirroring writeProduct's changes.
+	// Stage: product create-or-patch.
 	if !productExists {
 		sp = &stagedProduct{Product: models.Product{
 			ID: s.tempID(), WorkspaceID: s.workspaceID, CategoryID: categoryID,
@@ -594,7 +450,7 @@ func (s *stagedBatch) stageRow(row Row) error {
 			s.productUpdates = append(s.productUpdates, sp)
 		}
 	}
-	// Stage: tier update-or-create, mirroring writeTier.
+	// Stage: tier update-or-create.
 	var tier *stagedTier
 	if matched != nil {
 		tier = matched
@@ -615,7 +471,7 @@ func (s *stagedBatch) stageRow(row Row) error {
 		s.tiers[sp.ID] = append(s.tiers[sp.ID], tier)
 		s.newTiers = append(s.newTiers, tier)
 	}
-	// Stage: price update-or-create, mirroring writePrice.
+	// Stage: price update-or-create.
 	if row.PriceCents != nil {
 		if item, ok := s.prices[tier.ID]; ok {
 			if *row.PriceCents != item.UnitPriceCents {
@@ -654,8 +510,7 @@ func (s *stagedBatch) flush(ctx context.Context) error {
 	s.now = now
 	ws := s.workspaceID
 
-	// Categories: reuse any row a preload missed (as EnsureCategory's
-	// SELECT would), bulk-insert the rest.
+	// Categories: reuse any row a preload missed , bulk-insert the rest.
 	if len(s.newCategories) > 0 {
 		slugs := make([]string, 0, len(s.newCategories))
 		for _, c := range s.newCategories {
@@ -752,7 +607,7 @@ func (s *stagedBatch) flush(ctx context.Context) error {
 	}
 
 	// Tier inserts. New tiers per product have distinct sort orders
-	// (nextTierSortOrder over the staged list), so (product, sort_order)
+	// (nextStagedTierSortOrder over the staged list), so (product, sort_order)
 	// identifies each returned row.
 	if len(s.newTiers) > 0 {
 		rows := make([]db.Values, 0, len(s.newTiers))
@@ -824,10 +679,8 @@ func (s *stagedBatch) flush(ctx context.Context) error {
 	return nil
 }
 
-// commit folds the flushed plan back into the batch maps with real IDs,
-// mirroring what applyRow stores per successful row.
+// commit folds the flushed plan back into the batch maps with real IDs.
 func (s *stagedBatch) commit(b *Batch) {
-	b.slugsByCategoryName = s.categorySlugs
 	for slug, c := range s.categories {
 		b.categoriesBySlug[slug] = *c
 	}
@@ -842,7 +695,6 @@ func (s *stagedBatch) commit(b *Batch) {
 		}
 		b.productsBySKU[sku] = p
 	}
-	tiers := make(map[int64][]models.PackagingTier, len(s.tiers))
 	for pid, list := range s.tiers {
 		if len(list) == 0 {
 			continue
@@ -858,10 +710,8 @@ func (s *stagedBatch) commit(b *Batch) {
 			}
 			out[i] = t
 		}
-		tiers[s.resolveProd(pid)] = out
+		b.tiersByProductID[s.resolveProd(pid)] = out
 	}
-	b.tiersByProductID = tiers
-	prices := make(map[int64]models.PriceListItem, len(s.prices))
 	for _, si := range s.prices {
 		it := si.PriceListItem
 		if it.PackagingTierID < 0 {
@@ -870,9 +720,8 @@ func (s *stagedBatch) commit(b *Batch) {
 		if si.isNew || si.dirty {
 			it.UpdatedAt = s.now
 		}
-		prices[it.PackagingTierID] = it
+		b.pricesByTierID[it.PackagingTierID] = it
 	}
-	b.pricesByTierID = prices
 }
 
 func matchStagedTier(siblings []*stagedTier, in TierInput) *stagedTier {

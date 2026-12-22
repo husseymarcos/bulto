@@ -23,7 +23,6 @@ import (
 type ProductPatch struct {
 	SKU         string
 	Name        string
-	CategoryID  *int64
 	Description *string
 	StockStatus *models.StockStatus
 	Active      *bool
@@ -51,86 +50,6 @@ type TierInput struct {
 	Label        string
 	UnitsPerPack int64
 	MinPacks     int64
-}
-
-// UpsertProduct creates the product with the patch's SKU, or patches the
-// existing one in place so its ID — and every curated link pick pointing
-// at it — survives a re-import.
-func (w Writer) UpsertProduct(ctx context.Context, in ProductPatch) (models.Product, error) {
-	product, err := scoped[models.Product](w.workspaceID).WhereEq("sku", in.SKU).First(ctx)
-	if err != nil && !db.IsNotFound(err) {
-		return models.Product{}, err
-	}
-	var existing *models.Product
-	if err == nil {
-		existing = &product
-	}
-	return w.writeProduct(ctx, existing, in.CategoryID, in)
-}
-
-func (w Writer) writeProduct(ctx context.Context, existing *models.Product, categoryID *int64, patch ProductPatch) (models.Product, error) {
-	if patch.StockStatus != nil && !validStockStatus(*patch.StockStatus) {
-		return models.Product{}, fmt.Errorf("catalogwrite: stock status %q must be in_stock, low_stock or out_of_stock", *patch.StockStatus)
-	}
-	if existing != nil {
-		staged := *existing
-		values := db.Values{}
-		if patch.Name != "" && patch.Name != staged.Name {
-			values["name"] = patch.Name
-			staged.Name = patch.Name
-		}
-		if patch.Description != nil && !ptrEqual(patch.Description, staged.Description) {
-			values["description"] = patch.Description
-			staged.Description = patch.Description
-		}
-		if categoryID != nil && !ptrEqual(categoryID, staged.CategoryID) {
-			values["category_id"] = categoryID
-			staged.CategoryID = categoryID
-		}
-		if patch.StockStatus != nil && *patch.StockStatus != staged.StockStatus {
-			values["stock_status"] = *patch.StockStatus
-			staged.StockStatus = *patch.StockStatus
-		}
-		if patch.Active != nil && *patch.Active != staged.Active {
-			values["active"] = patch.Active
-			staged.Active = *patch.Active
-		}
-		if len(values) > 0 {
-			now := date.Now(ctx)
-			values["updated_at"] = now
-			if err := updateRow(ctx, "products", w.workspaceID, staged.ID, values); err != nil {
-				return models.Product{}, err
-			}
-			staged.UpdatedAt = now
-		}
-		return staged, nil
-	}
-	if patch.SKU == "" || patch.Name == "" {
-		return models.Product{}, fmt.Errorf("catalogwrite: sku and name are required to create a product")
-	}
-	staged := models.Product{
-		WorkspaceID: w.workspaceID, CategoryID: categoryID, SKU: patch.SKU, Name: patch.Name,
-		Description: patch.Description, StockStatus: models.InStock, Active: true,
-	}
-	if patch.StockStatus != nil {
-		staged.StockStatus = *patch.StockStatus
-	}
-	if patch.Active != nil {
-		staged.Active = *patch.Active
-	}
-	now := date.Now(ctx)
-	staged.CreatedAt, staged.UpdatedAt = now, now
-	id, err := db.Table("products").InsertGetID(ctx, db.Values{
-		"workspace_id": staged.WorkspaceID, "category_id": staged.CategoryID,
-		"sku": staged.SKU, "name": staged.Name, "description": staged.Description,
-		"stock_status": staged.StockStatus, "active": staged.Active,
-		"sort_order": staged.SortOrder, "created_at": now, "updated_at": now,
-	})
-	if err != nil {
-		return models.Product{}, err
-	}
-	staged.ID = id
-	return staged, nil
 }
 
 // SaveProduct stores a full product record from the editor. A zero-ID
@@ -320,83 +239,6 @@ func (w Writer) updateTiers(ctx context.Context, product models.Product, changes
 			"updated_at":     now,
 		})
 	return err
-}
-
-// UpsertTier stores one tier on a product without disturbing its
-// siblings: a matched tier (by ID, else by label) keeps its ID and sort
-// order, a new one is appended after the last tier.
-func (w Writer) UpsertTier(ctx context.Context, product models.Product, in TierInput) (models.PackagingTier, error) {
-	siblings, err := w.productTiers(ctx, product.ID)
-	if err != nil {
-		return models.PackagingTier{}, err
-	}
-	return w.writeTier(ctx, product.ID, siblings, in)
-}
-
-func (w Writer) writeTier(ctx context.Context, productID int64, siblings []models.PackagingTier, in TierInput) (models.PackagingTier, error) {
-	if err := pricingTier(in).Validate(); err != nil {
-		return models.PackagingTier{}, err
-	}
-	if stored, ok := matchTier(siblings, in); ok {
-		if in.Label != stored.Label {
-			if _, taken := matchTier(siblings, TierInput{Label: in.Label}); taken {
-				return models.PackagingTier{}, ErrDuplicateTierLabel
-			}
-		}
-		staged := stored
-		if in.Label != staged.Label || in.UnitsPerPack != staged.UnitsPerPack || in.MinPacks != staged.MinPacks {
-			now := date.Now(ctx)
-			if err := updateRow(ctx, "packaging_tiers", w.workspaceID, staged.ID, db.Values{
-				"label": in.Label, "units_per_pack": in.UnitsPerPack, "min_packs": in.MinPacks,
-				"updated_at": now,
-			}); err != nil {
-				return models.PackagingTier{}, err
-			}
-			staged.Label, staged.UnitsPerPack, staged.MinPacks = in.Label, in.UnitsPerPack, in.MinPacks
-			staged.UpdatedAt = now
-		}
-		return staged, nil
-	}
-	if in.ID != 0 {
-		return models.PackagingTier{}, ErrTierNotOnProduct
-	}
-	staged := models.PackagingTier{
-		WorkspaceID: w.workspaceID, ProductID: productID, Label: in.Label,
-		UnitsPerPack: in.UnitsPerPack, MinPacks: in.MinPacks,
-		SortOrder: nextTierSortOrder(siblings),
-	}
-	now := date.Now(ctx)
-	staged.CreatedAt, staged.UpdatedAt = now, now
-	id, err := db.Table("packaging_tiers").InsertGetID(ctx, db.Values{
-		"workspace_id": staged.WorkspaceID, "product_id": staged.ProductID,
-		"label": staged.Label, "units_per_pack": staged.UnitsPerPack,
-		"min_packs": staged.MinPacks, "sort_order": staged.SortOrder,
-		"created_at": now, "updated_at": now,
-	})
-	if err != nil {
-		return models.PackagingTier{}, err
-	}
-	staged.ID = id
-	return staged, nil
-}
-
-func matchTier(siblings []models.PackagingTier, in TierInput) (models.PackagingTier, bool) {
-	for _, tier := range siblings {
-		if (in.ID != 0 && tier.ID == in.ID) || (in.ID == 0 && tier.Label == in.Label) {
-			return tier, true
-		}
-	}
-	return models.PackagingTier{}, false
-}
-
-func nextTierSortOrder(siblings []models.PackagingTier) int64 {
-	sortOrder := int64(0)
-	for _, sibling := range siblings {
-		if sibling.SortOrder >= sortOrder {
-			sortOrder = sibling.SortOrder + 1
-		}
-	}
-	return sortOrder
 }
 
 func claimTiers(remaining []models.PackagingTier, inputs []TierInput) ([]*models.PackagingTier, map[int64]bool, error) {

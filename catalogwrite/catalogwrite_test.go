@@ -11,6 +11,7 @@ import (
 	"app/database/factories"
 	pricing "app/internal/catalog"
 	"app/models"
+	"app/pricelists"
 	"app/tests"
 )
 
@@ -56,30 +57,69 @@ func (s writeSetup) tiers(t *testing.T, productID int64) []models.PackagingTier 
 	return tiers
 }
 
+// apply runs rows as an import would, in one fresh batch.
+func (s writeSetup) apply(t *testing.T, rows ...catalogwrite.Row) (applied int, errs []catalogwrite.RowError) {
+	t.Helper()
+	ctx := s.client.Context()
+	var categories, skus []string
+	for _, row := range rows {
+		if row.Category != nil {
+			categories = append(categories, *row.Category)
+		}
+		skus = append(skus, row.Patch.SKU)
+	}
+	batch, err := s.writes.NewBatch(ctx, s.list.ID, categories, skus)
+	if err != nil {
+		t.Fatal(err)
+	}
+	applied, errs, err = batch.ApplyRows(ctx, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return applied, errs
+}
+
+func (s writeSetup) product(t *testing.T, sku string) models.Product {
+	t.Helper()
+	product, err := model.Query[models.Product]().
+		WhereEq("workspace_id", s.workspace.ID).WhereEq("sku", sku).Sole(s.client.Context())
+	if err != nil {
+		t.Fatalf("product %s: %v", sku, err)
+	}
+	return product
+}
+
+func (s writeSetup) taza(t *testing.T) models.Product {
+	t.Helper()
+	return s.client.Create(factories.Product.Recycle(s.workspace), func(p *models.Product) {
+		p.SKU, p.Name = "TAZA-12", "Taza"
+	})
+}
+
+func (s writeSetup) setPrice(t *testing.T, listID, tierID, value int64) {
+	t.Helper()
+	if err := pricelists.New(s.workspace.ID).SetPrice(s.client.Context(), listID, tierID, &value); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestReimportPreservesCuratedLinkPicks(t *testing.T) {
 	s := newWriteSetup(t)
 	ctx := s.client.Context()
-	description := "Cerámica"
-	category, err := s.writes.EnsureCategory(ctx, "Bazar")
-	if err != nil {
-		t.Fatal(err)
+	category, description := "Bazar", "Cerámica"
+	unit := catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}
+	if applied, errs := s.apply(t, catalogwrite.Row{
+		Category: &category,
+		Patch:    catalogwrite.ProductPatch{SKU: "TAZA-12", Name: "Taza", Description: &description},
+		Tier:     unit, PriceCents: cents(1000),
+	}); applied != 1 {
+		t.Fatalf("first import errors = %+v", errs)
 	}
-	product, err := s.writes.UpsertProduct(ctx, catalogwrite.ProductPatch{
-		SKU: "TAZA-12", Name: "Taza", CategoryID: &category.ID, Description: &description,
-	})
-	if err != nil {
-		t.Fatal(err)
+	product := s.product(t, "TAZA-12")
+	if product.StockStatus != models.InStock || !product.Active || product.CategoryID == nil {
+		t.Fatalf("new product = %+v, want a category and in-stock defaults", product)
 	}
-	if product.StockStatus != models.InStock || !product.Active {
-		t.Fatalf("new product = %+v, want in-stock defaults", product)
-	}
-	tier, err := s.writes.UpsertTier(ctx, product, catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.writes.SetPrice(ctx, s.list.ID, tier.ID, cents(1000)); err != nil {
-		t.Fatal(err)
-	}
+	tier := s.tiers(t, product.ID)[0]
 	rep := s.client.Create(factories.WorkspaceMember.Recycle(s.workspace))
 	link := models.CatalogLink{
 		WorkspaceID: s.workspace.ID, CreatedByMemberID: rep.ID, PriceListID: s.list.ID,
@@ -96,26 +136,24 @@ func TestReimportPreservesCuratedLinkPicks(t *testing.T) {
 
 	// A second import of the same SKU with a sparse row: the name and
 	// price move, everything the row leaves out stays put.
-	again, err := s.writes.UpsertProduct(ctx, catalogwrite.ProductPatch{SKU: "TAZA-12", Name: "Taza grande"})
-	if err != nil {
-		t.Fatal(err)
+	unit.UnitsPerPack = 2
+	if applied, errs := s.apply(t, catalogwrite.Row{
+		Patch: catalogwrite.ProductPatch{SKU: "TAZA-12", Name: "Taza grande"},
+		Tier:  unit, PriceCents: cents(2000),
+	}); applied != 1 {
+		t.Fatalf("second import errors = %+v", errs)
 	}
+	again := s.product(t, "TAZA-12")
 	if again.ID != product.ID || again.Name != "Taza grande" {
 		t.Fatalf("reimported product = %+v, want same ID renamed", again)
 	}
-	if again.CategoryID == nil || *again.CategoryID != category.ID ||
+	if again.CategoryID == nil || *again.CategoryID != *product.CategoryID ||
 		again.Description == nil || *again.Description != "Cerámica" {
 		t.Fatalf("sparse reimport cleared fields: %+v", again)
 	}
-	sameTier, err := s.writes.UpsertTier(ctx, again, catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 2, MinPacks: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sameTier.ID != tier.ID || sameTier.UnitsPerPack != 2 {
-		t.Fatalf("remeatched tier = %+v, want same ID updated", sameTier)
-	}
-	if err := s.writes.SetPrice(ctx, s.list.ID, sameTier.ID, cents(2000)); err != nil {
-		t.Fatal(err)
+	tiers := s.tiers(t, again.ID)
+	if len(tiers) != 1 || tiers[0].ID != tier.ID || tiers[0].UnitsPerPack != 2 {
+		t.Fatalf("rematched tiers = %+v, want the same one updated", tiers)
 	}
 	if got := s.price(t, tier.ID); got == nil || *got != 2000 {
 		t.Fatalf("price after reimport = %v, want 2000", got)
@@ -127,51 +165,10 @@ func TestReimportPreservesCuratedLinkPicks(t *testing.T) {
 	}
 }
 
-func TestSetPriceClearsAndResets(t *testing.T) {
-	s := newWriteSetup(t)
-	ctx := s.client.Context()
-	product := s.client.Create(factories.Product.Recycle(s.workspace))
-	tier := s.client.Create(factories.PackagingTier.Recycle(s.workspace).
-		For("product", product).State(factories.Units("Unidad", 1, 1)))
-
-	if err := s.writes.SetPrice(ctx, s.list.ID, tier.ID, cents(500)); err != nil {
-		t.Fatal(err)
-	}
-	if got := s.price(t, tier.ID); got == nil || *got != 500 {
-		t.Fatalf("price = %v, want 500", got)
-	}
-	if err := s.writes.SetPrice(ctx, s.list.ID, tier.ID, nil); err != nil {
-		t.Fatal(err)
-	}
-	if got := s.price(t, tier.ID); got != nil {
-		t.Fatalf("cleared price = %v, want no item", *got)
-	}
-	// Clearing a tier with no price is a no-op, not an error.
-	if err := s.writes.SetPrice(ctx, s.list.ID, tier.ID, nil); err != nil {
-		t.Fatalf("second clear: %v", err)
-	}
-	if err := s.writes.SetPrice(ctx, s.list.ID, tier.ID, cents(700)); err != nil {
-		t.Fatal(err)
-	}
-	if got := s.price(t, tier.ID); got == nil || *got != 700 {
-		t.Fatalf("reset price = %v, want 700", got)
-	}
-	if err := s.writes.SetPrice(ctx, s.list.ID, tier.ID, cents(-1)); !errors.Is(err, catalogwrite.ErrNegativePrice) {
-		t.Fatalf("negative price err = %v, want ErrNegativePrice", err)
-	}
-	foreignList := s.client.Create(factories.PriceList)
-	if err := s.writes.SetPrice(ctx, foreignList.ID, tier.ID, cents(1)); !errors.Is(err, catalogwrite.ErrPriceListNotFound) {
-		t.Fatalf("foreign list err = %v, want ErrPriceListNotFound", err)
-	}
-}
-
 func TestSetTiersReordersMatchesAndDeletes(t *testing.T) {
 	s := newWriteSetup(t)
 	ctx := s.client.Context()
-	product, err := s.writes.UpsertProduct(ctx, catalogwrite.ProductPatch{SKU: "TAZA-12", Name: "Taza"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	product := s.taza(t)
 	tiers, err := s.writes.SetTiers(ctx, product, []catalogwrite.TierInput{
 		{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1},
 		{Label: "Caja x12", UnitsPerPack: 12, MinPacks: 1},
@@ -184,9 +181,7 @@ func TestSetTiersReordersMatchesAndDeletes(t *testing.T) {
 		t.Fatalf("tiers = %+v, want 3", tiers)
 	}
 	unidad, caja, bulto := tiers[0], tiers[1], tiers[2]
-	if err := s.writes.SetPrice(ctx, s.list.ID, caja.ID, cents(1500)); err != nil {
-		t.Fatal(err)
-	}
+	s.setPrice(t, s.list.ID, caja.ID, 1500)
 
 	// Reordering by ID keeps every tier's identity and its price.
 	reordered, err := s.writes.SetTiers(ctx, product, []catalogwrite.TierInput{
@@ -231,10 +226,7 @@ func TestSetTiersReordersMatchesAndDeletes(t *testing.T) {
 func TestSetTiersForeignTierLeavesStoredTiersUntouched(t *testing.T) {
 	s := newWriteSetup(t)
 	ctx := s.client.Context()
-	product, err := s.writes.UpsertProduct(ctx, catalogwrite.ProductPatch{SKU: "TAZA-12", Name: "Taza"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	product := s.taza(t)
 	tiers, err := s.writes.SetTiers(ctx, product, []catalogwrite.TierInput{
 		{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1},
 		{Label: "Caja x12", UnitsPerPack: 12, MinPacks: 1},
@@ -242,9 +234,7 @@ func TestSetTiersForeignTierLeavesStoredTiersUntouched(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.writes.SetPrice(ctx, s.list.ID, tiers[1].ID, cents(1500)); err != nil {
-		t.Fatal(err)
-	}
+	s.setPrice(t, s.list.ID, tiers[1].ID, 1500)
 	foreign := s.client.Create(factories.PackagingTier)
 	_, err = s.writes.SetTiers(ctx, product, []catalogwrite.TierInput{
 		{ID: tiers[0].ID, Label: "Unidad grande", UnitsPerPack: 2, MinPacks: 1},
@@ -269,10 +259,7 @@ func TestSetTiersKeepsKeptPricesAndDropsRemovedOnes(t *testing.T) {
 	s := newWriteSetup(t)
 	ctx := s.client.Context()
 	otherList := s.client.Create(factories.PriceList.Recycle(s.workspace))
-	product, err := s.writes.UpsertProduct(ctx, catalogwrite.ProductPatch{SKU: "TAZA-12", Name: "Taza"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	product := s.taza(t)
 	tiers, err := s.writes.SetTiers(ctx, product, []catalogwrite.TierInput{
 		{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1},
 		{Label: "Caja x12", UnitsPerPack: 12, MinPacks: 1},
@@ -284,9 +271,7 @@ func TestSetTiersKeepsKeptPricesAndDropsRemovedOnes(t *testing.T) {
 	unidad, caja, bulto := tiers[0], tiers[1], tiers[2]
 	for _, list := range []models.PriceList{s.list, otherList} {
 		for _, tier := range tiers {
-			if err := s.writes.SetPrice(ctx, list.ID, tier.ID, cents(1000)); err != nil {
-				t.Fatal(err)
-			}
+			s.setPrice(t, list.ID, tier.ID, 1000)
 		}
 	}
 
@@ -330,15 +315,7 @@ func TestSetTiersKeepsKeptPricesAndDropsRemovedOnes(t *testing.T) {
 func TestInvalidTierIsRejectedBeforeWriting(t *testing.T) {
 	s := newWriteSetup(t)
 	ctx := s.client.Context()
-	product, err := s.writes.UpsertProduct(ctx, catalogwrite.ProductPatch{SKU: "TAZA-12", Name: "Taza"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.writes.UpsertTier(ctx, product, catalogwrite.TierInput{
-		Label: "Rota", UnitsPerPack: 0, MinPacks: 1,
-	}); !errors.Is(err, pricing.ErrInvalidTier) {
-		t.Fatalf("upsert invalid tier err = %v, want ErrInvalidTier", err)
-	}
+	product := s.taza(t)
 	kept, err := s.writes.SetTiers(ctx, product, []catalogwrite.TierInput{
 		{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1},
 	})
@@ -378,23 +355,6 @@ func TestSlugIsTheOneImplementation(t *testing.T) {
 
 	s := newWriteSetup(t)
 	ctx := s.client.Context()
-	first, err := s.writes.EnsureCategory(ctx, "Lámpara LED")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if first.Slug != "lampara-led" || first.Name != "Lámpara LED" {
-		t.Fatalf("category = %+v, want slug lampara-led", first)
-	}
-	again, err := s.writes.EnsureCategory(ctx, "Lampara LED")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if again.ID != first.ID {
-		t.Fatalf("accent-variant category = %+v, want same %d", again, first.ID)
-	}
-	if _, err := s.writes.EnsureCategory(ctx, "!!!"); err == nil {
-		t.Fatal("EnsureCategory(!!!) succeeded, want an error")
-	}
 	// The editor's submitted slug normalizes through the same Slug.
 	if _, err := s.writes.SaveCategory(ctx, models.Category{}, "Cocina", "COCINA"); err != nil {
 		t.Fatal(err)

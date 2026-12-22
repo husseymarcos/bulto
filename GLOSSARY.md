@@ -11,7 +11,7 @@ Domain terms used in Bulto's code, and what the UI (Spanish) calls them. Module 
 - **Price list**: a named set of unit prices per tier, in one currency (`pricelists`). A workspace has exactly one default list. A list's currency is locked once it holds prices, and a list cannot be deleted while a share link uses it. One cap, `pricelists.MaxUnitPriceCents`, applies wherever a price is stored.
 - **Price book**: a read-only view of the active products as one price list prices them (`handlers/pricebook`, `offers.ForPriceList`). Reps use it to look up a price without opening a share link. The UI calls it *Productos*.
 - **Import**: one uploaded price list applied to the catalog in chunks (`catalogimport`, `CatalogImport`). Rows from finished chunks stay even when the import fails later. A bad row is rejected with a reason and never stops the rest. The file itself is read by `internal/spreadsheet`. The UI calls it *importación*.
-- **Catalog writer**: the one module that writes catalog rows (`catalogwrite`). Spreadsheet import rows go through `Batch.ApplyRows` only. A bad row is reported as a `RowError` while the rest of the chunk applies.
+- **Catalog writer**: the one module that writes catalog rows (`catalogwrite`). Spreadsheet import rows go through `Batch.ApplyRows` only. A bad row is reported as a `RowError` while the rest of the chunk applies. Rows the database refuses are retried one by one through the same rules.
 
 ## Buyers
 

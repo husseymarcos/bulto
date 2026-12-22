@@ -2,37 +2,12 @@ package catalogwrite
 
 import (
 	"context"
-	"fmt"
-	"strings"
 
 	"go.laravel.com/db"
 	"go.laravel.com/model"
 
 	"app/models"
 )
-
-// EnsureCategory returns the workspace category for a spreadsheet name,
-// creating it on first sight. The slug comes from Slug, so "Lámpara LED"
-// and a later "Lampara LED" land on the same category.
-func (w Writer) EnsureCategory(ctx context.Context, name string) (models.Category, error) {
-	trimmed := strings.TrimSpace(name)
-	slug := Slug(trimmed)
-	if slug == "" {
-		return models.Category{}, fmt.Errorf("%w: %q", ErrCategoryName, name)
-	}
-	category, err := scoped[models.Category](w.workspaceID).WhereEq("slug", slug).First(ctx)
-	if err == nil {
-		return category, nil
-	}
-	if !db.IsNotFound(err) {
-		return models.Category{}, err
-	}
-	category = models.Category{WorkspaceID: w.workspaceID, Name: trimmed, Slug: slug}
-	if err := model.Create(ctx, &category); err != nil {
-		return models.Category{}, err
-	}
-	return category, nil
-}
 
 // SaveCategory stores a category from the editor, normalizing the
 // submitted slug through Slug like every other slug in the system. A

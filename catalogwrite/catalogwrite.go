@@ -2,10 +2,13 @@
 // products, packaging tiers, prices, and categories, always scoped to a
 // single workspace.
 //
+// Rows from a file go through a Batch, which decides every change in one
+// place whether it writes them together or one by one. The editor uses the
+// Save and Set methods, which replace a whole record.
+//
 // A Writer never opens a transaction or takes a lock itself (ApplyRows
-// flushes staged rows in one transaction and falls back to per-row
-// transactions when the flush fails). Callers run it inside the
-// transaction that already serializes workspace writes.
+// opens its own). Callers run it inside the transaction that already
+// serializes workspace writes.
 package catalogwrite
 
 import (
@@ -23,7 +26,6 @@ var (
 	ErrCategoryInUse      = errors.New("catalogwrite: products still use this category")
 	ErrSlugInUse          = errors.New("catalogwrite: category slug already in use in this workspace")
 	ErrPriceListNotFound  = errors.New("catalogwrite: price list not found in this workspace")
-	ErrTierNotFound       = errors.New("catalogwrite: packaging tier not found in this workspace")
 	ErrNegativePrice      = errors.New("catalogwrite: price must not be negative")
 	ErrPriceTooLarge      = errors.New("catalogwrite: price over maximum")
 	ErrTierNotOnProduct   = errors.New("catalogwrite: tier does not belong to this product")

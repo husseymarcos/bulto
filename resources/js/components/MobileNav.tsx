@@ -1,8 +1,9 @@
-import { Link } from '@inertiajs/react';
+import { Link, useForm } from '@inertiajs/react';
 import { Building2, ChevronUp, Ellipsis, LogOut, MessageSquare, Plus, type LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode, type Ref, type RefObject } from 'react';
 import { InstallButton } from './InstallButton';
 import { ThemePicker } from './ThemePicker';
+import { Button } from './ui';
 
 export type NavTile = {
     href: string;
@@ -48,7 +49,10 @@ export function MobileNav({
     const root = useRef<HTMLDivElement>(null);
     const menu = useRef<HTMLDialogElement>(null);
     const create = useRef<HTMLDialogElement>(null);
+    const logout = useRef<HTMLDialogElement>(null);
     const [showRest, setShowRest] = useState(false);
+    const [logoutFailed, setLogoutFailed] = useState(false);
+    const logoutForm = useForm({});
     const rest = tiles.filter((tile) => !tile.daily);
     // One leftover section takes the same room as "Más" would.
     const folded = rest.length > 1 && !showRest && !rest.some((tile) => tile.current);
@@ -65,6 +69,15 @@ export function MobileNav({
         desktop.addEventListener('change', closeOnDesktop);
         return () => desktop.removeEventListener('change', closeOnDesktop);
     }, []);
+
+    const submitLogout = () => {
+        setLogoutFailed(false);
+        const failed = () => {
+            setLogoutFailed(true);
+            return false;
+        };
+        logoutForm.post('/logout', { onNetworkError: failed, onHttpException: failed });
+    };
 
     return (
         <div ref={root} className="lg:hidden">
@@ -176,18 +189,56 @@ export function MobileNav({
                             <MessageSquare className="size-5" strokeWidth={1.75} />
                         </button>
                         <ThemePicker large />
-                        <Link
-                            href="/logout"
-                            method="post"
-                            as="button"
+                        <button
+                            type="button"
+                            aria-haspopup="dialog"
                             aria-label="Cerrar sesión"
-                            onBefore={() => window.confirm('¿Cerrar sesión?')}
+                            onClick={() => {
+                                setLogoutFailed(false);
+                                menu.current?.close();
+                                openSheet(logout.current);
+                            }}
                             className={accountButton}
                         >
                             <LogOut className="size-5" strokeWidth={1.75} />
-                        </Link>
+                        </button>
                     </div>
                 )}
+            </Sheet>
+
+            <Sheet ref={logout} label="¿Cerrar sesión?">
+                <h2 className="px-1 text-lg font-semibold tracking-tight text-white">¿Cerrar sesión?</h2>
+                <p className="mt-1 px-1 text-sm/relaxed text-neutral-400">
+                    Para volver a entrar vas a necesitar tu email y tu contraseña.
+                </p>
+                {logoutFailed && (
+                    <p role="alert" className="mt-3 px-1 text-sm text-red-400">
+                        No se pudo cerrar la sesión. Revisá la conexión y probá de nuevo.
+                    </p>
+                )}
+                <div className="mt-5 grid gap-2">
+                    <Button
+                        variant="danger"
+                        loading={logoutForm.processing}
+                        onClick={submitLogout}
+                        className="h-12 w-full text-base!"
+                    >
+                        {logoutForm.processing ? 'Cerrando…' : 'Cerrar sesión'}
+                    </Button>
+                    <Button
+                        variant="ghost"
+                        disabled={logoutForm.processing}
+                        onClick={() => {
+                            logout.current?.close();
+                            // Back to the menu as it was: the account row only shows with every section.
+                            setShowRest(true);
+                            openSheet(menu.current);
+                        }}
+                        className="h-12 w-full text-base!"
+                    >
+                        Cancelar
+                    </Button>
+                </div>
             </Sheet>
 
             {createHere === undefined && actions.length > 1 && (

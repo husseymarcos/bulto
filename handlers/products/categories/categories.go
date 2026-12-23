@@ -13,6 +13,7 @@ import (
 	"app/handlers/admin"
 	"app/httperr"
 	"app/models"
+	"app/productimages"
 )
 
 type categoryForm struct {
@@ -27,19 +28,29 @@ func (f *categoryForm) Rules() validation.Rules {
 	)
 }
 
-// categoryRow is one row of the index payload: the category plus how many
-// products belong to it, tallied in one grouped query for the workspace.
+// categoryRow is one card of the index payload: the category, how many
+// products belong to it, and the photo of one of them as its cover (nil
+// when none has a photo).
 type categoryRow struct {
-	ID       int64  `json:"id"`
-	Name     string `json:"name"`
-	Slug     string `json:"slug"`
-	Products int    `json:"products_count"`
+	ID       int64   `json:"id"`
+	Name     string  `json:"name"`
+	Slug     string  `json:"slug"`
+	Products int     `json:"products_count"`
+	CoverURL *string `json:"cover_url"`
 }
 
-type categoryProductCount struct {
-	CategoryID int64 `db:"category_id"`
-	Total      int   `db:"total"`
+type categorySummary struct {
+	CategoryID     int64  `db:"category_id"`
+	Total          int    `db:"total"`
+	CoverProductID *int64 `db:"cover_product_id"`
 }
+
+// The cover comes from the oldest product that has a photo, so it stays put
+// as the catalog grows.
+const coverProduct = `min(case when exists (
+	select 1 from product_images
+	where product_images.workspace_id = products.workspace_id and product_images.product_id = products.id
+) then products.id end) as cover_product_id`
 
 func Index(r *web.Request) *web.Response {
 	access, err := admin.ResolveAdmin(r)
@@ -60,19 +71,35 @@ func Index(r *web.Request) *web.Response {
 	if len(categories) == 0 {
 		return inertia.Render("Admin/Categories", inertia.Props{"workspace": workspace, "categories": rows})
 	}
-	counts, err := db.Table("products").
+	summaries, err := db.Table("products").
 		Select("category_id").
 		SelectRaw("count(*) as total").
+		SelectRaw(coverProduct).
 		WhereEq("workspace_id", workspace.ID).
 		WhereNotNull("category_id").
 		GroupBy("category_id").
-		Get[categoryProductCount](r)
+		Get[categorySummary](r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	for _, count := range counts {
-		if i, ok := index[count.CategoryID]; ok {
-			rows[i].Products = count.Total
+	covers := make([]int64, 0, len(summaries))
+	for _, summary := range summaries {
+		if summary.CoverProductID != nil {
+			covers = append(covers, *summary.CoverProductID)
+		}
+	}
+	thumbs, err := productimages.New(workspace.ID).FirstThumbs(r, covers)
+	if err != nil {
+		return web.Fail(err)
+	}
+	for _, summary := range summaries {
+		i, ok := index[summary.CategoryID]
+		if !ok {
+			continue
+		}
+		rows[i].Products = summary.Total
+		if summary.CoverProductID != nil {
+			rows[i].CoverURL = thumbs[*summary.CoverProductID]
 		}
 	}
 	return inertia.Render("Admin/Categories", inertia.Props{"workspace": workspace, "categories": rows})

@@ -1,6 +1,7 @@
 import { Link, useForm, usePoll } from '@inertiajs/react';
-import { ArrowRight, Check, Download, LoaderCircle, Upload } from 'lucide-react';
+import { ArrowRight, Check, LoaderCircle } from 'lucide-react';
 import { OnboardingActions } from './OnboardingLayout';
+import { SpreadsheetDrop, SpreadsheetHelp } from './SpreadsheetUpload';
 import { Button, buttonClass } from './ui';
 
 export type WizardImport = {
@@ -18,8 +19,7 @@ const shownErrors = 5;
 export function OnboardingImport({ latest }: { latest: WizardImport | null }) {
     const form = useForm<{ file: File | null }>({ file: null });
     const working = latest?.status === 'queued' || latest?.status === 'running';
-    const upload = (file: File | null) => {
-        if (!file) return;
+    const upload = (file: File) => {
         form.transform(() => ({ file }));
         form.post('/bienvenida/importar', { forceFormData: true });
     };
@@ -30,50 +30,19 @@ export function OnboardingImport({ latest }: { latest: WizardImport | null }) {
             <div className="grid gap-5">
                 {latest && <Outcome latest={latest} working={working} />}
                 {!working && (
-                    <label
-                        className={`grid cursor-pointer justify-items-center gap-2 rounded-xl border border-dashed border-white/15 px-6 py-10 text-center transition-colors focus-within:border-emerald-400 hover:border-white/30 ${form.processing ? 'pointer-events-none opacity-60' : ''}`}
-                        onDragOver={(event) => event.preventDefault()}
-                        onDrop={(event) => {
-                            event.preventDefault();
-                            upload(event.dataTransfer.files[0] ?? null);
-                        }}
-                    >
-                        <Upload className="size-6 text-neutral-400" strokeWidth={1.75} aria-hidden />
-                        <span className="text-sm font-medium text-white">
-                            {form.processing ? 'Subiendo…' : latest ? 'Subir otro archivo' : 'Elegí tu Excel o CSV'}
-                        </span>
-                        <span className="text-xs text-neutral-500">Hasta 10 MB, en .xlsx o .csv</span>
-                        <input
-                            type="file"
-                            accept=".xlsx,.csv"
-                            className="sr-only"
-                            disabled={form.processing}
-                            onChange={(event) => {
-                                upload(event.target.files?.[0] ?? null);
-                                event.target.value = '';
-                            }}
-                        />
-                    </label>
+                    <SpreadsheetDrop
+                        label={form.processing ? 'Subiendo…' : latest ? 'Subir otro archivo' : 'Elegí tu Excel o CSV'}
+                        disabled={form.processing}
+                        errorId={form.errors.file ? 'import-file-error' : undefined}
+                        onFile={upload}
+                    />
                 )}
                 {form.errors.file && (
-                    <p className="text-sm text-red-400" role="alert">
+                    <p id="import-file-error" className="text-sm text-red-400" role="alert">
                         {form.errors.file}
                     </p>
                 )}
-                <div className="text-xs leading-relaxed text-neutral-500">
-                    <p>
-                        Necesita las columnas <strong className="font-medium text-neutral-300">sku</strong> y{' '}
-                        <strong className="font-medium text-neutral-300">nombre</strong>. Para los precios, poné una
-                        fila por empaque con presentacion, unidades y precio por unidad.
-                    </p>
-                    <a
-                        href="/plantilla-bulto.xlsx"
-                        download
-                        className="mt-2 inline-flex items-center gap-1.5 font-medium text-neutral-300 underline underline-offset-4 hover:text-white"
-                    >
-                        <Download className="size-3.5" aria-hidden /> Descargar plantilla de ejemplo
-                    </a>
-                </div>
+                <SpreadsheetHelp />
             </div>
             <OnboardingActions back="/bienvenida/empresa">
                 {latest && latest.imported_rows > 0 && !working ? (

@@ -1,8 +1,9 @@
-import { useForm } from '@inertiajs/react';
+import { Link, useForm, usePoll } from '@inertiajs/react';
+import { LoaderCircle, Plus, Tags } from 'lucide-react';
 import type { SubmitEvent } from 'react';
-import { Upload } from 'lucide-react';
 import { AdminShell, EmptyState, Field, adminUrl, type Page, type Workspace } from '../../components/Admin';
-import { Button, Select } from '../../components/ui';
+import { SpreadsheetDrop, SpreadsheetHelp } from '../../components/SpreadsheetUpload';
+import { Button, buttonClass, Select, StatusText, type Tone } from '../../components/ui';
 import { formatDateTime } from '../../lib/dates';
 
 type PriceList = { id: number; name: string; currency: string };
@@ -10,7 +11,7 @@ type RowError = { row: number; sku?: string; message: string };
 type CatalogImport = {
     id: number;
     filename: string;
-    status: string;
+    status: 'queued' | 'running' | 'completed' | 'failed';
     total_rows: number;
     imported_rows: number;
     failed_rows: number;
@@ -18,6 +19,15 @@ type CatalogImport = {
     price_list_id: number;
     created_at: string;
 };
+
+const statuses: Record<CatalogImport['status'], { tone: Tone; label: string }> = {
+    queued: { tone: 'neutral', label: 'En cola' },
+    running: { tone: 'neutral', label: 'Importando…' },
+    completed: { tone: 'accent', label: 'Importada' },
+    failed: { tone: 'danger', label: 'No se pudo importar' },
+};
+
+const isWorking = (imp: CatalogImport) => imp.status === 'queued' || imp.status === 'running';
 
 export default function Import({
     workspace,
@@ -35,96 +45,166 @@ export default function Import({
 
     function submit(event: SubmitEvent) {
         event.preventDefault();
-        form.post(url, { forceFormData: true });
+        form.post(url, { forceFormData: true, onSuccess: () => form.reset('file') });
+    }
+
+    if (lists.length === 0) {
+        return (
+            <AdminShell workspace={workspace} section="imports" title="Importar catálogo" create={null}>
+                <EmptyState
+                    icon={Tags}
+                    title="Primero creá una lista de precios"
+                    actions={
+                        <Link
+                            className={buttonClass('primary')}
+                            href={`${adminUrl(workspace, 'price-lists')}#nueva-lista`}
+                        >
+                            <Plus className="size-4" /> Crear lista de precios
+                        </Link>
+                    }
+                >
+                    Los precios de tu planilla se guardan en una lista. Con una alcanza para empezar.
+                </EmptyState>
+            </AdminShell>
+        );
     }
 
     return (
         <AdminShell workspace={workspace} section="imports" title="Importar catálogo" create={null}>
-            <div className="admin-editor">
-                <form className="admin-editor" onSubmit={submit}>
-                    <section className="admin-panel" aria-labelledby="import-file">
-                        <h2 id="import-file">Archivo de precios</h2>
-                        <p className="admin-muted">
-                            CSV o Excel con columnas sku, name, category, stock_status, active, tier_label,
-                            units_per_pack, min_packs y price. Los precios aceptan formato 1.234,56 y 1,234.56. Los SKUs
-                            existentes se actualizan; los links ya compartidos no se rompen.
+            {imports.data.some(isWorking) && <ImportPoll />}
+            <div className="grid max-w-2xl gap-6">
+                <form className="admin-panel" onSubmit={submit}>
+                    <p className="admin-muted">
+                        Subí tu planilla y cargá todos los productos de una vez. Si un SKU ya existe, se actualiza. Los
+                        links que compartiste siguen andando.
+                    </p>
+                    <SpreadsheetDrop
+                        label={data.file ? data.file.name : 'Elegí tu Excel o CSV'}
+                        file={data.file}
+                        disabled={processing}
+                        errorId={errors.file ? 'import-file-error' : undefined}
+                        onFile={(file) => {
+                            form.clearErrors('file');
+                            setData('file', file);
+                        }}
+                    />
+                    {errors.file && (
+                        <p id="import-file-error" className="admin-error" role="alert">
+                            {errors.file}
                         </p>
-                        <div className="admin-fields">
-                            <Field label="Archivo" error={errors.file}>
-                                {(input) => (
-                                    <input
-                                        {...input}
-                                        type="file"
-                                        accept=".csv,.xlsx"
-                                        required
-                                        onChange={(event) => setData('file', event.target.files?.[0] ?? null)}
-                                    />
-                                )}
-                            </Field>
-                            <Field label="Lista de precios destino" error={errors.price_list_id}>
-                                {(input) => (
-                                    <Select
-                                        {...input}
-                                        required
-                                        value={data.price_list_id}
-                                        onChange={(event) => setData('price_list_id', event.target.value)}
-                                    >
-                                        <option value="">Elegí una lista</option>
-                                        {lists.map((list) => (
-                                            <option key={list.id} value={list.id}>
-                                                {list.name} ({list.currency})
-                                            </option>
-                                        ))}
-                                    </Select>
-                                )}
-                            </Field>
-                        </div>
-                    </section>
-                    <div className="admin-actions">
-                        <Button variant="primary" type="submit" disabled={processing || !data.file}>
-                            Importar
-                        </Button>
-                    </div>
-                </form>
-                <section className="admin-panel" aria-labelledby="import-history">
-                    <h2 id="import-history">Historial</h2>
-                    {imports.data.length === 0 ? (
-                        <EmptyState icon={Upload} title="Todavía no hay importaciones">
-                            Subí un Excel o CSV con nombre, SKU y precio por presentación para cargar el catálogo de una
-                            vez.
-                        </EmptyState>
+                    )}
+                    {lists.length > 1 ? (
+                        <Field label="¿A qué lista van los precios?" error={errors.price_list_id}>
+                            {(input) => (
+                                <Select
+                                    {...input}
+                                    required
+                                    value={data.price_list_id}
+                                    onChange={(event) => setData('price_list_id', event.target.value)}
+                                >
+                                    <option value="">Elegí una lista</option>
+                                    {lists.map((list) => (
+                                        <option key={list.id} value={list.id}>
+                                            {list.name} ({list.currency})
+                                        </option>
+                                    ))}
+                                </Select>
+                            )}
+                        </Field>
                     ) : (
+                        <p className="admin-muted">
+                            Los precios van a la lista{' '}
+                            <strong className="font-medium text-neutral-200">
+                                {lists[0].name} ({lists[0].currency})
+                            </strong>
+                            .
+                        </p>
+                    )}
+                    <Button
+                        variant="primary"
+                        type="submit"
+                        className="max-lg:h-11! max-sm:w-full"
+                        disabled={processing || !data.file}
+                    >
+                        {processing ? 'Subiendo…' : 'Importar'}
+                    </Button>
+                    <SpreadsheetHelp />
+                </form>
+                {imports.data.length > 0 && (
+                    <section className="grid gap-3" aria-labelledby="import-history">
+                        <h2 id="import-history">Historial</h2>
                         <ul className="admin-register">
                             {imports.data.map((imp) => (
-                                <li key={imp.id}>
-                                    <div className="grid gap-1">
-                                        <strong>{imp.filename}</strong>{' '}
-                                        <span className="admin-muted">
-                                            → {listName(imp.price_list_id)} · {imp.status} ·{' '}
-                                            {formatDateTime(imp.created_at)}
-                                        </span>
-                                        <div className="admin-muted">
-                                            Filas: {imp.imported_rows} importadas, {imp.failed_rows} rechazadas de{' '}
-                                            {imp.total_rows} totales.
-                                        </div>
-                                        {imp.errors && imp.errors.length > 0 && (
-                                            <ul>
-                                                {imp.errors.map((err, index) => (
-                                                    <li key={index} className="admin-error">
-                                                        {err.row > 0 &&
-                                                            `Fila ${err.row}${err.sku ? ` (${err.sku})` : ''}: `}
-                                                        {err.message}
-                                                    </li>
-                                                ))}
-                                            </ul>
-                                        )}
-                                    </div>
-                                </li>
+                                <ImportRow key={imp.id} imp={imp} list={listName(imp.price_list_id)} />
                             ))}
                         </ul>
-                    )}
-                </section>
+                    </section>
+                )}
             </div>
         </AdminShell>
+    );
+}
+
+/** Keeps the history fresh while an import runs. `status` goes along so "en curso" does not outlive it. */
+function ImportPoll() {
+    usePoll(1500, { only: ['imports', 'status'] });
+    return null;
+}
+
+function ImportRow({ imp, list }: { imp: CatalogImport; list: string }) {
+    const { tone, label } = statuses[imp.status];
+    const errors = imp.errors ?? [];
+    const messages = (
+        <ul className="grid gap-1 text-sm text-neutral-400">
+            {errors.map((error, index) => (
+                <li key={index}>
+                    {error.row > 0 && `Fila ${error.row}${error.sku ? ` (${error.sku})` : ''}: `}
+                    {error.message}
+                </li>
+            ))}
+        </ul>
+    );
+    return (
+        <li>
+            <div className="grid w-full min-w-0 gap-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                    <strong>{imp.filename}</strong>
+                    {isWorking(imp) ? (
+                        <span className="inline-flex items-center gap-1.5 text-xs text-neutral-300">
+                            <LoaderCircle className="size-3.5 animate-spin text-emerald-400" aria-hidden />
+                            {label}
+                        </span>
+                    ) : (
+                        <StatusText tone={tone}>{label}</StatusText>
+                    )}
+                </div>
+                <small>
+                    {list} · {formatDateTime(imp.created_at)}
+                </small>
+                {imp.status === 'completed' && (
+                    <small>
+                        {imp.imported_rows === 1 ? '1 fila importada' : `${imp.imported_rows} filas importadas`}
+                    </small>
+                )}
+                {errors.length > 0 &&
+                    (imp.failed_rows > 0 ? (
+                        <details>
+                            <summary className="cursor-pointer py-1 text-sm text-red-400 max-lg:py-3">
+                                {imp.failed_rows === 1
+                                    ? '1 fila quedó afuera'
+                                    : `${imp.failed_rows} filas quedaron afuera`}
+                            </summary>
+                            <div className="grid gap-2 pt-1">
+                                {messages}
+                                <p className="text-sm text-neutral-400">
+                                    Corregilas en tu archivo y volvé a subirlo: no se duplica nada.
+                                </p>
+                            </div>
+                        </details>
+                    ) : (
+                        messages
+                    ))}
+            </div>
+        </li>
     );
 }

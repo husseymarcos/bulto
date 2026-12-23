@@ -12,7 +12,6 @@ import {
     Link2,
     LogOut,
     MessageSquare,
-    Palette,
     PanelLeft,
     Plus,
     Search,
@@ -56,7 +55,6 @@ export const adminSections: Section[] = [
     { path: 'analytics', label: 'Analítica' },
     { path: 'imports', label: 'Importar' },
     { path: 'members', label: 'Miembros' },
-    { path: 'brand', label: 'Marca' },
     { path: 'company', label: 'Empresa' },
 ];
 
@@ -78,7 +76,6 @@ const icons: Record<string, LucideIcon> = {
     clients: Contact,
     analytics: BarChart3,
     members: Users,
-    brand: Palette,
     company: Store,
     imports: Upload,
 };
@@ -610,10 +607,10 @@ export function MoreFields({
     );
 }
 
-/** Closes a `useCreateForm` form. Gone where the form is always in sight. */
-export function CancelCreate({ onClick }: { onClick: () => void }) {
+/** Closes a `useCreateForm` form. Gone where the form is always in sight, unless `always`. */
+export function CancelCreate({ always = false, onClick }: { always?: boolean; onClick: () => void }) {
     return (
-        <Button variant="ghost" className="min-[44rem]:hidden" onClick={onClick}>
+        <Button variant="ghost" className={always ? undefined : 'min-[44rem]:hidden'} onClick={onClick}>
             Cancelar
         </Button>
     );

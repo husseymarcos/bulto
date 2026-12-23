@@ -110,6 +110,8 @@ function ProductCard({ product, url }: { product: ProductRow; url: string }) {
 
 export default function Products({ workspace, products }: { workspace: Workspace; products: Page<ProductRow> }) {
     const url = adminUrl(workspace, 'products');
+    // With nothing loaded yet, the empty state holds the only create button.
+    const hasProducts = products.data.length > 0;
     const [view, setView] = useState<ViewMode>(readView);
     const changeView = (next: ViewMode) => {
         setView(next);
@@ -125,13 +127,15 @@ export default function Products({ workspace, products }: { workspace: Workspace
             section="products"
             title="Productos"
             action={
-                <Link className={`${buttonClass('primary')} max-lg:hidden`} href={`${url}/create`}>
-                    Nuevo producto
-                </Link>
+                hasProducts && (
+                    <Link className={`${buttonClass('primary')} max-lg:hidden`} href={`${url}/create`}>
+                        Nuevo producto
+                    </Link>
+                )
             }
-            create={{ label: 'Nuevo', href: `${url}/create` }}
+            create={hasProducts ? { label: 'Nuevo', href: `${url}/create` } : null}
         >
-            {products.data.length > 0 ? (
+            {hasProducts ? (
                 <>
                     <ViewToggle view={view} onChange={changeView} />
                     {view === 'grilla' ? (

@@ -1,5 +1,5 @@
-import { Form, Link, router } from '@inertiajs/react';
-import { Link2 } from 'lucide-react';
+import { Form, Link, router, usePage } from '@inertiajs/react';
+import { Link2, Plus, Tags } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import {
     AdminShell,
@@ -62,7 +62,36 @@ export default function Links({
     products?: Product[];
 }) {
     const url = adminUrl(workspace, 'links');
-    const form = useCreateForm(links?.data.length === 0, '#nuevo-link');
+    const isRep = usePage<{ member_role?: string }>().props.member_role === 'rep';
+    const form = useCreateForm(false, '#nuevo-link');
+    // Before the first link the page is either the empty state or the form, never both.
+    const empty = links?.data.length === 0;
+
+    // A link needs a price list, and only an admin can create one.
+    if (!link && lists.length === 0) {
+        return (
+            <AdminShell workspace={workspace} section="links" title="Links de catálogo" create={null}>
+                <EmptyState
+                    icon={Tags}
+                    title={isRep ? 'Todavía no hay listas de precios' : 'Primero creá una lista de precios'}
+                    actions={
+                        !isRep && (
+                            <Link
+                                className={buttonClass('primary')}
+                                href={`${adminUrl(workspace, 'price-lists')}#nueva-lista`}
+                            >
+                                <Plus className="size-4" /> Crear lista de precios
+                            </Link>
+                        )
+                    }
+                >
+                    {isRep
+                        ? 'Cada link muestra los precios de una lista. Pedile a un administrador que cree la primera.'
+                        : 'Cada link muestra los precios de una lista. Con una alcanza para empezar.'}
+                </EmptyState>
+            </AdminShell>
+        );
+    }
 
     return (
         <AdminShell
@@ -70,12 +99,24 @@ export default function Links({
             section="links"
             title={link ? link.title : 'Links de catálogo'}
             action={link && <Link href={url}>Volver a links</Link>}
-            create={link || form.open ? null : { label: 'Nuevo', onClick: form.show }}
+            create={link || empty || form.open ? null : { label: 'Nuevo', onClick: form.show }}
         >
-            <div className={link ? 'admin-editor' : 'admin-split'}>
-                {links && (
-                    <div>
-                        {links.data.length ? (
+            {empty && !form.open ? (
+                <EmptyState
+                    icon={Link2}
+                    title="Todavía no hay links"
+                    actions={
+                        <Button variant="primary" onClick={form.show}>
+                            <Plus className="size-4" /> Nuevo link
+                        </Button>
+                    }
+                >
+                    Un link es un catálogo privado que mandás por WhatsApp.
+                </EmptyState>
+            ) : (
+                <div className={link || empty ? 'admin-editor' : 'admin-split'}>
+                    {links && !empty && (
+                        <div>
                             <ul className="admin-register">
                                 {links.data.map((row) => (
                                     <li key={row.id}>
@@ -118,28 +159,24 @@ export default function Links({
                                     </li>
                                 ))}
                             </ul>
-                        ) : (
-                            <EmptyState icon={Link2} title="Todavía no hay links">
-                                Un link es un catálogo privado que mandás por WhatsApp. Creá el primero con el
-                                formulario.
-                            </EmptyState>
-                        )}
-                        <Pagination page={links} />
+                            <Pagination page={links} />
+                        </div>
+                    )}
+                    <div {...(link ? {} : form.props)}>
+                        <LinkForm
+                            key={link?.id ?? 'new'}
+                            url={url}
+                            link={link}
+                            linkHasPin={link_has_pin}
+                            linkProductIds={link_product_ids}
+                            lists={lists}
+                            products={products}
+                            alone={empty}
+                            onClose={form.close}
+                        />
                     </div>
-                )}
-                <div {...(link ? {} : form.props)}>
-                    <LinkForm
-                        key={link?.id ?? 'new'}
-                        url={url}
-                        link={link}
-                        linkHasPin={link_has_pin}
-                        linkProductIds={link_product_ids}
-                        lists={lists}
-                        products={products}
-                        onClose={form.close}
-                    />
                 </div>
-            </div>
+            )}
         </AdminShell>
     );
 }
@@ -151,6 +188,7 @@ function LinkForm({
     linkProductIds,
     lists,
     products,
+    alone,
     onClose,
 }: {
     url: string;
@@ -159,6 +197,8 @@ function LinkForm({
     linkProductIds?: number[];
     lists: PriceList[];
     products?: Product[];
+    /** There is no list beside it, so it can be closed at any width. */
+    alone?: boolean;
     onClose: () => void;
 }) {
     const [scope, setScope] = useState<'full' | 'curated'>(link?.scope ?? 'full');
@@ -351,7 +391,7 @@ function LinkForm({
                         >
                             Guardar link
                         </Button>
-                        {!link && <CancelCreate onClick={onClose} />}
+                        {!link && <CancelCreate always={alone} onClick={onClose} />}
                     </div>
                 </>
             )}

@@ -5,6 +5,7 @@ import (
 
 	"go.laravel.com/db"
 
+	"app/catalogwrite"
 	"app/models"
 	"app/offers"
 )
@@ -63,7 +64,7 @@ func (v Visit) categories(ctx context.Context, products []offers.Product) ([]Cat
 	}
 	rows, err := db.Table("categories").Select("id", "name").
 		WhereEq("workspace_id", v.Link.WorkspaceID).
-		WhereIn("id", ids).OrderBy("sort_order").OrderBy("name").OrderBy("id").
+		WhereIn("id", ids).OrderByRaw(catalogwrite.CategoryOrder).
 		Get[models.Category](ctx)
 	if err != nil {
 		return nil, err

@@ -6,11 +6,10 @@ package catalogimport
 
 import (
 	"context"
-	"fmt"
 
+	"go.laravel.com/db"
 	"go.laravel.com/model"
 	"go.laravel.com/queue"
-	"go.laravel.com/storage"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
@@ -43,22 +42,38 @@ func MayHaveAddedProducts(ctx context.Context, workspaceID int64) (bool, error) 
 }
 
 // Start stores the spreadsheet and queues its import into the price list,
-// which the caller has checked belongs to the member's workspace.
+// which the caller has checked belongs to the member's workspace. The wizard
+// uses it: a new catalog has nothing to review.
 func Start(r *web.Request, member models.WorkspaceMember, priceListID int64, file *web.Upload) error {
-	storagePath, err := file.Store(r, storage.From(r), fmt.Sprintf("imports/%d", member.WorkspaceID))
+	storagePath, err := storeUpload(r, member, file)
 	if err != nil {
 		return err
 	}
-	imp := models.CatalogImport{
+	return enqueue(r, models.CatalogImport{
 		WorkspaceID: member.WorkspaceID, PriceListID: priceListID, ImportedByMemberID: member.ID,
-		Filename: file.Name, StoragePath: storagePath, Status: models.ImportQueued,
-	}
-	if err := model.Create(r, &imp); err != nil {
-		_ = storage.Delete(r, storagePath)
+		Filename: file.Name, StoragePath: storagePath,
+	}, func(context.Context) error { return nil })
+}
+
+// enqueue records an import and queues its job. claim runs in the same
+// transaction as the record; when it fails, nothing is imported and the file
+// is left alone.
+func enqueue(ctx context.Context, imp models.CatalogImport, claim func(context.Context) error) error {
+	imp.Status = models.ImportQueued
+	err := db.Transaction(ctx, func(ctx context.Context) error {
+		if err := claim(ctx); err != nil {
+			return err
+		}
+		return model.Create(ctx, &imp)
+	})
+	if err != nil {
 		return err
 	}
-	if _, err := queue.Dispatch(r, ImportCatalog{ImportID: imp.ID}); err != nil {
-		_ = recordFailure(r, imp.ID, interruptedMessage)
+	// The record is committed: a request canceled now must not leave it queued
+	// with no job.
+	ctx = context.WithoutCancel(ctx)
+	if _, err := queue.Dispatch(ctx, ImportCatalog{ImportID: imp.ID}); err != nil {
+		_ = recordFailure(ctx, imp.ID, interruptedMessage)
 		return err
 	}
 	return nil

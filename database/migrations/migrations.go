@@ -39,4 +39,7 @@ var All = []db.Migration{
 	{Name: "2026_12_22_100200_add_signup_source_to_workspaces_table", Run: addSignupSourceToWorkspacesTable},
 	{Name: "2026_12_22_100300_create_partner_invites_table", Run: createPartnerInvitesTable},
 	{Name: "2026_12_22_100400_add_logo_size_to_workspaces_table", Run: addLogoSizeToWorkspacesTable},
+	{Name: "2026_12_23_100000_add_pack_price_cents_to_price_list_items_table", Run: addPackPriceCentsToPriceListItemsTable},
+	{Name: "2026_12_23_100100_create_import_reviews_table", Run: createImportReviewsTable},
+	{Name: "2026_12_23_100200_add_hide_product_ids_to_catalog_imports_table", Run: addHideProductIDsToCatalogImportsTable},
 }

@@ -316,6 +316,12 @@ html[data-theme='dark'] {
     .admin-price-row label {
         @apply sr-only;
     }
+    .admin-price-pack {
+        grid-template-columns: 1fr 1fr;
+    }
+    .admin-price-pack > :first-child {
+        @apply col-span-full;
+    }
     .admin-price-row button,
     .admin-panel > button,
     .admin-delete button {
@@ -347,6 +353,12 @@ html[data-theme='dark'] {
         }
         .admin-price-row {
             grid-template-columns: minmax(0, 1fr) minmax(0, 16rem) auto;
+        }
+        .admin-price-pack {
+            grid-template-columns: minmax(0, 1fr) minmax(0, 9rem) minmax(0, 9rem) auto;
+        }
+        .admin-price-pack > :first-child {
+            grid-column: auto;
         }
     }
     @media (min-width: 64rem) {

@@ -32,6 +32,9 @@ type Row struct {
 	UnitsPerPack int64
 	MinPacks     int64
 	PriceCents   *int64
+	// PackPriceCents is the closed price of the whole pack. It wins over
+	// PriceCents when a row has both, because it is the exact one.
+	PackPriceCents *int64
 }
 
 // FileError reports a file with no rows to read. Message says why in words

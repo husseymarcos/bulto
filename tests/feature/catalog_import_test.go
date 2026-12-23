@@ -43,28 +43,6 @@ func importSetup(t *testing.T) (*laraveltest.Client, models.Workspace, models.Wo
 	return client.ActingAs(admin.User), workspace, admin, fmt.Sprintf("/admin/%d", workspace.ID)
 }
 
-func TestImportUploadQueuesTheJob(t *testing.T) {
-	client, workspace, _, base := importSetup(t)
-	queued := queuetest.New(client)
-	list := client.Create(factories.PriceList.Recycle(workspace))
-
-	client.Upload(base+"/imports", url.Values{"price_list_id": {fmt.Sprint(list.ID)}},
-		webtest.File{Field: "file", Name: "precios.csv", Content: []byte(importCSV)}).
-		AssertRedirect(base + "/imports")
-
-	pushed := queued.Pushed[catalogimport.ImportCatalog]()
-	if len(pushed) != 1 {
-		t.Fatalf("pushed %d import jobs, want 1", len(pushed))
-	}
-	imp, err := model.Find[models.CatalogImport](client.Context(), pushed[0].Job.ImportID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if imp.Status != models.ImportQueued || imp.PriceListID != list.ID {
-		t.Fatalf("import = %+v", imp)
-	}
-}
-
 func TestImportJobAppliesValidRowsAndReportsRowErrors(t *testing.T) {
 	client, workspace, admin, _ := importSetup(t)
 	list := client.Create(factories.PriceList.Recycle(workspace))
@@ -274,7 +252,7 @@ func TestImportUploadRejectsRep(t *testing.T) {
 	client, workspace, _, base := importSetup(t)
 	rep := client.Create(factories.WorkspaceMember.Recycle(workspace))
 	list := client.Create(factories.PriceList.Recycle(workspace))
-	client.ActingAs(rep.User).Upload(base+"/imports",
+	client.ActingAs(rep.User).Upload(base+"/import-reviews",
 		url.Values{"price_list_id": {fmt.Sprint(list.ID)}},
 		webtest.File{Field: "file", Name: "precios.csv", Content: []byte(importCSV)}).
 		AssertForbidden()

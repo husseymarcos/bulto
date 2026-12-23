@@ -1,5 +1,15 @@
-import { describe, expect, it } from 'vitest';
-import { bestPrice, buildTierIndex, cents, deriveCart, openCart, packCents, saveCart, savings } from './cart';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+    bestPrice,
+    buildTierIndex,
+    cents,
+    deriveCart,
+    openCart,
+    packCents,
+    countPrices,
+    saveCart,
+    savings,
+} from './cart';
 
 type Tier = {
     id: number;
@@ -7,6 +17,7 @@ type Tier = {
     units_per_pack: number;
     min_packs: number;
     unit_price_cents: string | number | null;
+    pack_price_cents?: string | null;
     hidden: boolean;
 };
 
@@ -76,6 +87,11 @@ describe('cents / packCents', () => {
         expect(cents(250)).toBe(250n);
         expect(packCents(tier(1, { unit_price_cents: '1000', units_per_pack: 6 }))).toBe(6000n);
         expect(packCents(tier(1, { unit_price_cents: null, units_per_pack: 6 }))).toBe(0n);
+    });
+
+    it('charges a closed pack price as is, not the rounded unit price times units', () => {
+        const pack = tier(1, { unit_price_cents: '1667', pack_price_cents: '100000', units_per_pack: 60 });
+        expect(packCents(pack)).toBe(100000n);
     });
 });
 
@@ -174,6 +190,12 @@ describe('deriveCart', () => {
 });
 
 describe('cart lifecycle on a share link', () => {
+    const now = Date.UTC(2026, 11, 23);
+    const day = 24 * 60 * 60 * 1000;
+    const saved = (packs: string, at = now) => `{"saved_at":${at},"packs":${packs}}`;
+    beforeEach(() => void vi.useFakeTimers({ now }));
+    afterEach(() => void vi.useRealTimers());
+
     function tab(entries: Record<string, string> = {}) {
         const items = new Map(Object.entries(entries));
         const storage = {
@@ -186,21 +208,27 @@ describe('cart lifecycle on a share link', () => {
     const catalog = buildTierIndex([product(1, [tier(10), tier(11)])]);
 
     it('survives a reload that asks for the PIN', () => {
-        const { items, storage } = tab({ 'bulto.cart.abc': '{"10":3}' });
+        const { items, storage } = tab({ 'bulto.cart.abc': saved('{"10":3}') });
 
         const locked = openCart(null, 'abc', null, storage);
         saveCart(locked, 'abc', storage);
         expect(locked).toBeNull();
-        expect(items.get('bulto.cart.abc')).toBe('{"10":3}');
+        expect(items.get('bulto.cart.abc')).toBe(saved('{"10":3}'));
 
         const unlocked = openCart(locked, 'abc', catalog, storage);
         saveCart(unlocked, 'abc', storage);
         expect(unlocked).toEqual({ 10: 3 });
-        expect(items.get('bulto.cart.abc')).toBe('{"10":3}');
+        expect(items.get('bulto.cart.abc')).toBe(saved('{"10":3}'));
+    });
+
+    it('waits a week for the buyer to come back', () => {
+        const stored = (at: number) => tab({ 'bulto.cart.abc': saved('{"10":3}', at) }).storage;
+        expect(openCart(null, 'abc', catalog, stored(now - 6 * day))).toEqual({ 10: 3 });
+        expect(openCart(null, 'abc', catalog, stored(now - 8 * day))).toEqual({});
     });
 
     it('keeps the open cart when the catalog refreshes', () => {
-        const { storage } = tab({ 'bulto.cart.abc': '{"10":3}' });
+        const { storage } = tab({ 'bulto.cart.abc': saved('{"10":3}') });
         const open = { 11: 1 };
         expect(openCart(open, 'abc', catalog, storage)).toBe(open);
     });
@@ -210,13 +238,15 @@ describe('cart lifecycle on a share link', () => {
             product(1, [tier(10, { min_packs: 5 }), tier(11, { min_packs: 2 })]),
             { ...product(2, [tier(20)]), stock_status: 'out_of_stock' },
         ]);
-        const { storage } = tab({ 'bulto.cart.abc': '{"10":3,"11":2,"20":1}' });
+        const { storage } = tab({ 'bulto.cart.abc': saved('{"10":3,"11":2,"20":1}') });
         expect(openCart(null, 'abc', changed, storage)).toEqual({ 11: 2 });
         expect(openCart({ 10: 3, 11: 2, 20: 1 }, 'abc', changed, storage)).toEqual({ 11: 2 });
     });
 
     it('drops tiers the link no longer offers and damaged entries', () => {
-        expect(openCart(null, 'abc', catalog, tab({ 'bulto.cart.abc': '{"10":2,"99":4,"11":"x"}' }).storage)).toEqual({
+        expect(
+            openCart(null, 'abc', catalog, tab({ 'bulto.cart.abc': saved('{"10":2,"99":4,"11":"x"}') }).storage),
+        ).toEqual({
             10: 2,
         });
         expect(openCart(null, 'abc', catalog, tab({ 'bulto.cart.abc': 'not json' }).storage)).toEqual({});
@@ -231,7 +261,7 @@ describe('cart lifecycle on a share link', () => {
     });
 
     it('forgets the stored cart once it is empty', () => {
-        const { items, storage } = tab({ 'bulto.cart.abc': '{"10":3}' });
+        const { items, storage } = tab({ 'bulto.cart.abc': saved('{"10":3}') });
         saveCart({}, 'abc', storage);
         expect(items.size).toBe(0);
     });
@@ -247,6 +277,12 @@ describe('prices a product shows', () => {
     it('leads with the cheapest visible price', () => {
         expect(bestPrice(shown)).toBe('900');
         expect(bestPrice(product(2, [tier(4, { unit_price_cents: null })]))).toBeNull();
+    });
+
+    it('counts different prices, so "desde" shows only when they differ', () => {
+        expect(countPrices(shown)).toBe(2);
+        expect(countPrices(product(2, [tier(4), tier(5, { units_per_pack: 12 })]))).toBe(1);
+        expect(countPrices(product(3, [tier(6), tier(7, { unit_price_cents: null })]))).toBe(1);
     });
 
     it('measures savings against the smallest presentation, whatever the order', () => {

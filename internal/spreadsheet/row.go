@@ -26,6 +26,8 @@ var columnNames = map[string]string{
 	"units_per_pack": "units_per_pack", "unidades_por_pack": "units_per_pack", "unidades": "units_per_pack",
 	"min_packs": "min_packs", "packs_minimos": "min_packs", "minimos": "min_packs",
 	"price": "price", "precio": "price", "unit_price": "price", "precio_unitario": "price",
+	"pack_price": "pack_price", "precio_pack": "pack_price", "precio_por_pack": "pack_price",
+	"precio_bulto": "pack_price", "precio_caja": "pack_price",
 }
 
 // columnsFor maps a header row to column indexes. A missing required
@@ -33,7 +35,7 @@ var columnNames = map[string]string{
 func columnsFor(header []cell) (columnIndex, error) {
 	columns := columnIndex{
 		sku: -1, name: -1, description: -1, category: -1, stockStatus: -1,
-		active: -1, tierLabel: -1, unitsPerPack: -1, minPacks: -1, price: -1,
+		active: -1, tierLabel: -1, unitsPerPack: -1, minPacks: -1, price: -1, packPrice: -1,
 	}
 	for i, c := range header {
 		key := strings.ToLower(strings.TrimSpace(c.text))
@@ -86,7 +88,7 @@ func (a *arenas) centsPtr(v int64) *int64 {
 type columnIndex struct {
 	sku, name, description, category, stockStatus int
 	active, tierLabel, unitsPerPack, minPacks     int
-	price                                         int
+	price, packPrice                              int
 }
 
 func (c *columnIndex) set(field string, idx int) {
@@ -130,6 +132,10 @@ func (c *columnIndex) set(field string, idx int) {
 	case "price":
 		if c.price < 0 {
 			c.price = idx
+		}
+	case "pack_price":
+		if c.packPrice < 0 {
+			c.packPrice = idx
 		}
 	}
 }
@@ -200,12 +206,19 @@ func parseRow(cells []cell, columns columnIndex, arenas *arenas, number int64) (
 			*count.into = n
 		}
 	}
-	cents, present, err := priceCell(cells, columns.price)
-	if err != nil {
-		return Row{}, fmt.Sprintf("el precio %q no es válido. Usá, por ejemplo, 1.234,56.", cellAt(cells, columns.price))
-	}
-	if present {
-		row.PriceCents = arenas.centsPtr(cents)
+	// A closed pack price wins, so the unit price beside it is not even read.
+	for _, price := range []struct {
+		column int
+		into   **int64
+	}{{columns.packPrice, &row.PackPriceCents}, {columns.price, &row.PriceCents}} {
+		cents, present, err := priceCell(cells, price.column)
+		if err != nil {
+			return Row{}, fmt.Sprintf("el precio %q no es válido. Usá, por ejemplo, 1.234,56.", cellAt(cells, price.column))
+		}
+		if present {
+			*price.into = arenas.centsPtr(cents)
+			break
+		}
 	}
 	return row, ""
 }

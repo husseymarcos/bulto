@@ -102,7 +102,7 @@ func TestCatalogVersionMovesWithEveryCatalogRow(t *testing.T) {
 
 	// A new workspace table is either part of the catalog or named here.
 	known := []string{
-		"workspace_members", "quote_requests", "catalog_events", "catalog_imports", "feedback_messages",
+		"workspace_members", "quote_requests", "catalog_events", "catalog_imports", "import_reviews", "feedback_messages",
 		"daily_event_counts", "daily_product_views", "daily_sessions", "daily_quote_rollups", "daily_product_quotes",
 	}
 	for _, row := range catalog {

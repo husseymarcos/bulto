@@ -14,12 +14,16 @@ export function orderMessage({ buyerName, buyerNote, lines }: DemoOrder): string
     const items = lines.map(({ product, tier, packs, packCents }, i) => {
         const lineUnits = packs * tier.units_per_pack;
         const subtotal = packCents * BigInt(packs);
+        const price =
+            tier.pack_price_cents != null
+                ? `${formatMoney(tier.pack_price_cents, 'ARS')} por pack`
+                : `${formatMoney(tier.unit_price_cents, 'ARS')} c/u`;
         units += lineUnits;
         total += subtotal;
         return [
             `${i + 1}. *${product.sku}* · ${product.name}`,
             `   ${packs} × ${tier.label} = ${lineUnits} u.`,
-            `   ${formatMoney(tier.unit_price_cents, 'ARS')} c/u · Subtotal: ${formatMoney(subtotal, 'ARS')}`,
+            `   ${price} · Subtotal: ${formatMoney(subtotal, 'ARS')}`,
         ].join('\n');
     });
     const name = buyerName.trim();

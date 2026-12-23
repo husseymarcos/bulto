@@ -13,10 +13,19 @@ import {
     focus,
     type Logo,
 } from '../../components/Catalog';
+import {
+    CategoryBar,
+    CategoryColumn,
+    CategorySheet,
+    manyCategories,
+    type CategoryOption,
+} from '../../components/CatalogCategories';
+import { ZoomablePhoto } from '../../components/PhotoViewer';
 import { Button, TextInput, Textarea } from '../../components/ui';
 import type { DemoOrder } from '../../demo/message';
 import { formatMoney } from '../../lib/money';
-import { bestPrice, inStock, packCents, priced, savings, useBuyerCart } from './cart';
+import { search, searchText, searchWords, type SearchText } from '../../lib/search';
+import { bestPrice, countPrices, inStock, packCents, priced, savings, useBuyerCart } from './cart';
 import {
     DEFAULT_GRID_GAP,
     DEFAULT_ROW_HEIGHT,
@@ -32,6 +41,7 @@ type Tier = {
     units_per_pack: number;
     min_packs: number;
     unit_price_cents: string | number | null;
+    pack_price_cents?: string | number | null;
     hidden: boolean;
 };
 
@@ -50,10 +60,6 @@ type Category = { id: number; name: string };
 
 type Receipt = { id: number; whatsapp_url: string | null; message: string };
 
-function normalize(value: string) {
-    return value.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-}
-
 // track sends one buyer-intent beacon. The server deduplicates per buyer
 // session cookie, so firing generously is safe; failures are ignored
 // because analytics must never break the catalog.
@@ -70,48 +76,118 @@ function track(token: string, eventType: string, extra?: { product_id?: number; 
     }).catch(() => undefined);
 }
 
-const EMPTY_TIER_LABELS: string[] = [];
+/** What a card shows of its product, computed once per catalog. */
+type CardSummary = {
+    text: SearchText;
+    price: string | number | null;
+    perUnit: boolean;
+    /** The line above the price: its presentations, when they say more than the price does. */
+    tiers: string[];
+};
+
+const isPlainUnit = (tier: Tier) => tier.units_per_pack === 1 && /^unidad$/i.test(tier.label.trim());
+
+function summarize(product: Product, category: string, currency: string): CardSummary {
+    const { tiers } = product;
+    let labels = tiers.map((tier) => tier.label);
+    if (tiers.length === 1) {
+        const [only] = tiers;
+        if (isPlainUnit(only)) labels = [];
+        else if (only.units_per_pack > 1 && priced(only)) labels.push(formatMoney(packCents(only), currency));
+    }
+    const prices = countPrices(product);
+    if (prices > 1) labels = [`${prices} precios desde`];
+    return {
+        text: searchText(product, category),
+        price: bestPrice(product),
+        perUnit: tiers.some((tier) => tier.units_per_pack > 1),
+        tiers: labels,
+    };
+}
+
+const cardAction = `h-11 w-full cursor-pointer rounded-lg text-sm font-medium transition-[filter,transform] duration-150 ease-out active:scale-[0.97] ${focus}`;
 
 const ProductGridItem = memo(function ProductGridItem({
-    productId,
-    name,
-    stockStatus,
-    thumbUrl,
-    tierLabels,
-    priceCents,
+    product,
+    summary,
+    reserveTiers,
     currency,
-    inCart,
+    packs,
     onSelect,
+    onPacks,
     onRegisterCard,
 }: {
-    productId: number;
-    name: string;
-    stockStatus: string;
-    thumbUrl: string | null;
-    tierLabels: string[];
-    priceCents: string | number | null;
+    product: Product;
+    summary: CardSummary;
+    reserveTiers: boolean;
     currency: string;
-    inCart: number;
-    onSelect?: () => void;
+    /** In the cart, over all its presentations. */
+    packs: number;
+    onSelect: (product: Product) => void;
+    onPacks: (tier: Tier, packs: number) => void;
     onRegisterCard: (productId: number, el: HTMLLIElement | null) => void;
 }) {
-    const ref = useCallback((el: HTMLLIElement | null) => onRegisterCard(productId, el), [productId, onRegisterCard]);
+    const ref = useCallback((el: HTMLLIElement | null) => onRegisterCard(product.id, el), [product.id, onRegisterCard]);
+    const only = product.tiers.length === 1 ? product.tiers[0] : null;
 
     return (
-        <li ref={ref} data-product-id={productId}>
+        <li ref={ref} data-product-id={product.id}>
             <BuyerProductCard
-                name={name}
-                stockStatus={stockStatus}
-                thumbUrl={thumbUrl}
-                tierLabels={tierLabels}
-                priceCents={priceCents}
+                sku={product.sku}
+                name={product.name}
+                stockStatus={product.stock_status}
+                thumbUrl={product.thumb_url}
+                tierLabels={summary.tiers}
+                priceCents={summary.price}
+                perUnit={summary.perUnit}
+                reserveTiers={reserveTiers}
                 currency={currency}
-                inCart={inCart}
-                onSelect={onSelect}
+                inCart={only ? 0 : packs}
+                onSelect={() => onSelect(product)}
+                action={
+                    only || !inStock(product) ? (
+                        <PackStepper
+                            size="full"
+                            packs={packs}
+                            min={only?.min_packs ?? 1}
+                            label={product.name}
+                            disabled={!inStock(product)}
+                            onChange={(next) => only && onPacks(only, next)}
+                        />
+                    ) : (
+                        <button
+                            type="button"
+                            onClick={() => onSelect(product)}
+                            className={`${cardAction} gloss-raised text-white`}
+                        >
+                            Elegir<span className="sr-only"> presentación de {product.name}</span>
+                        </button>
+                    )
+                }
             />
         </li>
     );
 });
+
+/** What one presentation costs. The pack size is left out when its name already says it. */
+function TierTerms({ tier, currency }: { tier: Tier; currency: string }) {
+    const pack = tier.units_per_pack > 1;
+    const saysUnits = tier.label.match(/\d+/g)?.includes(String(tier.units_per_pack)) ?? false;
+    return (
+        <p className="mt-0.5 text-xs text-neutral-500 tabular-nums">
+            {priced(tier) ? (
+                <>
+                    <span className="font-medium text-neutral-200">{formatMoney(tier.unit_price_cents, currency)}</span>
+                    {pack && ` c/u · pack ${formatMoney(packCents(tier), currency)}`}
+                </>
+            ) : (
+                'A cotizar'
+            )}
+            {pack && !saysUnits && ` · ${tier.units_per_pack} u.`}
+            {tier.min_packs > 1 && ` · mín. ${tier.min_packs}`}
+        </p>
+    );
+}
 
 const BUYER_NAME_KEY = 'bulto.buyer_name';
 
@@ -224,7 +300,7 @@ export default function Show({
         [demo, link.token],
     );
     const all = useMemo(() => products ?? [], [products]);
-    const cats = categories ?? [];
+    const cats = useMemo(() => categories ?? [], [categories]);
     const [query, setQuery] = useState('');
     const deferredQuery = useDeferredValue(query);
     const [categoryID, setCategoryID] = useState(0);
@@ -241,30 +317,38 @@ export default function Show({
     const [selected, setSelected] = useState<Product | null>(null);
     const [productOpen, setProductOpen] = useState(false);
     const [cartOpen, setCartOpen] = useState(false);
+    const [categoriesOpen, setCategoriesOpen] = useState(false);
     const [receipt, setReceipt] = useState<Receipt | null>(null);
 
     // Per-product derived data, computed once per catalog instead of on every
-    // keystroke/render: normalized search text, tier labels, cheapest price.
-    const searchIndex = useMemo(() => {
-        const index = new Map<number, { haystack: string; tierLabels: string[]; bestPrice: string | number | null }>();
-        for (const product of all) {
-            index.set(product.id, {
-                haystack: normalize(`${product.sku} ${product.name}`),
-                tierLabels: product.tiers.map((tier) => tier.label),
-                bestPrice: bestPrice(product),
-            });
-        }
-        return index;
-    }, [all]);
+    // keystroke/render: search text, presentations, cheapest price.
+    const summaries = useMemo(() => {
+        const names = new Map(cats.map((category) => [category.id, category.name]));
+        return new Map(
+            all.map((product) => [product.id, summarize(product, names.get(product.category_id ?? 0) ?? '', currency)]),
+        );
+    }, [all, cats, currency]);
+    const reserveTiers = useMemo(() => [...summaries.values()].some((card) => card.tiers.length > 0), [summaries]);
 
-    const visible = useMemo(() => {
-        const needle = normalize(deferredQuery.trim());
-        return all.filter((product) => {
-            if (categoryID !== 0 && product.category_id !== categoryID) return false;
-            if (needle === '') return true;
-            return searchIndex.get(product.id)?.haystack.includes(needle) ?? false;
-        });
-    }, [all, categoryID, deferredQuery, searchIndex]);
+    const found = useMemo(
+        () => search(all, searchWords(deferredQuery), (product) => summaries.get(product.id)!.text),
+        [all, deferredQuery, summaries],
+    );
+    const visible = useMemo(
+        () => (categoryID === 0 ? found : found.filter((product) => product.category_id === categoryID)),
+        [found, categoryID],
+    );
+
+    const chooseCategory = (id: number) => {
+        setCategoryID(id);
+        window.scrollTo(0, 0);
+    };
+    const changeQuery = (next: string) => {
+        // A search looks at the whole catalog; the buyer can narrow it afterwards.
+        if (query.trim() === '' && next.trim() !== '') setCategoryID(0);
+        setQuery(next);
+        window.scrollTo(0, 0);
+    };
 
     const listRef = useRef<HTMLUListElement>(null);
     const listTopRef = useRef(0);
@@ -357,34 +441,30 @@ export default function Show({
         [visible, gridWindow.startIndex, gridWindow.endIndex],
     );
 
-    const categoryCounts = useMemo(() => {
+    // Counts follow the search; categories without results leave the row.
+    const categoryOptions = useMemo((): CategoryOption[] => {
         const counts = new Map<number, number>();
-        for (const product of all) {
-            if (product.category_id !== null) {
-                counts.set(product.category_id, (counts.get(product.category_id) ?? 0) + 1);
-            }
+        for (const { category_id: id } of found) {
+            if (id !== null) counts.set(id, (counts.get(id) ?? 0) + 1);
         }
-        return counts;
-    }, [all]);
+        return [
+            { id: 0, name: 'Todos', count: found.length },
+            ...cats
+                .map((category) => ({ ...category, count: counts.get(category.id) ?? 0 }))
+                .filter((category) => category.count > 0 || category.id === categoryID),
+        ];
+    }, [found, cats, categoryID]);
+    const many = manyCategories(cats.length);
 
     const total = show_prices ? formatMoney(cartCentsTotal, currency, false) : 'A cotizar';
-
-    const packsIn = (product: Product) => productPacks.get(product.id) ?? 0;
 
     const openProduct = useCallback((product: Product) => {
         setSelected(product);
         setProductOpen(true);
     }, []);
-    // Stable per-product handlers so memoized cards can bail out on re-renders.
-    const selectHandlers = useMemo(() => {
-        const handlers = new Map<number, () => void>();
-        for (const product of all) {
-            handlers.set(product.id, () => openProduct(product));
-        }
-        return handlers;
-    }, [all, openProduct]);
     const closeProduct = useCallback(() => setProductOpen(false), []);
     const closeCart = useCallback(() => setCartOpen(false), []);
+    const closeCategories = useCallback(() => setCategoriesOpen(false), []);
 
     const seenViews = useRef(new Set<number>());
     const viewObserverRef = useRef<IntersectionObserver | null>(null);
@@ -468,7 +548,7 @@ export default function Show({
     return (
         <div className="min-h-dvh bg-neutral-950 pb-28 text-neutral-100" lang="es-AR">
             <header className="sticky top-0 z-20 border-b border-neutral-600/20 bg-neutral-950/85 backdrop-blur-xl">
-                <div className="mx-auto grid max-w-6xl gap-3 px-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-3">
+                <div className="mx-auto grid max-w-6xl grid-cols-1 gap-3 px-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-3">
                     <div className="flex items-center gap-3">
                         <CompanyMark name={workspace.name} logo={logo} />
                         <div className="min-w-0 flex-1">
@@ -486,39 +566,17 @@ export default function Show({
                                     aria-label="Buscar por nombre o SKU"
                                     placeholder="Buscar por nombre o SKU…"
                                     value={query}
-                                    onChange={(event) => setQuery(event.target.value)}
+                                    onChange={(event) => changeQuery(event.target.value)}
                                     className="min-w-0 flex-1 bg-transparent text-base text-neutral-100 placeholder:text-neutral-500 focus:outline-none sm:text-sm"
                                 />
                             </label>
                             {cats.length > 0 && (
-                                <div
-                                    role="group"
-                                    aria-label="Categorías"
-                                    className="-mx-4 flex gap-1.5 overflow-x-auto px-4 [scrollbar-width:none]"
-                                >
-                                    {[{ id: 0, name: 'Todos' }, ...cats].map((category) => {
-                                        const on = categoryID === category.id;
-                                        return (
-                                            <button
-                                                key={category.id}
-                                                type="button"
-                                                aria-pressed={on}
-                                                onClick={() => setCategoryID(category.id)}
-                                                className={`h-8 shrink-0 cursor-pointer rounded-lg px-3 text-sm transition-colors ${focus} ${
-                                                    on
-                                                        ? 'gloss-raised text-white'
-                                                        : 'text-neutral-400 hover:bg-white/5 hover:text-neutral-100'
-                                                }`}
-                                            >
-                                                {category.name} (
-                                                {category.id === 0
-                                                    ? all.length
-                                                    : (categoryCounts.get(category.id) ?? 0)}
-                                                )
-                                            </button>
-                                        );
-                                    })}
-                                </div>
+                                <CategoryBar
+                                    options={categoryOptions}
+                                    selected={categoryID}
+                                    onSelect={chooseCategory}
+                                    onOpenAll={many ? () => setCategoriesOpen(true) : undefined}
+                                />
                             )}
                         </>
                     )}
@@ -596,39 +654,61 @@ export default function Show({
                             <p className="py-16 text-center text-sm text-neutral-500">
                                 Este catálogo todavía no tiene productos disponibles.
                             </p>
-                        ) : visible.length === 0 ? (
-                            <p className="py-16 text-center text-sm text-neutral-500">
-                                Sin resultados para tu búsqueda.
-                            </p>
                         ) : (
-                            <ul
-                                ref={listRef}
-                                style={
-                                    gridWindow.paddingTop > 0 || gridWindow.paddingBottom > 0
-                                        ? { paddingTop: gridWindow.paddingTop, paddingBottom: gridWindow.paddingBottom }
-                                        : undefined
-                                }
-                                className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4"
-                            >
-                                {windowedProducts.map((product) => {
-                                    const derived = searchIndex.get(product.id);
-                                    return (
-                                        <ProductGridItem
-                                            key={product.id}
-                                            productId={product.id}
-                                            name={product.name}
-                                            stockStatus={product.stock_status}
-                                            thumbUrl={product.thumb_url}
-                                            tierLabels={derived?.tierLabels ?? EMPTY_TIER_LABELS}
-                                            priceCents={derived?.bestPrice ?? null}
-                                            currency={currency}
-                                            inCart={packsIn(product)}
-                                            onSelect={selectHandlers.get(product.id)}
-                                            onRegisterCard={registerCard}
-                                        />
-                                    );
-                                })}
-                            </ul>
+                            <div className={many ? 'lg:grid lg:grid-cols-[14rem_minmax(0,1fr)] lg:gap-6' : undefined}>
+                                {many && (
+                                    <CategoryColumn
+                                        options={categoryOptions}
+                                        selected={categoryID}
+                                        onSelect={chooseCategory}
+                                    />
+                                )}
+                                {visible.length === 0 ? (
+                                    <div className="grid justify-items-center gap-4 py-16 text-center text-sm text-neutral-500">
+                                        <p>
+                                            {found.length > 0
+                                                ? 'No hay resultados en esta categoría.'
+                                                : 'Sin resultados para tu búsqueda.'}
+                                        </p>
+                                        {found.length > 0 && (
+                                            <button
+                                                type="button"
+                                                onClick={() => chooseCategory(0)}
+                                                className={`gloss-light h-11 cursor-pointer rounded-lg px-4 font-medium text-neutral-950 ${focus}`}
+                                            >
+                                                Buscar en todo el catálogo ({found.length})
+                                            </button>
+                                        )}
+                                    </div>
+                                ) : (
+                                    <ul
+                                        ref={listRef}
+                                        style={
+                                            gridWindow.paddingTop > 0 || gridWindow.paddingBottom > 0
+                                                ? {
+                                                      paddingTop: gridWindow.paddingTop,
+                                                      paddingBottom: gridWindow.paddingBottom,
+                                                  }
+                                                : undefined
+                                        }
+                                        className="grid grid-cols-2 gap-3 self-start sm:grid-cols-3 lg:grid-cols-4"
+                                    >
+                                        {windowedProducts.map((product) => (
+                                            <ProductGridItem
+                                                key={product.id}
+                                                product={product}
+                                                summary={summaries.get(product.id)!}
+                                                reserveTiers={reserveTiers}
+                                                currency={currency}
+                                                packs={productPacks.get(product.id) ?? 0}
+                                                onSelect={openProduct}
+                                                onPacks={setPacks}
+                                                onRegisterCard={registerCard}
+                                            />
+                                        ))}
+                                    </ul>
+                                )}
+                            </div>
                         )}
                     </>
                 )}
@@ -646,13 +726,24 @@ export default function Show({
                 </a>
             </footer>
 
+            {!locked && many && (
+                <CategorySheet
+                    open={categoriesOpen}
+                    onClose={closeCategories}
+                    options={categoryOptions}
+                    selected={categoryID}
+                    onSelect={chooseCategory}
+                />
+            )}
+
             {!locked && (
                 <Sheet open={productOpen} onClose={closeProduct} label={selected?.name ?? 'Producto'}>
                     {selected && (
                         <div className="grid gap-4 p-5 pt-3">
                             <div className="flex items-start gap-4">
-                                <ProductImage
+                                <ZoomablePhoto
                                     src={selected.thumb_url}
+                                    name={selected.name}
                                     className="size-24 shrink-0 rounded-xl sm:size-28"
                                 />
                                 <div className="min-w-0 flex-1 pt-1">
@@ -685,22 +776,7 @@ export default function Show({
                                                         </span>
                                                     )}
                                                 </p>
-                                                <p className="mt-0.5 text-xs text-neutral-500 tabular-nums">
-                                                    {priced(tier) ? (
-                                                        <>
-                                                            <span className="font-medium text-neutral-200">
-                                                                {formatMoney(tier.unit_price_cents, currency)}
-                                                            </span>{' '}
-                                                            c/u
-                                                            {tier.units_per_pack > 1 &&
-                                                                ` · pack ${formatMoney(packCents(tier), currency)}`}
-                                                        </>
-                                                    ) : (
-                                                        'A cotizar'
-                                                    )}
-                                                    {` · ${tier.units_per_pack} u.`}
-                                                    {tier.min_packs > 1 && ` · mín. ${tier.min_packs}`}
-                                                </p>
+                                                <TierTerms tier={tier} currency={currency} />
                                             </div>
                                             <PackStepper
                                                 packs={cart[tier.id] ?? 0}
@@ -812,7 +888,9 @@ export default function Show({
                                                         {product.name}
                                                     </p>
                                                     <p className="text-xs text-neutral-500">
-                                                        {packs} × {tier.label} = {packs * tier.units_per_pack} u.
+                                                        {packs} × {tier.label}
+                                                        {tier.units_per_pack > 1 &&
+                                                            ` = ${packs * tier.units_per_pack} u.`}
                                                     </p>
                                                 </div>
                                                 <div className="grid justify-items-end gap-1.5">
@@ -872,21 +950,19 @@ export default function Show({
                                     <button
                                         type="submit"
                                         disabled={processing}
-                                        className={`flex h-12 cursor-pointer items-center justify-center gap-2 rounded-xl bg-emerald-400 text-[15px] font-semibold text-neutral-950 shadow-[inset_0_1px_0_rgb(255_255_255/0.3),0_1px_2px_rgb(0_0_0/0.3)] transition-[filter,transform] duration-150 ease-out hover:brightness-105 active:scale-[0.98] disabled:cursor-default disabled:opacity-60 ${focus}`}
+                                        className={`flex h-12 cursor-pointer items-center justify-center gap-2 rounded-xl bg-emerald-400 px-4 text-[15px] font-semibold text-neutral-950 shadow-[inset_0_1px_0_rgb(255_255_255/0.3),0_1px_2px_rgb(0_0_0/0.3)] transition-[filter,transform] duration-150 ease-out hover:brightness-105 active:scale-[0.98] disabled:cursor-default disabled:opacity-60 ${focus}`}
                                     >
-                                        {!phone_required && <WhatsAppIcon className="size-5" />}
-                                        {demo
-                                            ? 'Ver el mensaje de WhatsApp'
-                                            : phone_required
-                                              ? 'Enviar pedido'
-                                              : 'Enviar pedido por WhatsApp'}
+                                        {!phone_required && <WhatsAppIcon className="size-5 shrink-0" />}
+                                        <span className="truncate">
+                                            {demo ? 'Ver el mensaje de WhatsApp' : `Enviar pedido a ${workspace.name}`}
+                                        </span>
                                     </button>
                                     <p className="-mt-1 text-center text-xs text-neutral-500">
                                         {demo
                                             ? 'Es un ejemplo: no se guarda ni se envía nada.'
                                             : phone_required
                                               ? 'Guardamos tu pedido y tu vendedor te contacta a ese teléfono.'
-                                              : 'Guardamos tu pedido y lo abrimos en WhatsApp para tu vendedor.'}
+                                              : 'Se abre tu WhatsApp con el pedido escrito. Solo tocá enviar.'}
                                     </p>
                                 </>
                             )}

@@ -7,6 +7,7 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/model"
 
+	pricing "app/internal/catalog"
 	"app/models"
 )
 
@@ -32,12 +33,20 @@ func (s Service) EnsureDefault(ctx context.Context, currency models.Currency) (m
 	})
 }
 
-// priceRow is the two columns Prices reads from price_list_items.
+// price is what a tier costs in a list, in minor units: per unit, and for a
+// whole pack when that price is closed (nil otherwise).
+type price struct {
+	unitCents int64
+	packCents *int64
+}
+
+// priceRow is the three columns Prices reads from price_list_items.
 // Projecting only them keeps full-row mapping (timestamps included)
 // off the bulk resolution path.
 type priceRow struct {
-	PackagingTierID int64 `db:"packaging_tier_id"`
-	UnitPriceCents  int64 `db:"unit_price_cents"`
+	PackagingTierID int64  `db:"packaging_tier_id"`
+	UnitPriceCents  int64  `db:"unit_price_cents"`
+	PackPriceCents  *int64 `db:"pack_price_cents"`
 }
 
 // pricesScanAbove is the request size where Prices stops binding one
@@ -48,18 +57,31 @@ type priceRow struct {
 // resolving most of a list (ProductPrices over a catalog).
 const pricesScanAbove = 1024
 
-// Prices is the one projection of "the price of a tier in a list":
-// the stored unit cents for each requested tier that has a price in
-// the list, in a single workspace-scoped query. Tiers without a price
-// and tiers of other lists or workspaces are absent from the result.
-// An empty request answers an empty map without querying.
+// Prices is the per-unit cents of each requested tier that has a price in the
+// list. Tiers without a price and tiers of other lists or workspaces are absent
+// from the result.
 func (s Service) Prices(ctx context.Context, listID int64, tierIDs []int64) (map[int64]int64, error) {
-	prices := make(map[int64]int64, len(tierIDs))
+	stored, err := s.tierPrices(ctx, listID, tierIDs)
+	if err != nil {
+		return nil, err
+	}
+	units := make(map[int64]int64, len(stored))
+	for tierID, price := range stored {
+		units[tierID] = price.unitCents
+	}
+	return units, nil
+}
+
+// tierPrices is the one projection of "the price of a tier in a list", in a
+// single workspace-scoped query. An empty request answers an empty map without
+// querying.
+func (s Service) tierPrices(ctx context.Context, listID int64, tierIDs []int64) (map[int64]price, error) {
+	prices := make(map[int64]price, len(tierIDs))
 	if len(tierIDs) == 0 {
 		return prices, nil
 	}
 	query := db.Table("price_list_items").
-		Select("packaging_tier_id", "unit_price_cents").
+		Select("packaging_tier_id", "unit_price_cents", "pack_price_cents").
 		WhereEq("workspace_id", s.workspaceID).
 		WhereEq("price_list_id", listID)
 	if len(tierIDs) > pricesScanAbove {
@@ -73,7 +95,7 @@ func (s Service) Prices(ctx context.Context, listID int64, tierIDs []int64) (map
 		}
 		for _, item := range items {
 			if want[item.PackagingTierID] {
-				prices[item.PackagingTierID] = item.UnitPriceCents
+				prices[item.PackagingTierID] = price{unitCents: item.UnitPriceCents, packCents: item.PackPriceCents}
 			}
 		}
 		return prices, nil
@@ -83,7 +105,7 @@ func (s Service) Prices(ctx context.Context, listID int64, tierIDs []int64) (map
 		return nil, err
 	}
 	for _, item := range items {
-		prices[item.PackagingTierID] = item.UnitPriceCents
+		prices[item.PackagingTierID] = price{unitCents: item.UnitPriceCents, packCents: item.PackPriceCents}
 	}
 	return prices, nil
 }
@@ -109,6 +131,7 @@ type TierPrice struct {
 	Label          string  `json:"label"`
 	UnitsPerPack   int64   `json:"units_per_pack"`
 	UnitPriceCents *string `json:"unit_price_cents"`
+	PackPriceCents *string `json:"pack_price_cents"`
 }
 
 // tierRow is the four columns ProductPrices reads from
@@ -138,62 +161,84 @@ func (s Service) ProductPrices(ctx context.Context, listID int64, productIDs []i
 	for _, tier := range tiers {
 		tierIDs = append(tierIDs, tier.ID)
 	}
-	prices, err := s.Prices(ctx, listID, tierIDs)
+	prices, err := s.tierPrices(ctx, listID, tierIDs)
 	if err != nil {
 		return nil, err
 	}
 	for _, tier := range tiers {
 		row := TierPrice{ID: tier.ID, Label: tier.Label, UnitsPerPack: tier.UnitsPerPack}
-		if cents, ok := prices[tier.ID]; ok {
-			text := strconv.FormatInt(cents, 10)
-			row.UnitPriceCents = &text
+		if price, ok := prices[tier.ID]; ok {
+			unit := strconv.FormatInt(price.unitCents, 10)
+			row.UnitPriceCents = &unit
+			if price.packCents != nil {
+				pack := strconv.FormatInt(*price.packCents, 10)
+				row.PackPriceCents = &pack
+			}
 		}
 		out[tier.ProductID] = append(out[tier.ProductID], row)
 	}
 	return out, nil
 }
 
-// SetPrice stores one tier's price in one list, in minor units. A nil
-// price clears the tier's price in the list (deleting its item, or
-// doing nothing when there is none). Amounts must
-// pass ValidateCents; the list and the tier must belong to this
-// workspace.
+// SetPrice stores one tier's price in one list, in minor units per unit. A nil
+// price clears the tier's price in the list (deleting its item, or doing
+// nothing when there is none). Amounts must pass ValidateCents; the list and
+// the tier must belong to this workspace.
 func (s Service) SetPrice(ctx context.Context, listID, tierID int64, cents *int64) error {
-	if cents != nil {
-		if err := ValidateCents(*cents); err != nil {
-			return err
-		}
+	if cents == nil {
+		return s.store(ctx, listID, tierID, func(models.PackagingTier) *price { return nil })
 	}
+	if err := ValidateCents(*cents); err != nil {
+		return err
+	}
+	return s.store(ctx, listID, tierID, func(models.PackagingTier) *price { return &price{unitCents: *cents} })
+}
+
+// SetPackPrice is SetPrice for a closed price: what one whole pack costs,
+// kept to the cent however many units it holds.
+func (s Service) SetPackPrice(ctx context.Context, listID, tierID, cents int64) error {
+	if err := ValidateCents(cents); err != nil {
+		return err
+	}
+	return s.store(ctx, listID, tierID, func(tier models.PackagingTier) *price {
+		unit, pack := pricing.ClosedPack(cents, tier.UnitsPerPack)
+		return &price{unitCents: unit, packCents: pack}
+	})
+}
+
+func (s Service) store(ctx context.Context, listID, tierID int64, priceFor func(models.PackagingTier) *price) error {
 	if _, err := s.scoped().WhereEq("id", listID).First(ctx); err != nil {
 		if db.IsNotFound(err) {
 			return ErrListNotFound
 		}
 		return err
 	}
-	if _, err := model.Query[models.PackagingTier]().
-		WhereEq("workspace_id", s.workspaceID).WhereEq("id", tierID).First(ctx); err != nil {
+	tier, err := model.Query[models.PackagingTier]().
+		WhereEq("workspace_id", s.workspaceID).WhereEq("id", tierID).First(ctx)
+	if err != nil {
 		if db.IsNotFound(err) {
 			return ErrTierNotFound
 		}
 		return err
 	}
+	price := priceFor(tier)
 	item, err := s.scopedItems().
 		WhereEq("price_list_id", listID).WhereEq("packaging_tier_id", tierID).First(ctx)
 	if err == nil {
-		if cents == nil {
+		if price == nil {
 			return model.Delete(ctx, &item)
 		}
-		return model.Update(ctx, &item, db.Values{"unit_price_cents": *cents})
+		return model.Update(ctx, &item, db.Values{"unit_price_cents": price.unitCents, "pack_price_cents": price.packCents})
 	}
 	if !db.IsNotFound(err) {
 		return err
 	}
-	if cents == nil {
+	if price == nil {
 		return nil
 	}
 	item = models.PriceListItem{
 		WorkspaceID: s.workspaceID, PriceListID: listID,
-		PackagingTierID: tierID, UnitPriceCents: *cents,
+		PackagingTierID: tierID, UnitPriceCents: price.unitCents, PackPriceCents: price.packCents,
 	}
 	return model.Create(ctx, &item)
 }

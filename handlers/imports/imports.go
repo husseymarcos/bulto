@@ -1,6 +1,9 @@
 package imports
 
 import (
+	"errors"
+
+	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
@@ -13,14 +16,15 @@ import (
 )
 
 type importForm struct {
-	File        *web.Upload `json:"file"`
-	PriceListID int64       `json:"price_list_id"`
+	ReviewID    int64  `json:"review_id"`
+	Version     string `json:"version"`
+	HideMissing bool   `json:"hide_missing"`
 }
 
 func (f *importForm) Rules() validation.Rules {
 	return validation.For(f,
-		catalogimport.Spreadsheet(&f.File),
-		rule.Field(&f.PriceListID, rule.Required, rule.Min(1)),
+		rule.Field(&f.ReviewID, rule.Required, rule.Min(1)),
+		rule.Field(&f.Version, rule.Required),
 	)
 }
 
@@ -44,26 +48,30 @@ func Index(r *web.Request) *web.Response {
 	})
 }
 
+// Store imports a price list the member has reviewed.
 func Store(r *web.Request) *web.Response {
 	access, err := admin.ResolveAdmin(r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	workspace := access.Workspace
 	form, err := r.Validate[importForm]()
 	if err != nil {
 		return web.Fail(err)
 	}
-	exists, err := admin.Scoped[models.PriceList](access).WhereEq("id", form.PriceListID).Exists(r)
+	done := web.RedirectRoute("admin.imports.index", "workspace", access.Workspace.ID)
+	review, err := admin.Scoped[models.ImportReview](access).WhereEq("id", form.ReviewID).First(r)
+	if err == nil {
+		err = catalogimport.Confirm(r, access.Member, review, form.Version, form.HideMissing)
+	}
+	// A second tap on the button finds its import already in the history.
+	if db.IsNotFound(err) || errors.Is(err, catalogimport.ErrReviewGone) {
+		return done
+	}
+	if errors.Is(err, catalogimport.ErrReviewChanged) {
+		return web.Fail(httperr.Invalid("version", "Tu catálogo cambió mientras revisabas. Mirá de nuevo y tocá Importar."))
+	}
 	if err != nil {
 		return web.Fail(err)
 	}
-	if !exists {
-		return web.Fail(httperr.Invalid("price_list_id", "Elegí una lista de precios de esta empresa."))
-	}
-	if err := catalogimport.Start(r, access.Member, form.PriceListID, form.File); err != nil {
-		return web.Fail(err)
-	}
-	return web.RedirectRoute("admin.imports.index", "workspace", workspace.ID).
-		With("status", "Importación en curso: el resultado aparece en esta lista.")
+	return done.With("status", "Importación en curso: el resultado aparece en esta lista.")
 }

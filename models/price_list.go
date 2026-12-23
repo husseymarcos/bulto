@@ -18,14 +18,17 @@ type PriceList struct {
 	PriceListItems []PriceListItem `json:"price_list_items,omitzero" model:"has_many"`
 }
 
-// PriceListItem prices one unit of a packaging tier, in minor units of the
-// price list's currency.
+// PriceListItem prices a packaging tier, in minor units of the price list's
+// currency. PackPriceCents is set when the whole pack has a closed price; it is
+// what a pack costs, and UnitPriceCents is then only that price divided and
+// rounded (see catalog.UnitFromPack). Otherwise a pack costs its units.
 type PriceListItem struct {
 	ID              int64     `json:"id"`
 	WorkspaceID     int64     `json:"workspace_id"`
 	PriceListID     int64     `json:"price_list_id"`
 	PackagingTierID int64     `json:"packaging_tier_id"`
 	UnitPriceCents  int64     `json:"unit_price_cents"`
+	PackPriceCents  *int64    `json:"pack_price_cents"`
 	CreatedAt       time.Time `json:"created_at"`
 	UpdatedAt       time.Time `json:"updated_at"`
 

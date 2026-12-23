@@ -1,6 +1,7 @@
 package prices
 
 import (
+	"context"
 	"errors"
 
 	"go.laravel.com/auth"
@@ -9,16 +10,19 @@ import (
 	"go.laravel.com/web"
 
 	"app/handlers/admin"
+	"app/handlers/products"
 	"app/httperr"
 	"app/models"
 	"app/pricelists"
 	"app/productimages"
 )
 
-// priceForm accepts the price in major units as typed ("266,80"). Major
+// priceForm accepts one price, per unit or for the whole pack, in major units
+// as typed ("266,80"). Major
 // units are parsed to integer cents in Go; no floating-point money anywhere.
 type priceForm struct {
 	UnitPrice validation.Sometimes[*string] `json:"unit_price"`
+	PackPrice validation.Sometimes[*string] `json:"pack_price"`
 }
 
 func Index(r *web.Request) *web.Response {
@@ -31,7 +35,7 @@ func Index(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	products, err := admin.Scoped[models.Product](access).OrderBy("name").OrderBy("id").SimplePaginate(r, r.Page(30))
+	search, products, err := products.Page(r, access, admin.Scoped[models.Product](access))
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -52,7 +56,7 @@ func Index(r *web.Request) *web.Response {
 		photos[productID] = *url
 	}
 	return inertia.Render("Admin/Prices", inertia.Props{
-		"workspace": workspace, "list": list, "products": products, "prices": prices, "photos": photos,
+		"workspace": workspace, "list": list, "products": products, "prices": prices, "photos": photos, "search": search,
 	})
 }
 
@@ -75,11 +79,7 @@ func Update(r *web.Request) *web.Response {
 		if err != nil {
 			return err
 		}
-		cents, err := form.cents()
-		if err != nil {
-			return err
-		}
-		if err := pricelists.New(workspace.ID).SetPrice(r, list.ID, tier.ID, cents); err != nil {
+		if err := form.store(r, pricelists.New(workspace.ID), list.ID, tier.ID); err != nil {
 			if errors.Is(err, pricelists.ErrListNotFound) || errors.Is(err, pricelists.ErrTierNotFound) {
 				return auth.DenyAsNotFound()
 			}
@@ -93,19 +93,28 @@ func Update(r *web.Request) *web.Response {
 	return web.Back().With("status", "Precio guardado.")
 }
 
-func (f priceForm) cents() (*int64, error) {
-	if typed, present := f.UnitPrice.Get(); present {
-		if typed == nil {
-			return nil, nil
-		}
-		parsed, hasPrice, err := pricelists.ParsePrice(*typed)
-		if err != nil {
-			return nil, httperr.Invalid("unit_price", "Ingresá un precio válido, por ejemplo 1.234,56.")
-		}
-		if !hasPrice {
-			return nil, nil
-		}
-		return &parsed, nil
+// store saves whichever price was sent: per unit, or the closed one of a pack.
+// An empty one clears the price.
+func (f priceForm) store(ctx context.Context, lists pricelists.Service, listID, tierID int64) error {
+	field, typed := "pack_price", f.PackPrice
+	if _, sent := typed.Get(); !sent {
+		field, typed = "unit_price", f.UnitPrice
 	}
-	return nil, httperr.Invalid("unit_price", "Ingresá un precio o dejá el campo vacío para quitarlo.")
+	text, sent := typed.Get()
+	if !sent {
+		return httperr.Invalid("unit_price", "Ingresá un precio o dejá el campo vacío para quitarlo.")
+	}
+	if text == nil {
+		return lists.SetPrice(ctx, listID, tierID, nil)
+	}
+	cents, present, err := pricelists.ParsePrice(*text)
+	switch {
+	case err != nil:
+		return httperr.Invalid(field, "Ingresá un precio válido, por ejemplo 1.234,56.")
+	case !present:
+		return lists.SetPrice(ctx, listID, tierID, nil)
+	case field == "pack_price":
+		return lists.SetPackPrice(ctx, listID, tierID, cents)
+	}
+	return lists.SetPrice(ctx, listID, tierID, &cents)
 }

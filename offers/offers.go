@@ -52,13 +52,15 @@ func ForPriceList(priceList models.PriceList) Offer {
 
 // Tier is one packaging tier as buyers see it. UnitPriceCents is the
 // per-unit price in minor units, as a string; it is nil when the price
-// list hides prices.
+// list hides prices. PackPriceCents is the closed price of a whole pack,
+// absent when a pack simply costs its units.
 type Tier struct {
 	ID             int64   `json:"id"`
 	Label          string  `json:"label"`
 	UnitsPerPack   int64   `json:"units_per_pack"`
 	MinPacks       int64   `json:"min_packs"`
 	UnitPriceCents *string `json:"unit_price_cents"`
+	PackPriceCents *string `json:"pack_price_cents,omitzero"`
 	Hidden         bool    `json:"hidden"`
 }
 
@@ -130,12 +132,16 @@ func (o Offer) Products(ctx context.Context) ([]Product, error) {
 			MinPacks: tier.MinPacks, Hidden: !o.priceList.ShowPrices,
 		}
 		if o.priceList.ShowPrices {
-			cents, priced := prices[tier.ID]
-			if !priced || cents < 0 {
+			price, priced := prices[tier.ID]
+			if !priced || price.unit < 0 {
 				continue
 			}
-			centsText := strconv.FormatInt(cents, 10)
-			row.UnitPriceCents = &centsText
+			unitText := strconv.FormatInt(price.unit, 10)
+			row.UnitPriceCents = &unitText
+			if price.pack.Valid {
+				packText := strconv.FormatInt(price.pack.Int64, 10)
+				row.PackPriceCents = &packText
+			}
 		}
 		out[pos].Tiers = append(out[pos].Tiers, row)
 	}
@@ -274,6 +280,13 @@ type tierRow struct {
 	MinPacks     int64
 }
 
+// tierPrice is a tier's stored price: per unit, and for the whole pack when
+// that price is closed.
+type tierPrice struct {
+	unit int64
+	pack sql.NullInt64
+}
+
 // tierRows loads the offered products' tiers in tier order and, for a
 // shown list, their prices keyed by tier id (nil for a hidden list),
 // always in ONE joined statement so tiers and prices come from a
@@ -281,7 +294,7 @@ type tierRow struct {
 // active product is offered, so the scan needs no product list — and
 // Products drops tiers of products it does not offer. A curated link
 // binds its few product ids instead.
-func (o Offer) tierRows(ctx context.Context, products []productRow) ([]tierRow, map[int64]int64, error) {
+func (o Offer) tierRows(ctx context.Context, products []productRow) ([]tierRow, map[int64]tierPrice, error) {
 	if o.link.Scope != models.ScopeFull {
 		return o.pickedTierRows(ctx, products)
 	}
@@ -289,7 +302,7 @@ func (o Offer) tierRows(ctx context.Context, products []productRow) ([]tierRow, 
 		return o.scanPricedTiers(ctx, `
 			select packaging_tiers.id, packaging_tiers.product_id, packaging_tiers.label,
 				packaging_tiers.units_per_pack, packaging_tiers.min_packs,
-				null as unit_price_cents
+				null as unit_price_cents, null as pack_price_cents
 			from packaging_tiers
 			where packaging_tiers.workspace_id = ?
 			order by packaging_tiers.product_id asc, packaging_tiers.sort_order asc, packaging_tiers.id asc`, o.link.WorkspaceID)
@@ -297,7 +310,7 @@ func (o Offer) tierRows(ctx context.Context, products []productRow) ([]tierRow, 
 	return o.scanPricedTiers(ctx, `
 		select packaging_tiers.id, packaging_tiers.product_id, packaging_tiers.label,
 			packaging_tiers.units_per_pack, packaging_tiers.min_packs,
-			price_list_items.unit_price_cents
+			price_list_items.unit_price_cents, price_list_items.pack_price_cents
 		from packaging_tiers
 		left join price_list_items
 			on price_list_items.packaging_tier_id = packaging_tiers.id
@@ -311,27 +324,27 @@ func (o Offer) tierRows(ctx context.Context, products []productRow) ([]tierRow, 
 // scanPricedTiers loads tiers in the order the given query returns
 // them, with each tier's price from the same statement (a NULL price
 // for hidden lists, whose queries skip the price join entirely).
-func (o Offer) scanPricedTiers(ctx context.Context, query string, args ...any) ([]tierRow, map[int64]int64, error) {
+func (o Offer) scanPricedTiers(ctx context.Context, query string, args ...any) ([]tierRow, map[int64]tierPrice, error) {
 	rows, err := pageQuery(ctx, query, args...)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer rows.Close()
 	tiers := []tierRow{}
-	var prices map[int64]int64
+	var prices map[int64]tierPrice
 	if o.priceList.ShowPrices {
-		prices = map[int64]int64{}
+		prices = map[int64]tierPrice{}
 	}
 	var id, productID, units, min int64
 	var label string
-	var cents sql.NullInt64
+	var cents, packCents sql.NullInt64
 	for rows.Next() {
-		if err := rows.Scan(&id, &productID, &label, &units, &min, &cents); err != nil {
+		if err := rows.Scan(&id, &productID, &label, &units, &min, &cents, &packCents); err != nil {
 			return nil, nil, err
 		}
 		tiers = append(tiers, tierRow{ID: id, ProductID: productID, Label: label, UnitsPerPack: units, MinPacks: min})
 		if prices != nil && cents.Valid {
-			prices[id] = cents.Int64
+			prices[id] = tierPrice{unit: cents.Int64, pack: packCents}
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -343,14 +356,14 @@ func (o Offer) scanPricedTiers(ctx context.Context, query string, args ...any) (
 // pickedTierRows is tierRows for a curated link: the picked products'
 // tiers in one list-bound joined query (no price join for a hidden
 // list).
-func (o Offer) pickedTierRows(ctx context.Context, products []productRow) ([]tierRow, map[int64]int64, error) {
+func (o Offer) pickedTierRows(ctx context.Context, products []productRow) ([]tierRow, map[int64]tierPrice, error) {
 	placeholders := make([]string, len(products))
 	args := []any{}
-	priceColumn := "null as unit_price_cents"
+	priceColumns := "null as unit_price_cents, null as pack_price_cents"
 	join := ""
 	if o.priceList.ShowPrices {
 		args = append(args, o.priceList.WorkspaceID, o.priceList.ID)
-		priceColumn = "price_list_items.unit_price_cents"
+		priceColumns = "price_list_items.unit_price_cents, price_list_items.pack_price_cents"
 		join = `
 		left join price_list_items
 			on price_list_items.packaging_tier_id = packaging_tiers.id
@@ -365,7 +378,7 @@ func (o Offer) pickedTierRows(ctx context.Context, products []productRow) ([]tie
 	query := `
 		select packaging_tiers.id, packaging_tiers.product_id, packaging_tiers.label,
 			packaging_tiers.units_per_pack, packaging_tiers.min_packs,
-			` + priceColumn + `
+			` + priceColumns + `
 		from packaging_tiers` + join + `
 		where packaging_tiers.workspace_id = ?
 			and packaging_tiers.product_id in (` + strings.Join(placeholders, ", ") + `)

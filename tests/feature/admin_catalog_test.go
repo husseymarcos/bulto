@@ -98,7 +98,7 @@ func TestAdminManagesCategoriesAndProductPackaging(t *testing.T) {
 	client.Get(productURL + "/edit").AssertNotFound()
 }
 
-func TestAdminCategoryIndexCountsProductsPerCategory(t *testing.T) {
+func TestAdminCategoryIndexShowsCountsAndCovers(t *testing.T) {
 	client, workspace, base := adminCatalog(t)
 	ctx := client.Context()
 	makeCategory := func(name, slug string) models.Category {
@@ -109,7 +109,7 @@ func TestAdminCategoryIndexCountsProductsPerCategory(t *testing.T) {
 		}
 		return category
 	}
-	makeProduct := func(sku string, categoryID *int64) {
+	makeProduct := func(sku string, categoryID *int64) models.Product {
 		t.Helper()
 		product := models.Product{
 			WorkspaceID: workspace.ID, CategoryID: categoryID, SKU: sku, Name: sku,
@@ -118,13 +118,22 @@ func TestAdminCategoryIndexCountsProductsPerCategory(t *testing.T) {
 		if err := model.Create(ctx, &product); err != nil {
 			t.Fatal(err)
 		}
+		return product
+	}
+	addPhoto := func(product models.Product, path string) {
+		t.Helper()
+		image := models.ProductImage{WorkspaceID: product.WorkspaceID, ProductID: product.ID, StoragePath: path}
+		if err := model.Create(ctx, &image); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	almacen := makeCategory("Almacén", "almacen")
 	bebidas := makeCategory("Bebidas", "bebidas")
 	makeCategory("Vacía", "vacia")
 	makeProduct("ALM-1", &almacen.ID)
-	makeProduct("ALM-2", &almacen.ID)
+	addPhoto(makeProduct("ALM-2", &almacen.ID), "products/alm-2.jpg")
+	addPhoto(makeProduct("ALM-3", &almacen.ID), "products/alm-3.jpg")
 	makeProduct("BEB-1", &bebidas.ID)
 	makeProduct("SIN-CAT", nil)
 
@@ -142,9 +151,11 @@ func TestAdminCategoryIndexCountsProductsPerCategory(t *testing.T) {
 	}
 
 	client.Get(base+"/categories").AssertInertia("Admin/Categories").
-		AssertProp("categories.0.name", "Almacén").AssertProp("categories.0.products_count", 2).
+		AssertProp("categories.0.name", "Almacén").AssertProp("categories.0.products_count", 3).
 		AssertProp("categories.1.name", "Bebidas").AssertProp("categories.1.products_count", 1).
 		AssertProp("categories.2.name", "Vacía").AssertProp("categories.2.products_count", 0).
+		AssertProp("categories.0.cover_url", "http://example.com/storage/products/alm-2.jpg").
+		AssertProp("categories.1.cover_url", nil).AssertProp("categories.2.cover_url", nil).
 		AssertPropMissing("categories.3")
 }
 

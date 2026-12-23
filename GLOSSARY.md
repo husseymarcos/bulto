@@ -8,7 +8,7 @@ Domain terms used in Bulto's code, and what the UI (Spanish) calls them. Module 
 - **Member**: a person in a workspace (`WorkspaceMember`), with the role *admin* or *rep* (`members`). The UI calls a rep a *vendedor*. A workspace always keeps one active admin, and a member with links or quotes can be deactivated but not removed.
 - **Company profile**: a workspace's name, order WhatsApp and currency (`companyprofile`). Set in the setup wizard and edited on the page the UI calls *Empresa*. Its slug never changes, so referral links keep working.
 - **Workspace setup**: taking a new workspace to its first shareable catalog: a default price list, products, and a link buyers can open (`setup`). The wizard under `/bienvenida` walks an admin through it.
-- **Logo**: the image a workspace shows its buyers, in the catalog header and in link previews (`companylogo`). Admins set it on the page the UI calls *Marca*. Free for every workspace.
+- **Logo**: the image a workspace shows its buyers, in the catalog header and in link previews (`companylogo`). Admins set it on the page the UI calls *Empresa*. Free for every workspace.
 - **Product**: an item in the workspace catalog. It has a SKU, a category, stock, and photos (`productimages`).
 - **Tier**: a way a product is sold (`PackagingTier`): a label, units per pack, and a minimum number of packs. The UI calls it *presentación*. Within a product, a label matches the first tier by `(sort_order, id)`.
 - **Price list**: a named set of unit prices per tier, in one currency (`pricelists`). A workspace has exactly one default list. A list's currency is locked once it holds prices, and a list cannot be deleted while a share link uses it. One cap, `pricelists.MaxUnitPriceCents`, applies wherever a price is stored.

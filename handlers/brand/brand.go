@@ -1,11 +1,10 @@
-// Package brand serves the page where an admin sets how the company looks
-// to its buyers.
+// Package brand saves and removes the logo a company shows its buyers. The
+// form lives on the company page.
 package brand
 
 import (
 	"errors"
 
-	"go.laravel.com/inertia"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -23,16 +22,13 @@ func (f *brandForm) Rules() validation.Rules {
 	return validation.For(f, rule.Field(&f.Logo, rule.Required, rule.Image, rule.Max(10240)))
 }
 
+// Edit sends links to the old logo page to the company page.
 func Edit(r *web.Request) *web.Response {
 	access, err := admin.ResolveAdmin(r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	logo, err := companylogo.For(r, access.Workspace)
-	if err != nil {
-		return web.Fail(err)
-	}
-	return inertia.Render("Admin/Brand", inertia.Props{"workspace": access.Workspace, "logo": logo})
+	return web.RedirectRoute("admin.company.edit", "workspace", access.Workspace.ID)
 }
 
 func Update(r *web.Request) *web.Response {
@@ -57,7 +53,7 @@ func Update(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	return web.RedirectRoute("admin.brand.edit", "workspace", access.Workspace.ID).
+	return web.RedirectRoute("admin.company.edit", "workspace", access.Workspace.ID).
 		With("status", "Logo guardado. Tus compradores ya lo ven.")
 }
 
@@ -72,5 +68,5 @@ func Destroy(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	return web.RedirectRoute("admin.brand.edit", "workspace", access.Workspace.ID).With("status", "Logo eliminado.")
+	return web.RedirectRoute("admin.company.edit", "workspace", access.Workspace.ID).With("status", "Logo eliminado.")
 }

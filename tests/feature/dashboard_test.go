@@ -2,10 +2,12 @@ package feature_test
 
 import (
 	"fmt"
+	"net/url"
 	"testing"
 	"time"
 
 	"go.laravel.com/model"
+	"go.laravel.com/webtest"
 
 	"app/database/factories"
 	"app/intent"
@@ -182,4 +184,22 @@ func TestWorkspaceSwitcherShowsOnlyForMembersOfSeveralWorkspaces(t *testing.T) {
 		m.UserID = s.admin.User.ID
 	})
 	s.client.ActingAs(s.admin.User).Get(s.base).AssertOK().AssertProp("many_workspaces", true)
+}
+
+func TestCompanyListShowsEachCompanyWithItsLogoAndRole(t *testing.T) {
+	s := newLinksSetup(t)
+	admin := s.client.ActingAs(s.admin.User)
+	admin.Upload(s.base+"/brand", url.Values{"_method": {"PUT"}}, webtest.FakeImage("logo", "logo.png", 800, 200))
+	other := s.client.Create(factories.WorkspaceMember, func(m *models.WorkspaceMember) {
+		m.UserID = s.admin.User.ID
+		m.Role = models.RoleRep
+	})
+
+	admin.Get("/admin").AssertOK().AssertInertia("Admin/Workspaces").
+		AssertProp("companies.0.name", s.workspace.Name).
+		AssertProp("companies.0.role", "admin").
+		AssertProp("companies.0.logo.width", int64(512)).
+		AssertProp("companies.1.id", other.WorkspaceID).
+		AssertProp("companies.1.role", "rep").
+		AssertProp("companies.1.logo", nil)
 }

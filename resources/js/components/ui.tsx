@@ -5,6 +5,7 @@ import {
     isValidElement,
     useEffect,
     useId,
+    useLayoutEffect,
     useRef,
     useState,
     type ChangeEvent,
@@ -16,6 +17,7 @@ import {
     type SelectHTMLAttributes,
     type TextareaHTMLAttributes,
 } from 'react';
+import { createPortal } from 'react-dom';
 
 // Bulto's UI primitives: near-monochrome glossy surfaces (.gloss* in app.css), Geist type,
 // one emerald accent kept for what needs attention, red only for destructive actions.
@@ -253,6 +255,8 @@ function optionText(node: ReactNode): string {
     return '';
 }
 
+const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
 function fold(text: string) {
     return text.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('es-AR');
 }
@@ -291,6 +295,13 @@ export function Select({
 
     const [open, setOpen] = useState(false);
     const [active, setActive] = useState(-1);
+    const [placed, setPlaced] = useState<{
+        top: number;
+        left: number;
+        minWidth: number;
+        maxWidth: number;
+        maxHeight: number;
+    } | null>(null);
     const root = useRef<HTMLSpanElement>(null);
     const list = useRef<HTMLDivElement>(null);
     const typeahead = useRef({ buffer: '', timer: undefined as ReturnType<typeof setTimeout> | undefined });
@@ -346,20 +357,67 @@ export function Select({
         }
     }
 
+    useIsoLayoutEffect(() => {
+        if (!open) {
+            setPlaced(null);
+            return;
+        }
+        const position = () => {
+            const trigger = root.current;
+            const menu = list.current;
+            if (!trigger || !menu) return;
+            const rect = trigger.getBoundingClientRect();
+            const vw = window.innerWidth;
+            const vh = window.innerHeight;
+            if (rect.bottom < 0 || rect.top > vh) {
+                setOpen(false);
+                return;
+            }
+            const gap = 6;
+            const margin = 8;
+            const maxMenuHeight = 256;
+            const spaceBelow = vh - rect.bottom - gap - margin;
+            const spaceAbove = rect.top - gap - margin;
+            const naturalHeight = menu.scrollHeight;
+            const openUp = spaceBelow < Math.min(naturalHeight, maxMenuHeight) && spaceAbove > spaceBelow;
+            const maxHeight = Math.max(Math.min(maxMenuHeight, openUp ? spaceAbove : spaceBelow), 0);
+            const height = Math.min(naturalHeight, maxHeight);
+            const top = Math.max(margin, openUp ? rect.top - gap - height : rect.bottom + gap);
+            const maxWidth = Math.max(vw - margin * 2, 0);
+            const minWidth = Math.min(rect.width, maxWidth);
+            const menuWidth = Math.min(Math.max(menu.offsetWidth, minWidth), maxWidth);
+            const left = Math.min(Math.max(rect.left, margin), Math.max(margin, vw - margin - menuWidth));
+            setPlaced({ top, left, minWidth, maxWidth, maxHeight });
+        };
+
+        position();
+        const onScroll = (event: Event) => {
+            if (list.current && (event.target === list.current || list.current.contains(event.target as Node))) return;
+            position();
+        };
+        window.addEventListener('scroll', onScroll, true);
+        window.addEventListener('resize', position);
+        return () => {
+            window.removeEventListener('scroll', onScroll, true);
+            window.removeEventListener('resize', position);
+        };
+    }, [open, options.length]);
+
     useEffect(() => {
-        if (!open) return;
+        if (!open || !placed) return;
         const element = list.current;
         const row = element?.children[active] as HTMLElement | undefined;
         if (!element || !row) return;
         if (row.offsetTop < element.scrollTop) element.scrollTop = row.offsetTop;
         else if (row.offsetTop + row.offsetHeight > element.scrollTop + element.clientHeight)
             element.scrollTop = row.offsetTop + row.offsetHeight - element.clientHeight;
-    }, [open, active]);
+    }, [open, placed, active]);
 
     useEffect(() => {
         if (!open) return;
         const onPointerDown = (event: PointerEvent) => {
-            if (root.current && !root.current.contains(event.target as Node)) setOpen(false);
+            const target = event.target as Node;
+            if (!root.current?.contains(target) && !list.current?.contains(target)) setOpen(false);
         };
         document.addEventListener('pointerdown', onPointerDown);
         return () => document.removeEventListener('pointerdown', onPointerDown);
@@ -452,44 +510,61 @@ export function Select({
                     aria-hidden
                 />
             </button>
-            {open && options.length > 0 && (
-                <div
-                    ref={list}
-                    id={listboxId}
-                    role="listbox"
-                    className="gloss-raised absolute top-full left-0 z-50 mt-1.5 max-h-64 min-w-full overflow-y-auto rounded-lg bg-neutral-900 p-1 text-sm"
-                >
-                    {options.map((option, index) => {
-                        const selected = index === selectedIndex;
-                        return (
-                            <div
-                                key={`${option.value}-${index}`}
-                                id={optionId(index)}
-                                role="option"
-                                aria-selected={selected}
-                                aria-disabled={option.disabled || undefined}
-                                onMouseEnter={() => {
-                                    if (!option.disabled) setActive(index);
-                                }}
-                                onMouseDown={(event) => {
-                                    event.preventDefault();
-                                    if (option.disabled) return;
-                                    choose(option.value);
-                                    setOpen(false);
-                                }}
-                                className={`flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 ${
-                                    option.disabled ? 'cursor-default text-neutral-600' : 'text-neutral-100'
-                                } ${index === active && !option.disabled ? 'bg-white/10' : ''}`}
-                            >
-                                <span className="w-4 shrink-0">
-                                    {selected && <Check className="size-4 text-emerald-400" aria-hidden />}
-                                </span>
-                                <span className="min-w-0 truncate">{option.label}</span>
-                            </div>
-                        );
-                    })}
-                </div>
-            )}
+            {open &&
+                options.length > 0 &&
+                typeof document !== 'undefined' &&
+                createPortal(
+                    <div
+                        ref={list}
+                        id={listboxId}
+                        role="listbox"
+                        className={`gloss-raised fixed z-50 overflow-y-auto rounded-lg bg-neutral-900 p-1 text-sm ${
+                            placed ? '' : 'invisible'
+                        }`}
+                        style={
+                            placed
+                                ? {
+                                      top: placed.top,
+                                      left: placed.left,
+                                      minWidth: placed.minWidth,
+                                      maxWidth: placed.maxWidth,
+                                      maxHeight: placed.maxHeight,
+                                  }
+                                : { top: -9999, left: -9999 }
+                        }
+                    >
+                        {options.map((option, index) => {
+                            const selected = index === selectedIndex;
+                            return (
+                                <div
+                                    key={`${option.value}-${index}`}
+                                    id={optionId(index)}
+                                    role="option"
+                                    aria-selected={selected}
+                                    aria-disabled={option.disabled || undefined}
+                                    onMouseEnter={() => {
+                                        if (!option.disabled) setActive(index);
+                                    }}
+                                    onMouseDown={(event) => event.preventDefault()}
+                                    onClick={() => {
+                                        if (option.disabled) return;
+                                        choose(option.value);
+                                        setOpen(false);
+                                    }}
+                                    className={`flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 ${
+                                        option.disabled ? 'cursor-default text-neutral-600' : 'text-neutral-100'
+                                    } ${index === active && !option.disabled ? 'bg-white/10' : ''}`}
+                                >
+                                    <span className="w-4 shrink-0">
+                                        {selected && <Check className="size-4 text-emerald-400" aria-hidden />}
+                                    </span>
+                                    <span className="min-w-0 truncate">{option.label}</span>
+                                </div>
+                            );
+                        })}
+                    </div>,
+                    root.current?.closest('dialog') ?? document.body,
+                )}
         </span>
     );
 }

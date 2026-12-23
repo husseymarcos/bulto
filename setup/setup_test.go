@@ -15,7 +15,7 @@ import (
 	"app/tests"
 )
 
-func TestSavingAProductAlwaysLeavesALinkBuyersCanOpen(t *testing.T) {
+func TestSetupAlwaysSharesALinkBuyersCanOpen(t *testing.T) {
 	for name, closed := range map[string]db.Values{
 		"revoked": {"active": false},
 		"expired": {"expires_at": time.Now().Add(-time.Hour)},
@@ -52,15 +52,9 @@ func TestSavingAProductAlwaysLeavesALinkBuyersCanOpen(t *testing.T) {
 			if err := model.Update(ctx, &link, closed); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := wizard.Share(ctx); !errors.Is(err, setup.ErrNothingToShare) {
-				t.Fatalf("Share of a %s link: err = %v, want ErrNothingToShare", name, err)
-			}
-			if err := wizard.SaveProduct(ctx, typed); err != nil {
-				t.Fatal(err)
-			}
 			again, err := wizard.Share(ctx)
 			if err != nil || again.Token == first.Token {
-				t.Fatalf("Share after saving again = %+v, %v; want a new link", again, err)
+				t.Fatalf("Share of a %s link = %+v, %v; want a new link", name, again, err)
 			}
 			client.Get("/c/" + again.Token).AssertOK()
 		})

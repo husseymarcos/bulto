@@ -18,7 +18,11 @@ func Show(r *web.Request) *web.Response {
 	if err != nil {
 		return onboarding.Fail(err)
 	}
-	share, err := setup.For(access.Workspace, access.Member).Share(r)
+	var share setup.Share
+	err = access.Write(r, func(r *web.Request) error {
+		share, err = setup.For(access.Workspace, access.Member).Share(r)
+		return err
+	})
 	if errors.Is(err, setup.ErrNothingToShare) {
 		return web.RedirectRoute("onboarding.product")
 	}

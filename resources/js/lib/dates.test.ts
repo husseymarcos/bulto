@@ -7,7 +7,7 @@ const lateEvening = '2026-12-24T02:30:00Z';
 describe('business dates', () => {
     it('reads instants on the Argentine day', () => {
         expect(formatDate(lateEvening)).toBe('23/12/2026');
-        expect(formatDateTime(lateEvening)).toContain('23/12/2026');
+        expect(formatDateTime(lateEvening)).toBe('23/12/2026, 23:30');
         expect(today(Date.parse(lateEvening))).toBe('2026-12-23');
     });
 

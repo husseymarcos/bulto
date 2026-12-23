@@ -10,8 +10,18 @@ const local = (instant: string | number) => new Date(new Date(instant).getTime()
 
 const dayNumber = (instant: string | number) => Math.floor(local(instant).getTime() / DAY_MS);
 
-/** "24/12/2026, 02:30:00" */
-export const formatDateTime = (instant: string) => local(instant).toLocaleString('es-AR', { timeZone: 'UTC' });
+const dateTime = new Intl.DateTimeFormat('es-AR', {
+    day: 'numeric',
+    month: 'numeric',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    timeZone: 'UTC',
+});
+
+/** "23/12/2026, 23:30": some browsers print es-AR hours up to 12 with no a. m. or p. m. */
+export const formatDateTime = (instant: string) => dateTime.format(local(instant));
 
 /** "24/12/2026" */
 export const formatDate = (instant: string) => local(instant).toLocaleDateString('es-AR', { timeZone: 'UTC' });

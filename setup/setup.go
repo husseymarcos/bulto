@@ -24,8 +24,8 @@ import (
 	"app/sharelinks"
 )
 
-// ErrNothingToShare means setup still lacks a product or a link buyers can open.
-var ErrNothingToShare = errors.New("setup: no product or open link yet")
+// ErrNothingToShare means setup still lacks a product.
+var ErrNothingToShare = errors.New("setup: no product yet")
 
 // The wizard sells one product by the unit and, optionally, by the box and by
 // the bulk pack. The tier labels start with these names.
@@ -78,12 +78,17 @@ func (s Setup) Currency(ctx context.Context) (models.Currency, error) {
 // OpenCatalog makes sure there is a default price list and a link buyers can
 // open, and returns the list.
 func (s Setup) OpenCatalog(ctx context.Context) (models.PriceList, error) {
+	list, _, err := s.openCatalog(ctx)
+	return list, err
+}
+
+func (s Setup) openCatalog(ctx context.Context) (models.PriceList, models.CatalogLink, error) {
 	list, err := pricelists.New(s.workspace.ID).EnsureDefault(ctx, s.workspace.DefaultCurrency)
 	if err != nil {
-		return models.PriceList{}, err
+		return models.PriceList{}, models.CatalogLink{}, err
 	}
-	_, err = sharelinks.New(s.workspace.ID).EnsureDefault(ctx, s.member.ID, list.ID)
-	return list, err
+	link, err := sharelinks.New(s.workspace.ID).EnsureDefault(ctx, s.member.ID, list.ID)
+	return list, link, err
 }
 
 // TypedProduct returns the product typed in the wizard, or nil when there is
@@ -172,21 +177,19 @@ func (s Setup) SaveProduct(ctx context.Context, in Product) error {
 }
 
 // Share returns the link to send and the product to show with it, or
-// ErrNothingToShare while either is missing.
+// ErrNothingToShare while there is no product. It opens a new link when the
+// earlier one was revoked or expired, so this step never sends the admin back.
 func (s Setup) Share(ctx context.Context) (Share, error) {
-	link, found, err := sharelinks.New(s.workspace.ID).FirstAvailable(ctx)
-	if err != nil {
-		return Share{}, err
-	}
-	if !found {
-		return Share{}, ErrNothingToShare
-	}
 	product, err := s.firstProduct(ctx)
 	if err != nil {
 		return Share{}, err
 	}
 	if product.ID == 0 {
 		return Share{}, ErrNothingToShare
+	}
+	_, link, err := s.openCatalog(ctx)
+	if err != nil {
+		return Share{}, err
 	}
 	return Share{Token: link.Token, ProductName: product.Name}, nil
 }

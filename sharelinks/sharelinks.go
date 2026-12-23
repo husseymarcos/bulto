@@ -153,28 +153,19 @@ func (s Service) Picks(ctx context.Context, linkID int64) ([]int64, error) {
 	return ids, nil
 }
 
-// FirstAvailable returns the workspace's oldest link that buyers can open now.
-func (s Service) FirstAvailable(ctx context.Context) (link models.CatalogLink, found bool, err error) {
-	links, err := s.scoped().WhereEq("active", true).OrderBy("id").Get(ctx)
-	if err != nil {
-		return models.CatalogLink{}, false, err
-	}
-	now := time.Now()
-	for _, link := range links {
-		if link.AvailableAt(now) {
-			return link, true, nil
-		}
-	}
-	return models.CatalogLink{}, false, nil
-}
-
 // EnsureDefault returns the first link buyers can open, and opens the
 // workspace's general catalog link when there is none. The new link is a
 // full-catalog link on the given price list, created by memberID.
 func (s Service) EnsureDefault(ctx context.Context, memberID, priceListID int64) (models.CatalogLink, error) {
-	link, found, err := s.FirstAvailable(ctx)
-	if err != nil || found {
-		return link, err
+	links, err := s.scoped().WhereEq("active", true).OrderBy("id").Get(ctx)
+	if err != nil {
+		return models.CatalogLink{}, err
+	}
+	now := time.Now()
+	for _, link := range links {
+		if link.AvailableAt(now) {
+			return link, nil
+		}
 	}
 	return s.Create(ctx, Input{
 		Title: "Catálogo general", PriceListID: priceListID,

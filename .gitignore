@@ -13,3 +13,5 @@
 /.lh
 /test-results
 /playwright-report
+/.tear-failures
+

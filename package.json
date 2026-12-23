@@ -11,6 +11,8 @@
         "ssr": "node bootstrap/ssr/app.js",
         "types:check": "tsc --noEmit",
         "test": "vp test run resources/js",
+        "test:tear": "tear test tests/tear/cart.tear.ts --runs 200",
+        "test:tear:http": "tear test tests/tear/bulto-http.tear.ts --runs 10",
         "check": "vp check",
         "check:fix": "vp check --fix",
         "elyx:css": "node resources/js/elyx/build-css.mjs",
@@ -31,6 +33,7 @@
         "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001"
     },
     "devDependencies": {
+        "@anomaly/tear": "^0.4.0",
         "@playwright/test": "^1.66.1",
         "@types/node": "^22.13.5",
         "concurrently": "^10.0.6",

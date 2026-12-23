@@ -16,6 +16,7 @@ import {
 } from '../../components/Admin';
 import { ShareButtons } from '../../components/ShareButtons';
 import { Button, buttonClass, Select, StatusText, TextInput, type Tone } from '../../components/ui';
+import { formatDate, formatDateTime, fromDateTimeInput, toDateTimeInput } from '../../lib/dates';
 
 type PriceList = { id: number; name: string; currency: string; show_prices: boolean };
 type Product = { id: number; name: string; sku: string };
@@ -42,13 +43,6 @@ const statusTones: Record<ReturnType<typeof statusOf>, Tone> = {
     Vencido: 'danger',
     Revocado: 'muted',
 };
-
-function localInputValue(iso?: string | null) {
-    if (!iso) return '';
-    const date = new Date(iso);
-    const pad = (value: number) => String(value).padStart(2, '0');
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
 
 export default function Links({
     workspace,
@@ -100,7 +94,9 @@ export default function Links({
                                                     Alcance: {row.scope === 'full' ? 'Catálogo completo' : 'Selección'}
                                                 </small>
                                                 {row.client_label && <small>Cliente: {row.client_label}</small>}
-                                                {row.expires_at && <small>Vence: {row.expires_at}</small>}
+                                                {row.expires_at && (
+                                                    <small>Vence: {formatDateTime(row.expires_at)}</small>
+                                                )}
                                             </div>
                                             <ShareButtons token={row.token} title={row.title}>
                                                 <Link
@@ -192,7 +188,7 @@ function LinkForm({
     const moreSummary =
         [
             linkHasPin && 'Con PIN',
-            link?.expires_at && `Vence el ${new Date(link.expires_at).toLocaleDateString('es-AR')}`,
+            link?.expires_at && `Vence el ${formatDate(link.expires_at)}`,
             link && !link.active && 'Revocado',
         ]
             .filter(Boolean)
@@ -223,7 +219,7 @@ function LinkForm({
                 product_ids: scope === 'curated' ? selected : [],
                 pin: values.pin || null,
                 clear_pin: values.clear_pin === 'on',
-                expires_at: values.expires_at ? new Date(values.expires_at).toISOString() : null,
+                expires_at: fromDateTimeInput(values.expires_at),
                 active: values.active === 'on',
             })}
         >
@@ -339,7 +335,7 @@ function LinkForm({
                                     {...input}
                                     name="expires_at"
                                     type="datetime-local"
-                                    defaultValue={localInputValue(link?.expires_at)}
+                                    defaultValue={toDateTimeInput(link?.expires_at)}
                                 />
                             )}
                         </Field>

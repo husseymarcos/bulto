@@ -9,8 +9,7 @@ import (
 	"app/catalogimport"
 	"app/handlers/onboarding"
 	"app/models"
-	"app/pricelists"
-	"app/sharelinks"
+	"app/setup"
 )
 
 type importForm struct {
@@ -36,11 +35,7 @@ func Store(r *web.Request) *web.Response {
 	}
 	var list models.PriceList
 	err = access.Write(r, func(r *web.Request) error {
-		list, err = pricelists.New(access.Workspace.ID).EnsureDefault(r, access.Workspace.DefaultCurrency)
-		if err != nil {
-			return err
-		}
-		_, err = sharelinks.New(access.Workspace.ID).EnsureDefault(r, access.Member.ID, list.ID)
+		list, err = setup.For(access.Workspace, access.Member).OpenCatalog(r)
 		return err
 	})
 	if err != nil {

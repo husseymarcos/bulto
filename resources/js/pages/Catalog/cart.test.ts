@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildTierIndex, cents, deriveCart, openCart, packCents, saveCart } from './cart';
+import { bestPrice, buildTierIndex, cents, deriveCart, openCart, packCents, saveCart, savings } from './cart';
 
 type Tier = {
     id: number;
@@ -183,7 +183,7 @@ describe('cart lifecycle on a share link', () => {
         };
         return { items, storage: () => storage };
     }
-    const catalog = [product(1, [tier(10), tier(11)])];
+    const catalog = buildTierIndex([product(1, [tier(10), tier(11)])]);
 
     it('survives a reload that asks for the PIN', () => {
         const { items, storage } = tab({ 'bulto.cart.abc': '{"10":3}' });
@@ -205,6 +205,16 @@ describe('cart lifecycle on a share link', () => {
         expect(openCart(open, 'abc', catalog, storage)).toBe(open);
     });
 
+    it('drops lines the server would refuse, whether restored or already open', () => {
+        const changed = buildTierIndex([
+            product(1, [tier(10, { min_packs: 5 }), tier(11, { min_packs: 2 })]),
+            { ...product(2, [tier(20)]), stock_status: 'out_of_stock' },
+        ]);
+        const { storage } = tab({ 'bulto.cart.abc': '{"10":3,"11":2,"20":1}' });
+        expect(openCart(null, 'abc', changed, storage)).toEqual({ 11: 2 });
+        expect(openCart({ 10: 3, 11: 2, 20: 1 }, 'abc', changed, storage)).toEqual({ 11: 2 });
+    });
+
     it('drops tiers the link no longer offers and damaged entries', () => {
         expect(openCart(null, 'abc', catalog, tab({ 'bulto.cart.abc': '{"10":2,"99":4,"11":"x"}' }).storage)).toEqual({
             10: 2,
@@ -224,5 +234,22 @@ describe('cart lifecycle on a share link', () => {
         const { items, storage } = tab({ 'bulto.cart.abc': '{"10":3}' });
         saveCart({}, 'abc', storage);
         expect(items.size).toBe(0);
+    });
+});
+
+describe('prices a product shows', () => {
+    const shown = product(1, [
+        tier(1, { units_per_pack: 12, unit_price_cents: '900' }),
+        tier(2, { units_per_pack: 1, unit_price_cents: '1000' }),
+        tier(3, { units_per_pack: 48, unit_price_cents: '1', hidden: true }),
+    ]);
+
+    it('leads with the cheapest visible price', () => {
+        expect(bestPrice(shown)).toBe('900');
+        expect(bestPrice(product(2, [tier(4, { unit_price_cents: null })]))).toBeNull();
+    });
+
+    it('measures savings against the smallest presentation, whatever the order', () => {
+        expect(shown.tiers.map((t) => savings(shown, t))).toEqual([10, 0, 0]);
     });
 });

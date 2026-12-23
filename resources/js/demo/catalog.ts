@@ -54,12 +54,11 @@ const products = rows.map(([category, name, cents], i) => {
 });
 
 // The underscore keeps the slug from ever matching a real workspace's.
-const workspace = { id: 0, name: 'Distribuidora Andina', slug: '_demo' };
+const workspace = { name: 'Distribuidora Andina', slug: '_demo' };
 
 export const demoCatalog = {
     workspace,
     link: { token: 'demo', title: 'Catálogo de ejemplo', scope: 'full' },
-    price_list: { currency: 'ARS', show_prices: true },
     currency: 'ARS',
     show_prices: true,
     locked: false,

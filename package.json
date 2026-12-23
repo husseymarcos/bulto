@@ -10,6 +10,7 @@
         "build:ssr": "vp build && vp build --ssr",
         "ssr": "node bootstrap/ssr/app.js",
         "types:check": "tsc --noEmit",
+        "test": "vp test run resources/js",
         "check": "vp check",
         "check:fix": "vp check --fix",
         "elyx:css": "node resources/js/elyx/build-css.mjs",

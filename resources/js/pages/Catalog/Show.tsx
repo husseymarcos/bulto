@@ -16,7 +16,7 @@ import {
 import { Button, TextInput, Textarea } from '../../components/ui';
 import type { DemoOrder } from '../../demo/message';
 import { formatMoney } from '../../lib/money';
-import { cents, packCents, useBuyerCart } from './cart';
+import { bestPrice, inStock, packCents, priced, savings, useBuyerCart } from './cart';
 import {
     DEFAULT_GRID_GAP,
     DEFAULT_ROW_HEIGHT,
@@ -68,39 +68,6 @@ function track(token: string, eventType: string, extra?: { product_id?: number; 
         body: JSON.stringify({ event_type: eventType, ...extra }),
         keepalive: true,
     }).catch(() => undefined);
-}
-
-const priced = (tier: Tier) => !tier.hidden && tier.unit_price_cents !== null;
-
-function cheapest(product: Product): Tier | null {
-    let best: Tier | null = null;
-    let bestCents = 0n;
-    for (const tier of product.tiers) {
-        if (!priced(tier)) continue;
-        const tierCents = cents(tier.unit_price_cents);
-        if (best === null || tierCents < bestCents) {
-            best = tier;
-            bestCents = tierCents;
-        }
-    }
-    return best;
-}
-
-/** The product's smallest presentation, whatever its display order. */
-function smallestTier(product: Product): Tier | undefined {
-    let small: Tier | undefined;
-    for (const tier of product.tiers) {
-        if (!small || tier.units_per_pack < small.units_per_pack) small = tier;
-    }
-    return small;
-}
-
-/** Percent saved per unit against the product's smallest presentation. */
-function savings(base: Tier | undefined, tier: Tier): number {
-    if (!base || base === tier || !priced(base) || !priced(tier)) return 0;
-    const baseCents = cents(base.unit_price_cents);
-    if (baseCents <= 0n) return 0;
-    return Number(((baseCents - cents(tier.unit_price_cents)) * 100n) / baseCents);
 }
 
 const EMPTY_TIER_LABELS: string[] = [];
@@ -216,6 +183,14 @@ function NoteField({ error }: { error?: string }) {
     );
 }
 
+function DroppedNotice() {
+    return (
+        <p role="status" className="gloss mb-4 rounded-xl p-4 text-sm text-neutral-200">
+            Sacamos de tu pedido lo que se quedó sin stock o cambió de mínimo. Revisalo antes de enviarlo.
+        </p>
+    );
+}
+
 export default function Show({
     workspace,
     logo,
@@ -228,10 +203,9 @@ export default function Show({
     phone_required = false,
     onDemoOrder,
 }: {
-    workspace: { id: number; name: string; slug: string };
+    workspace: { name: string; slug: string };
     logo?: Logo | null;
     link: { token: string; title: string; scope: string };
-    price_list: { currency: string; show_prices: boolean };
     currency: string;
     show_prices: boolean;
     locked: boolean;
@@ -260,6 +234,7 @@ export default function Show({
         units: totalUnits,
         cents: cartCentsTotal,
         productPacks,
+        dropped,
         setPacks,
         clear: clearCart,
     } = useBuyerCart<Tier, Product>(link.token, locked ? null : all);
@@ -276,7 +251,7 @@ export default function Show({
             index.set(product.id, {
                 haystack: normalize(`${product.sku} ${product.name}`),
                 tierLabels: product.tiers.map((tier) => tier.label),
-                bestPrice: cheapest(product)?.unit_price_cents ?? null,
+                bestPrice: bestPrice(product),
             });
         }
         return index;
@@ -490,8 +465,6 @@ export default function Show({
         cartProductsRef.current = productPacks;
     }, [report, locked, productPacks]);
 
-    const selectedBase = selected ? smallestTier(selected) : undefined;
-
     return (
         <div className="min-h-dvh bg-neutral-950 pb-28 text-neutral-100" lang="es-AR">
             <header className="sticky top-0 z-20 border-b border-neutral-600/20 bg-neutral-950/85 backdrop-blur-xl">
@@ -618,6 +591,7 @@ export default function Show({
                                 </div>
                             </div>
                         )}
+                        {dropped && <DroppedNotice />}
                         {all.length === 0 ? (
                             <p className="py-16 text-center text-sm text-neutral-500">
                                 Este catálogo todavía no tiene productos disponibles.
@@ -699,7 +673,7 @@ export default function Show({
                             </div>
                             <ul className="grid gap-2">
                                 {selected.tiers.map((tier) => {
-                                    const off = savings(selectedBase, tier);
+                                    const off = savings(selected, tier);
                                     return (
                                         <li key={tier.id} className="gloss flex items-center gap-3 rounded-xl p-3">
                                             <div className="min-w-0 flex-1">
@@ -732,7 +706,7 @@ export default function Show({
                                                 packs={cart[tier.id] ?? 0}
                                                 min={tier.min_packs}
                                                 label={tier.label}
-                                                disabled={selected.stock_status === 'out_of_stock'}
+                                                disabled={!inStock(selected)}
                                                 onChange={(packs) => setPacks(tier, packs)}
                                             />
                                         </li>
@@ -778,6 +752,11 @@ export default function Show({
                         <h2 className="text-base font-semibold text-white">Tu pedido</h2>
                         <CloseButton onClick={closeCart} />
                     </div>
+                    {dropped && (
+                        <div className="px-5 pt-2">
+                            <DroppedNotice />
+                        </div>
+                    )}
                     {lines.length === 0 ? (
                         <p className="px-5 pt-6 pb-10 text-center text-sm text-neutral-500">
                             Todavía no agregaste productos.

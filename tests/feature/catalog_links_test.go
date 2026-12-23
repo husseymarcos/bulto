@@ -2,6 +2,8 @@ package feature_test
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -545,4 +547,20 @@ func TestPublicCatalogOGImageFallsBackToFirstProductWithPhoto(t *testing.T) {
 		AssertProp("products.0.thumb_url", nil).
 		AssertProp("products.1.id", second.ID).
 		AssertMeta("og:image", "http://example.com/storage/products/second.jpg")
+}
+
+func TestBuyersReceiveOnlyTheFieldsTheirPageShows(t *testing.T) {
+	s := newLinksSetup(t)
+	link := s.createLink(t, func(link *models.CatalogLink) { link.ClientLabel = new("Secreto") })
+
+	page := s.client.NewBrowser().Get("/c/" + link.Token).AssertOK().AssertInertia("Catalog/Show").
+		AssertPropMissing("price_list")
+	for prop, want := range map[string][]string{
+		"workspace": {"name", "slug"},
+		"link":      {"scope", "title", "token"},
+	} {
+		if got := slices.Sorted(maps.Keys(page.Prop[map[string]any](prop))); !slices.Equal(got, want) {
+			t.Errorf("buyers receive %s fields %v, want only %v", prop, got, want)
+		}
+	}
 }

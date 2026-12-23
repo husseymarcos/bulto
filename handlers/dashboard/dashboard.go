@@ -10,9 +10,9 @@ import (
 
 	"app/handlers/admin"
 	"app/intent"
-	"app/internal/phone"
 	"app/models"
 	"app/partnerinvite"
+	"app/quoteinbox"
 )
 
 // Show is a workspace's home: the last week against the one before, quoted
@@ -66,9 +66,8 @@ const shortcuts = 3
 // selling is what a rep acts on first: links to share and quotes nobody
 // has answered yet.
 type selling struct {
-	Links          []shareLink `json:"links"`
-	NewQuotes      []newQuote  `json:"new_quotes"`
-	NewQuotesTotal int         `json:"new_quotes_total"`
+	Links     []shareLink `json:"links"`
+	NewQuotes []newQuote  `json:"new_quotes"`
 }
 
 type shareLink struct {
@@ -85,7 +84,7 @@ type newQuote struct {
 	LinkTitle        string          `json:"link_title"`
 	Currency         models.Currency `json:"currency"`
 	TotalCents       int64           `json:"total_cents"`
-	PricesHidden     bool            `json:"prices_hidden"`
+	Priced           bool            `json:"priced"`
 	CreatedAt        time.Time       `json:"created_at"`
 }
 
@@ -93,10 +92,8 @@ func sellingFor(r *web.Request, access admin.Access, links []models.CatalogLink)
 	out := selling{Links: []shareLink{}, NewQuotes: []newQuote{}}
 
 	now := time.Now()
-	byID := make(map[int64]models.CatalogLink, len(links))
 	open := make([]models.CatalogLink, 0, len(links))
 	for _, link := range links {
-		byID[link.ID] = link
 		if link.AvailableAt(now) {
 			open = append(open, link)
 		}
@@ -110,25 +107,20 @@ func sellingFor(r *web.Request, access admin.Access, links []models.CatalogLink)
 		})
 	}
 
-	var err error
-	out.NewQuotesTotal, err = access.Quotes().WhereEq("status", models.QuoteNew).Count(r)
-	if err != nil {
-		return selling{}, err
-	}
-	quotes, err := access.Quotes().WhereEq("status", models.QuoteNew).
-		OrderByDesc("created_at").OrderByDesc("id").Limit(shortcuts).Get(r)
+	quotes, err := quoteinbox.For(access.Member).LatestUnanswered(r, shortcuts)
 	if err != nil {
 		return selling{}, err
 	}
 	for _, quote := range quotes {
-		link := byID[quote.CatalogLinkID]
-		_, whatsapp := phone.DisplayAndURL(quote.BuyerPhone)
-		out.NewQuotes = append(out.NewQuotes, newQuote{
-			ID: quote.ID, BuyerLabel: quote.BuyerLabel(link.ClientLabel), BuyerWhatsAppURL: whatsapp,
-			LinkTitle: link.Title, Currency: quote.Currency, TotalCents: quote.TotalCents,
-			PricesHidden: slices.ContainsFunc(quote.Items.V, func(item models.QuoteItem) bool { return item.PricesHidden }),
-			CreatedAt:    quote.CreatedAt,
-		})
+		row := newQuote{
+			ID: quote.ID, BuyerLabel: quote.BuyerLabel, BuyerWhatsAppURL: quote.BuyerWhatsAppURL,
+			Currency: quote.Currency, TotalCents: quote.TotalCents, Priced: quote.Priced,
+			CreatedAt: quote.CreatedAt,
+		}
+		if quote.CatalogLink != nil {
+			row.LinkTitle = quote.CatalogLink.Title
+		}
+		out.NewQuotes = append(out.NewQuotes, row)
 	}
 	return out, nil
 }

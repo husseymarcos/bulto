@@ -59,20 +59,16 @@ func Store(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	buyerPhone := ""
-	if strings.TrimSpace(form.BuyerPhone) != "" {
-		parsed, err := phone.Parse(form.BuyerPhone)
-		if err != nil {
-			return web.Fail(httperr.Invalid("buyer_phone", "Ingresá un teléfono de contacto válido."))
-		}
-		buyerPhone = parsed.Digits()
+	buyerPhone, _, err := phone.ParseOptional(form.BuyerPhone)
+	if err != nil {
+		return web.Fail(httperr.Invalid("buyer_phone", "Ingresá un teléfono de contacto válido."))
 	}
 	lines := make([]offers.Line, 0, len(form.Items))
 	for _, item := range form.Items {
 		lines = append(lines, offers.Line{TierID: item.TierID, Packs: item.Packs})
 	}
 	saved, err := visit.PlaceQuote(r, buyervisit.QuoteInput{
-		BuyerName: strings.TrimSpace(form.BuyerName), BuyerPhone: buyerPhone, BuyerNote: form.BuyerNote, Lines: lines,
+		BuyerName: strings.TrimSpace(form.BuyerName), BuyerPhone: buyerPhone.Digits(), BuyerNote: form.BuyerNote, Lines: lines,
 	})
 	if errors.Is(err, buyervisit.ErrPhoneRequired) {
 		return web.Fail(httperr.Invalid("buyer_phone", "Dejá un teléfono para que tu vendedor pueda contactarte."))

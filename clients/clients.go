@@ -65,13 +65,14 @@ func List(ctx context.Context, workspaceID int64) ([]Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	labels := make(map[int64]string, len(links))
+	labels := make(map[int64]*string, len(links))
 	for _, link := range links {
-		labels[link.ID] = strings.TrimSpace(*link.ClientLabel)
+		labels[link.ID] = link.ClientLabel
 	}
 	groups, err := db.Table("quote_requests").
 		Select("catalog_link_id", "buyer_name", "buyer_phone", "currency").
 		SelectRaw("count(*) as orders").
+		// Unpriced as [models.QuotePriced] defines it.
 		SelectRaw("sum(case when total_cents = 0 then 1 else 0 end) as unpriced").
 		SelectRaw("sum(total_cents) as total_cents").
 		SelectRaw("max(created_at) as last_order_at").
@@ -86,7 +87,7 @@ func List(ctx context.Context, workspaceID int64) ([]Client, error) {
 	out := []Client{}
 	index := map[string]int{}
 	for _, group := range groups {
-		name := cmp.Or(strings.TrimSpace(group.BuyerName), labels[group.CatalogLinkID])
+		name := models.BuyerName(group.BuyerName, labels[group.CatalogLinkID])
 		key := identity(group.BuyerPhone, name)
 		if key == "" {
 			continue

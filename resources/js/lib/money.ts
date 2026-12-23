@@ -8,7 +8,7 @@ function groupThousands(whole: bigint): string {
     return whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 }
 
-function symbol(currency: string): string {
+export function currencySymbol(currency: string): string {
     return currency === 'USD' ? 'US$' : '$';
 }
 
@@ -18,7 +18,7 @@ export function formatMoney(cents: MoneyCents | null | undefined, currency: stri
     const negative = value < 0n;
     const abs = negative ? -value : value;
     const fraction = (abs % 100n).toString().padStart(2, '0');
-    return `${negative ? '-' : ''}${symbol(currency)} ${groupThousands(abs / 100n)},${fraction}`;
+    return `${negative ? '-' : ''}${currencySymbol(currency)} ${groupThousands(abs / 100n)},${fraction}`;
 }
 
 /** Whole major units only, truncated: "$ 1.234". No float division, no string surgery at call sites. */
@@ -27,7 +27,7 @@ export function formatMoneyWhole(cents: MoneyCents | null | undefined, currency:
     const value = toCents(cents);
     const negative = value < 0n;
     const abs = negative ? -value : value;
-    return `${negative ? '-' : ''}${symbol(currency)} ${groupThousands(abs / 100n)}`;
+    return `${negative ? '-' : ''}${currencySymbol(currency)} ${groupThousands(abs / 100n)}`;
 }
 
 /**
@@ -57,7 +57,7 @@ export function formatCompactMoney(cents: MoneyCents | null | undefined, currenc
     const value = toCents(cents);
     const negative = value < 0n;
     const abs = negative ? -value : value;
-    const prefix = `${negative ? '-' : ''}${symbol(currency)}`;
+    const prefix = `${negative ? '-' : ''}${currencySymbol(currency)}`;
     if (abs >= 100_000_000n) {
         const tenths = (abs + 5_000_000n) / 10_000_000n;
         const whole = tenths / 10n;

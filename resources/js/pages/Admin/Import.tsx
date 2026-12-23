@@ -3,6 +3,7 @@ import type { SubmitEvent } from 'react';
 import { Upload } from 'lucide-react';
 import { AdminShell, EmptyState, Field, adminUrl, type Page, type Workspace } from '../../components/Admin';
 import { Button, Select } from '../../components/ui';
+import { formatDateTime } from '../../lib/dates';
 
 type PriceList = { id: number; name: string; currency: string };
 type RowError = { row: number; sku?: string; message: string };
@@ -100,7 +101,7 @@ export default function Import({
                                         <strong>{imp.filename}</strong>{' '}
                                         <span className="admin-muted">
                                             → {listName(imp.price_list_id)} · {imp.status} ·{' '}
-                                            {new Date(imp.created_at).toLocaleString('es-AR')}
+                                            {formatDateTime(imp.created_at)}
                                         </span>
                                         <div className="admin-muted">
                                             Filas: {imp.imported_rows} importadas, {imp.failed_rows} rechazadas de{' '}

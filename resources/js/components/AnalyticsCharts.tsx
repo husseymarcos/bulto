@@ -1,4 +1,5 @@
 import { useState, type PointerEvent } from 'react';
+import { formatDay, formatLongDay } from '../lib/dates';
 import { Tooltip } from './Tooltip';
 
 // Charts for Admin/Analytics, drawn as plain SVG/divs so the page gains
@@ -14,18 +15,6 @@ export type DailyPoint = {
     searches: number;
     quotes: number;
 };
-
-const dayFormat = new Intl.DateTimeFormat('es-AR', { day: 'numeric', month: 'short', timeZone: 'UTC' });
-const longDayFormat = new Intl.DateTimeFormat('es-AR', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-    timeZone: 'UTC',
-});
-
-function fmtDay(date: string, format = dayFormat) {
-    return format.format(new Date(`${date}T00:00:00Z`));
-}
 
 // Round a raw tick size up to 1, 2, or 5 times a power of ten, so the
 // axis fits daily counts from single digits to hundreds.
@@ -142,7 +131,7 @@ export function TrendChart({ series }: { series: DailyPoint[] }) {
                                 r="10"
                                 tabIndex={0}
                                 className="analytics-chart-point"
-                                aria-label={`${fmtDay(point.date, longDayFormat)}: ${trendSeries
+                                aria-label={`${formatLongDay(point.date)}: ${trendSeries
                                     .map((s) => `${point[s.key]} ${s.label.toLowerCase()}`)
                                     .join(', ')}`}
                                 onFocus={() => setActive(i)}
@@ -174,7 +163,7 @@ export function TrendChart({ series }: { series: DailyPoint[] }) {
                                     : { left: `${(x(active) / width) * 100}%`, marginLeft: 12 }
                             }
                         >
-                            <p className="text-neutral-400 capitalize">{fmtDay(shown.date, longDayFormat)}</p>
+                            <p className="text-neutral-400 capitalize">{formatLongDay(shown.date)}</p>
                             {trendSeries.map((s) => (
                                 <p
                                     key={s.key}
@@ -203,7 +192,7 @@ export function TrendChart({ series }: { series: DailyPoint[] }) {
                             } ${i === active ? 'rounded-full bg-white px-2 py-0.5 font-medium text-neutral-900' : ''}`}
                             style={{ left: `${(x(i) / width) * 100}%` }}
                         >
-                            {fmtDay(point.date)}
+                            {formatDay(point.date)}
                         </span>
                     ) : null,
                 )}

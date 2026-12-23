@@ -58,4 +58,5 @@ jobs:
             - run: npm ci
             - run: npm run types:check
             - run: npm run check
+            - run: npm test
             - run: npm run build

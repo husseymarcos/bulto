@@ -153,17 +153,28 @@ func (s Service) Picks(ctx context.Context, linkID int64) ([]int64, error) {
 	return ids, nil
 }
 
-// EnsureDefault opens the workspace's general catalog link when it has
-// none yet (the onboarding wizard's first product step) and returns the
-// existing first link otherwise. The link is a full-catalog link on the
-// given price list, created by memberID.
-func (s Service) EnsureDefault(ctx context.Context, memberID, priceListID int64) (models.CatalogLink, error) {
-	link, err := s.scoped().OrderBy("id").First(ctx)
-	if err == nil {
-		return link, nil
+// FirstAvailable returns the workspace's oldest link that buyers can open now.
+func (s Service) FirstAvailable(ctx context.Context) (link models.CatalogLink, found bool, err error) {
+	links, err := s.scoped().WhereEq("active", true).OrderBy("id").Get(ctx)
+	if err != nil {
+		return models.CatalogLink{}, false, err
 	}
-	if !db.IsNotFound(err) {
-		return models.CatalogLink{}, err
+	now := time.Now()
+	for _, link := range links {
+		if link.AvailableAt(now) {
+			return link, true, nil
+		}
+	}
+	return models.CatalogLink{}, false, nil
+}
+
+// EnsureDefault returns the first link buyers can open, and opens the
+// workspace's general catalog link when there is none. The new link is a
+// full-catalog link on the given price list, created by memberID.
+func (s Service) EnsureDefault(ctx context.Context, memberID, priceListID int64) (models.CatalogLink, error) {
+	link, found, err := s.FirstAvailable(ctx)
+	if err != nil || found {
+		return link, err
 	}
 	return s.Create(ctx, Input{
 		Title: "Catálogo general", PriceListID: priceListID,

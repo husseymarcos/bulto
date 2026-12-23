@@ -46,7 +46,7 @@ func Index(r *web.Request) *web.Response {
 // resolved once per request. Every admin handler starts from Resolve and
 // gets both from it, so membership is looked up a single time and the
 // admin-versus-rep rule lives only here and in the models' visible-to
-// scopes (see Links and Quotes).
+// scopes (see Links).
 type Access struct {
 	Workspace models.Workspace
 	Member    models.WorkspaceMember
@@ -125,11 +125,6 @@ func (a Access) Links() *model.Builder[models.CatalogLink] {
 	return models.CatalogLinksVisibleTo(a.Member)(model.Query[models.CatalogLink]())
 }
 
-// Quotes is every quote request the member may see.
-func (a Access) Quotes() *model.Builder[models.QuoteRequest] {
-	return models.QuoteRequestsVisibleTo(a.Member)(model.Query[models.QuoteRequest]())
-}
-
 // LinkFromRoute loads the route link within the visible scope, answering
 // 404 for another rep's link.
 func (a Access) LinkFromRoute(r model.Request, param string) (models.CatalogLink, error) {
@@ -139,7 +134,7 @@ func (a Access) LinkFromRoute(r model.Request, param string) (models.CatalogLink
 // QuoteFromRoute loads the route quote within the visible scope, answering
 // 404 for another rep's quote.
 func (a Access) QuoteFromRoute(r model.Request, param string) (models.QuoteRequest, error) {
-	return a.Quotes().FromRoute(r, param)
+	return models.QuoteRequestsVisibleTo(a.Member)(model.Query[models.QuoteRequest]()).FromRoute(r, param)
 }
 
 // Write serializes changes that share workspace constraints, including

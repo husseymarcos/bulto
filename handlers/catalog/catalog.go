@@ -43,23 +43,14 @@ func Show(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	props := inertia.Props{
-		"workspace":   visit.Workspace,
-		"logo":        logo,
-		"link":        buyerLinkView(visit.Link),
-		"price_list":  visit.PriceList,
-		"locked":      page.Locked,
-		"currency":    string(visit.PriceList.Currency),
-		"show_prices": visit.PriceList.ShowPrices,
-	}
+	phoneRequired := false
 	if !page.Locked {
-		props["categories"] = page.CategoriesJSON
-		phoneRequired, err := visit.PhoneRequired(r)
+		phoneRequired, err = visit.PhoneRequired(r)
 		if err != nil {
 			return web.Fail(err)
 		}
-		props["phone_required"] = phoneRequired
 	}
+	props := buyerProps(visit, page, logo, phoneRequired)
 	mergeHead(r, visit.Link, visit.Workspace, logo, page.CoverImage, !page.Locked)
 	if page.Locked {
 		return visit.EnsureCookies(r, inertia.Render("Catalog/Show", props))
@@ -88,16 +79,35 @@ func Unlock(r *web.Request) *web.Response {
 	return visit.GrantUnlock(r, web.RedirectRoute("catalog.show", "token", visit.Link.Token))
 }
 
-// buyerLink is the only link shape buyers receive: the internal
-// client_label and PIN hash never leave the admin hub.
+type buyerWorkspace struct {
+	Name string `json:"name"`
+	Slug string `json:"slug"`
+}
+
 type buyerLink struct {
 	Token string           `json:"token"`
 	Title string           `json:"title"`
 	Scope models.LinkScope `json:"scope"`
 }
 
-func buyerLinkView(link models.CatalogLink) buyerLink {
-	return buyerLink{Token: link.Token, Title: link.Title, Scope: link.Scope}
+// buyerProps is everything a buyer's page receives, and buyers can read all of
+// it in the page source. It names each field instead of passing models, so a
+// new model field stays private. Show adds the products, already compressed,
+// once the page is unlocked.
+func buyerProps(visit buyervisit.Visit, page buyervisit.CachedPage, logo *companylogo.View, phoneRequired bool) inertia.Props {
+	props := inertia.Props{
+		"workspace":   buyerWorkspace{Name: visit.Workspace.Name, Slug: visit.Workspace.Slug},
+		"logo":        logo,
+		"link":        buyerLink{Token: visit.Link.Token, Title: visit.Link.Title, Scope: visit.Link.Scope},
+		"locked":      page.Locked,
+		"currency":    string(visit.PriceList.Currency),
+		"show_prices": visit.PriceList.ShowPrices,
+	}
+	if !page.Locked {
+		props["categories"] = page.CategoriesJSON
+		props["phone_required"] = phoneRequired
+	}
+	return props
 }
 
 func mergeHead(r *web.Request, link models.CatalogLink, workspace models.Workspace, logo *companylogo.View, productImage string, open bool) {

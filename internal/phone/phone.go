@@ -52,6 +52,16 @@ func ParseAR(raw string) (Phone, error) {
 	return Phone{digits: "549" + national}, nil
 }
 
+// ParseOptional is Parse for a field that may stay empty: blank text reports
+// present=false instead of an error.
+func ParseOptional(raw string) (parsed Phone, present bool, err error) {
+	if strings.TrimSpace(raw) == "" {
+		return Phone{}, false, nil
+	}
+	parsed, err = Parse(raw)
+	return parsed, true, err
+}
+
 // Digits returns the canonical digits-only form (5491155550142).
 func (p Phone) Digits() string { return p.digits }
 

@@ -2,11 +2,9 @@ package members
 
 import (
 	"context"
-	"strings"
+	"errors"
 
-	"go.laravel.com/db"
 	"go.laravel.com/inertia"
-	"go.laravel.com/model"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -14,6 +12,7 @@ import (
 	"app/handlers/admin"
 	"app/httperr"
 	"app/internal/phone"
+	"app/members"
 	"app/models"
 )
 
@@ -25,10 +24,7 @@ type memberForm struct {
 }
 
 var whatsappRule = rule.Func(func(_ context.Context, field validation.Field) error {
-	if strings.TrimSpace(field.String()) == "" {
-		return nil
-	}
-	if _, err := phone.Parse(field.String()); err != nil {
+	if _, _, err := phone.ParseOptional(field.String()); err != nil {
 		return field.Fail(whatsappMessage)
 	}
 	return nil
@@ -45,16 +41,26 @@ func (f *memberForm) Rules() validation.Rules {
 	)
 }
 
-func memberWhatsapp(raw *string) (*string, error) {
-	if raw == nil || strings.TrimSpace(*raw) == "" {
-		return nil, nil
+func (f memberForm) input() members.Input {
+	return members.Input{Role: f.Role, Whatsapp: f.WhatsappNumber, Active: *f.Active}
+}
+
+// refusal words the reason a change was refused, on the field that caused it.
+// keepAdminField is where losing the last admin is shown.
+func refusal(err error, keepAdminField string) error {
+	switch {
+	case errors.Is(err, members.ErrNoAccount):
+		return httperr.Invalid("email", "No encontramos una cuenta con ese correo.")
+	case errors.Is(err, members.ErrAlreadyMember):
+		return httperr.Invalid("email", "Esa cuenta ya es miembro de esta empresa.")
+	case errors.Is(err, members.ErrInvalidWhatsapp):
+		return httperr.Invalid("whatsapp_number", whatsappMessage)
+	case errors.Is(err, members.ErrLastAdmin):
+		return httperr.Invalid(keepAdminField, "La empresa necesita al menos un administrador activo.")
+	case errors.Is(err, members.ErrHasHistory):
+		return httperr.Invalid("delete", "Este miembro tiene enlaces o pedidos asociados. Podés desactivar su acceso.")
 	}
-	parsed, err := phone.Parse(*raw)
-	if err != nil {
-		return nil, httperr.Invalid("whatsapp_number", whatsappMessage)
-	}
-	normalized := parsed.Digits()
-	return &normalized, nil
+	return err
 }
 
 func Index(r *web.Request) *web.Response {
@@ -63,12 +69,12 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	workspace := access.Workspace
-	members, err := admin.Scoped[models.WorkspaceMember](access).With("user").
+	rows, err := admin.Scoped[models.WorkspaceMember](access).With("user").
 		OrderBy("id").SimplePaginate(r, r.Page(30))
 	if err != nil {
 		return web.Fail(err)
 	}
-	return inertia.Render("Admin/Members", inertia.Props{"workspace": workspace, "members": members})
+	return inertia.Render("Admin/Members", inertia.Props{"workspace": workspace, "members": rows})
 }
 
 func Edit(r *web.Request) *web.Response {
@@ -98,28 +104,7 @@ func Store(r *web.Request) *web.Response {
 		if form.Email == "" {
 			return httperr.Invalid("email", "Ingresá el correo de una cuenta existente.")
 		}
-		user, err := model.Query[models.User]().WhereEq("email", form.Email).First(r)
-		if db.IsNotFound(err) {
-			return httperr.Invalid("email", "No encontramos una cuenta con ese correo.")
-		}
-		if err != nil {
-			return err
-		}
-		exists, err := admin.Scoped[models.WorkspaceMember](access).WhereEq("user_id", user.ID).Exists(r)
-		if err != nil {
-			return err
-		}
-		if exists {
-			return httperr.Invalid("email", "Esa cuenta ya es miembro de esta empresa.")
-		}
-		whatsapp, err := memberWhatsapp(form.WhatsappNumber)
-		if err != nil {
-			return err
-		}
-		return model.Create(r, &models.WorkspaceMember{
-			WorkspaceID: workspace.ID, UserID: user.ID, Role: form.Role,
-			WhatsappNumber: whatsapp, Active: *form.Active,
-		})
+		return refusal(members.New(workspace.ID).Add(r, form.Email, form.input()), "role")
 	})
 	if err != nil {
 		return web.Fail(err)
@@ -141,18 +126,7 @@ func Update(r *web.Request) *web.Response {
 		if err != nil {
 			return err
 		}
-		if form.Role != models.RoleAdmin || !*form.Active {
-			if err := keepAdmin(r, access, member, "role"); err != nil {
-				return err
-			}
-		}
-		whatsapp, err := memberWhatsapp(form.WhatsappNumber)
-		if err != nil {
-			return err
-		}
-		return model.Update(r, &member, db.Values{
-			"role": form.Role, "whatsapp_number": whatsapp, "active": *form.Active,
-		})
+		return refusal(members.New(access.Workspace.ID).Change(r, member, form.input()), "role")
 	})
 	if err != nil {
 		return web.Fail(err)
@@ -170,21 +144,7 @@ func Destroy(r *web.Request) *web.Response {
 		if err != nil {
 			return err
 		}
-		if err := keepAdmin(r, access, member, "delete"); err != nil {
-			return err
-		}
-		links, err := admin.Scoped[models.CatalogLink](access).WhereEq("created_by_member_id", member.ID).Exists(r)
-		if err != nil {
-			return err
-		}
-		quotes, err := admin.Scoped[models.QuoteRequest](access).WhereEq("rep_member_id", member.ID).Exists(r)
-		if err != nil {
-			return err
-		}
-		if links || quotes {
-			return httperr.Invalid("delete", "Este miembro tiene enlaces o pedidos asociados. Podés desactivar su acceso.")
-		}
-		return model.Delete(r, &member)
+		return refusal(members.New(access.Workspace.ID).Remove(r, member), "delete")
 	})
 	if err != nil {
 		return web.Fail(err)
@@ -194,19 +154,4 @@ func Destroy(r *web.Request) *web.Response {
 
 func memberRedirect(workspaceID int64, message string) *web.Response {
 	return web.RedirectRoute("admin.members.index", "workspace", workspaceID).With("status", message)
-}
-
-func keepAdmin(r *web.Request, access admin.Access, member models.WorkspaceMember, field string) error {
-	if !member.Active || !member.IsAdmin() {
-		return nil
-	}
-	another, err := admin.Scoped[models.WorkspaceMember](access).
-		WhereEq("active", true).WhereEq("role", models.RoleAdmin).WhereNe("id", member.ID).Exists(r)
-	if err != nil {
-		return err
-	}
-	if !another {
-		return httperr.Invalid(field, "La empresa necesita al menos un administrador activo.")
-	}
-	return nil
 }

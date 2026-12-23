@@ -17,6 +17,7 @@ import (
 	"app/jobs"
 	"app/listeners"
 	"app/models"
+	"app/quoteinbox"
 	"app/resources"
 	"app/routes"
 	"app/services"
@@ -103,8 +104,7 @@ func workspaceNav(r *web.Request) (role, newQuotes any) {
 	if err != nil {
 		return nil, nil
 	}
-	count, err := models.QuoteRequestsVisibleTo(member)(model.Query[models.QuoteRequest]()).
-		WhereEq("status", models.QuoteNew).Count(r)
+	count, err := quoteinbox.For(member).Unanswered(r)
 	if err != nil {
 		return member.Role, nil
 	}

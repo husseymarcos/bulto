@@ -50,7 +50,7 @@ func TestRepHomeOpensWithTheirLinksAndNewQuotes(t *testing.T) {
 	s.repClient().Get(s.base).AssertOK().
 		AssertProp("selling.links.0.token", "mine-3").
 		AssertProp("selling.links.2.token", "mine-1").
-		AssertProp("selling.new_quotes_total", 4).
+		AssertProp("new_quotes", 4).
 		AssertProp("selling.new_quotes.0.buyer_label", "Comprador 3").
 		AssertProp("selling.new_quotes.0.link_title", "Mío 3").
 		AssertProp("selling.new_quotes.2.buyer_label", "Comprador 1").

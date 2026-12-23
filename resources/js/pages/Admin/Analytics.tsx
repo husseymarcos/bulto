@@ -5,6 +5,7 @@ import { AdminShell, adminUrl, type Shared, type Workspace } from '../../compone
 import { ComparisonBars, Funnel, TrendChart, type DailyPoint } from '../../components/AnalyticsCharts';
 import { stockLabel } from '../../components/Catalog';
 import { Button, buttonClass, Select, TextInput } from '../../components/ui';
+import { addDays, formatDateTime, today } from '../../lib/dates';
 
 type Totals = {
     opens: number;
@@ -56,29 +57,8 @@ const eventLabels: Record<string, string> = {
     search: 'Búsqueda',
 };
 
-// Dashboard date ranges are calendar dates in Argentina time, matching
-// the server boundaries and the timestamps below.
-const rangeTimeZone = 'America/Argentina/Buenos_Aires';
-
-function rangeToday() {
-    const parts = new Intl.DateTimeFormat('en-CA', {
-        timeZone: rangeTimeZone,
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-    }).formatToParts(new Date());
-    const part = (type: string) => parts.find((entry) => entry.type === type)?.value ?? '';
-    return `${part('year')}-${part('month')}-${part('day')}`;
-}
-
-function addDays(date: string, days: number) {
-    const parsed = new Date(`${date}T00:00:00Z`);
-    parsed.setUTCDate(parsed.getUTCDate() + days);
-    return parsed.toISOString().slice(0, 10);
-}
-
 function presetRange(days: number) {
-    const to = rangeToday();
+    const to = today();
     return { from: addDays(to, -(days - 1)), to, days };
 }
 
@@ -385,10 +365,7 @@ export default function Analytics({
                                 <div>
                                     <strong>{eventLabels[event.event_type] ?? event.event_type}</strong>
                                     <small>
-                                        {new Date(event.occurred_at).toLocaleString('es-AR', {
-                                            timeZone: rangeTimeZone,
-                                        })}{' '}
-                                        · {event.link_title}
+                                        {formatDateTime(event.occurred_at)} · {event.link_title}
                                         {event.client_label ? ` · ${event.client_label}` : ''}
                                     </small>
                                     {event.product_name && (

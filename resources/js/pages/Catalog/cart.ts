@@ -18,12 +18,14 @@ type CartStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 export type TierLike = {
     id: number;
     units_per_pack: number;
+    min_packs: number;
     unit_price_cents: string | number | null;
     hidden: boolean;
 };
 
 export type ProductLike<Tier extends TierLike> = {
     id: number;
+    stock_status: string;
     tiers: Tier[];
 };
 
@@ -56,7 +58,32 @@ export function cents(value: string | number | null | undefined): bigint {
     return BigInt(String(value));
 }
 
-export const packCents = (tier: TierLike): bigint => cents(tier.unit_price_cents) * BigInt(tier.units_per_pack);
+export const packCents = (tier: Pick<TierLike, 'unit_price_cents' | 'units_per_pack'>): bigint =>
+    cents(tier.unit_price_cents) * BigInt(tier.units_per_pack);
+
+/** Whether buyers see a price for the tier; otherwise the rep quotes it. */
+export const priced = (tier: TierLike) => !tier.hidden && tier.unit_price_cents !== null;
+
+/** The lowest unit price a product shows, or null when it has none. */
+export function bestPrice(product: ProductLike<TierLike>): string | number | null {
+    let best: string | number | null = null;
+    for (const tier of product.tiers) {
+        if (priced(tier) && (best === null || cents(tier.unit_price_cents) < cents(best))) best = tier.unit_price_cents;
+    }
+    return best;
+}
+
+/** Percent saved per unit against the product's smallest presentation. */
+export function savings<Tier extends TierLike>(product: ProductLike<Tier>, tier: Tier): number {
+    const base = product.tiers.reduce((small, next) => (next.units_per_pack < small.units_per_pack ? next : small));
+    if (base === tier || !priced(base) || !priced(tier)) return 0;
+    const baseCents = cents(base.unit_price_cents);
+    if (baseCents <= 0n) return 0;
+    return Number(((baseCents - cents(tier.unit_price_cents)) * 100n) / baseCents);
+}
+
+/** Whether any of the product can be ordered now. */
+export const inStock = (product: { stock_status: string }) => product.stock_status !== 'out_of_stock';
 
 /** One entry per tier, keyed by tier id, with the tier's catalog-order sequence. */
 export function buildTierIndex<Product extends ProductLike<TierLike>>(
@@ -129,26 +156,36 @@ const cartStorageKey = (token: string) => `bulto.cart.${token}`;
 const tabStorage = () => window.sessionStorage;
 
 /**
- * The cart after a render of the link. products is null while the link asks
- * for its PIN: there is no cart then, only the stored one waiting. The first
- * render with products restores it, without tiers the link no longer offers.
+ * The cart after a render of the link. index is null while the link asks for
+ * its PIN: there is no cart then, only the stored one waiting. The first render
+ * with a catalog restores it. Every line is checked against the catalog the
+ * buyer sees now, by the rules the server applies to a quote: the tier is
+ * offered, in stock, and at or above its minimum. Lines that fail leave the
+ * cart. A cart with nothing to drop is returned as is.
  */
 export function openCart(
     current: Cart | null,
     token: string,
-    products: ProductLike<TierLike>[] | null,
+    index: TierIndex<ProductLike<TierLike>, TierLike> | null,
     storage: () => CartStorage = tabStorage,
 ): Cart | null {
-    if (products === null) return null;
-    if (current !== null) return current;
+    if (index === null) return null;
+    const cart = current ?? storedCart(token, storage);
+    const lines = Object.entries(cart);
+    const kept = lines.filter(([id, packs]) => {
+        const entry = index.get(Number(id));
+        return entry !== undefined && inStock(entry.product) && packs >= entry.tier.min_packs;
+    });
+    return kept.length === lines.length ? cart : Object.fromEntries(kept);
+}
+
+function storedCart(token: string, storage: () => CartStorage): Cart {
     const cart: Cart = {};
     try {
         const parsed: unknown = JSON.parse(storage().getItem(cartStorageKey(token)) ?? '{}');
         if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return cart;
-        const offered = new Set(products.flatMap((product) => product.tiers.map((tier) => tier.id)));
         for (const [key, value] of Object.entries(parsed)) {
-            const tierID = Number(key);
-            if (offered.has(tierID) && typeof value === 'number' && value > 0) cart[tierID] = value;
+            if (Number.isInteger(value) && (value as number) > 0) cart[Number(key)] = value as number;
         }
     } catch {
         // Restricted WebView or a damaged entry: start empty.
@@ -171,44 +208,52 @@ export function saveCart(cart: Cart | null, token: string, storage: () => CartSt
 }
 
 const emptyCart: Cart = {};
+const emptyIndex: TierIndex<never, never> = new Map();
 
 /** The buyer's cart for one link. Pass null products while the link is locked. */
-export function useBuyerCart<Tier extends TierLike & { min_packs: number }, Product extends ProductLike<Tier>>(
+export function useBuyerCart<Tier extends TierLike, Product extends ProductLike<Tier>>(
     token: string,
     products: Product[] | null,
 ) {
-    const [stored, setCart] = useState(() => openCart(null, token, products));
-    const cart = openCart(stored, token, products);
-    if (cart !== stored) setCart(cart);
+    // Tier lookup built once per catalog: a stepper tap then costs O(cart)
+    // instead of scanning every product and tier.
+    const index = useMemo(() => (products === null ? null : buildTierIndex(products)), [products]);
+    const [stored, setCart] = useState<Cart | null>(null);
+    const [dropped, setDropped] = useState(false);
+    const before = useMemo(() => stored ?? (index && storedCart(token, tabStorage)), [stored, index, token]);
+    const cart = openCart(before, token, index);
+    if (cart !== stored) {
+        setCart(cart);
+        if (cart !== null && cart !== before) setDropped(true);
+    }
 
     useEffect(() => saveCart(cart, token), [cart, token]);
 
-    // Tier lookup built once per catalog: a stepper tap then costs O(cart)
-    // instead of scanning every product and tier.
-    const index = useMemo(() => buildTierIndex(products ?? []), [products]);
-    const derived = useMemo(() => deriveCart(index, cart ?? emptyCart), [index, cart]);
+    const derived = useMemo(() => deriveCart(index ?? emptyIndex, cart ?? emptyCart), [index, cart]);
 
-    const setPacks = useCallback(
-        (tier: Tier, packs: number) =>
-            setCart((current) => {
-                const next = { ...current };
-                if (packs < tier.min_packs) {
-                    delete next[tier.id];
-                } else {
-                    next[tier.id] = packs;
-                }
-                return next;
-            }),
-        [],
-    );
+    const setPacks = useCallback((tier: Tier, packs: number) => {
+        setDropped(false);
+        setCart((current) => {
+            const next = { ...current };
+            if (packs < tier.min_packs) {
+                delete next[tier.id];
+            } else {
+                next[tier.id] = packs;
+            }
+            return next;
+        });
+    }, []);
     const clear = useCallback(() => {
         // Stored right away: the page may leave for WhatsApp before effects run.
         saveCart({}, token);
+        setDropped(false);
         setCart({});
     }, [token]);
 
-    return { ...derived, cart: cart ?? emptyCart, setPacks, clear } as CartDerivation<Product, Tier> & {
+    return { ...derived, cart: cart ?? emptyCart, dropped, setPacks, clear } as CartDerivation<Product, Tier> & {
         cart: Cart;
+        /** Lines that can no longer be ordered just left the cart: tell the buyer. */
+        dropped: boolean;
         setPacks: (tier: Tier, packs: number) => void;
         clear: () => void;
     };

@@ -153,17 +153,19 @@ func (s Service) Picks(ctx context.Context, linkID int64) ([]int64, error) {
 	return ids, nil
 }
 
-// EnsureDefault opens the workspace's general catalog link when it has
-// none yet (the onboarding wizard's first product step) and returns the
-// existing first link otherwise. The link is a full-catalog link on the
-// given price list, created by memberID.
+// EnsureDefault returns the first link buyers can open, and opens the
+// workspace's general catalog link when there is none. The new link is a
+// full-catalog link on the given price list, created by memberID.
 func (s Service) EnsureDefault(ctx context.Context, memberID, priceListID int64) (models.CatalogLink, error) {
-	link, err := s.scoped().OrderBy("id").First(ctx)
-	if err == nil {
-		return link, nil
-	}
-	if !db.IsNotFound(err) {
+	links, err := s.scoped().WhereEq("active", true).OrderBy("id").Get(ctx)
+	if err != nil {
 		return models.CatalogLink{}, err
+	}
+	now := time.Now()
+	for _, link := range links {
+		if link.AvailableAt(now) {
+			return link, nil
+		}
 	}
 	return s.Create(ctx, Input{
 		Title: "Catálogo general", PriceListID: priceListID,

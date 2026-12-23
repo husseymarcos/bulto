@@ -5,8 +5,9 @@ Domain terms used in Bulto's code, and what the UI (Spanish) calls them. Module 
 ## Catalog
 
 - **Workspace**: one wholesaler's account. The UI calls it *empresa*. Every row is scoped to a workspace.
-- **Member**: a person in a workspace (`WorkspaceMember`), with the role *admin* or *rep*. The UI calls a rep a *vendedor*.
+- **Member**: a person in a workspace (`WorkspaceMember`), with the role *admin* or *rep* (`members`). The UI calls a rep a *vendedor*. A workspace always keeps one active admin, and a member with links or quotes can be deactivated but not removed.
 - **Company profile**: a workspace's name, order WhatsApp and currency (`companyprofile`). Set in the setup wizard and edited on the page the UI calls *Empresa*. Its slug never changes, so referral links keep working.
+- **Workspace setup**: taking a new workspace to its first shareable catalog: a default price list, products, and a link buyers can open (`setup`). The wizard under `/bienvenida` walks an admin through it.
 - **Logo**: the image a workspace shows its buyers, in the catalog header and in link previews (`companylogo`). Admins set it on the page the UI calls *Marca*. Free for every workspace.
 - **Product**: an item in the workspace catalog. It has a SKU, a category, stock, and photos (`productimages`).
 - **Tier**: a way a product is sold (`PackagingTier`): a label, units per pack, and a minimum number of packs. The UI calls it *presentación*. Within a product, a label matches the first tier by `(sort_order, id)`.
@@ -20,8 +21,11 @@ Domain terms used in Bulto's code, and what the UI (Spanish) calls them. Module 
 - **Share link**: a tokenized catalog URL (`/c/{token}`) for one buyer or client (`CatalogLink`, `sharelinks`). It can expire, carry a PIN, and curate a subset of products. The UI calls it *link* / *enlace*.
 - **Offer**: what a share link offers a buyer: its products, tiers and prices from the link's price list (`offers`).
 - **Buyer visit**: one buyer's resolved visit to a share link (`buyervisit.Visit`): the link, workspace, price list, buyer and offer. Each public route resolves it once, then renders the page, records an event, or places a quote.
+- **Cart**: what a buyer has picked on a share link (`resources/js/pages/Catalog/cart.ts`), kept in the browser tab. It holds only lines the server would accept: offered, in stock, and at or above the tier's minimum. The UI calls it *pedido*.
 - **Catalog version**: a per-workspace counter (`Workspace.CatalogVersion`) that database triggers advance on every change to a row of the buyer catalog. The buyer page cache keys on it ([ADR 0001](docs/adr/0001-catalog-version-lives-in-triggers.md)).
 - **Quote**: a priced cart a buyer sends (`QuoteRequest`), handed to the rep over WhatsApp. The UI calls it *pedido*.
+- **Quote inbox**: the received quotes one member may see (`quoteinbox`). Every count and list of quotes reads from it.
+- **Unpriced quote**: a quote whose total is zero, because its list hides prices or every price is zero (`models.QuotePriced`). The UI calls it *a cotizar*, and no total or average includes it.
 - **Client**: a buyer who sent at least one quote (`clients`). Derived from quotes, never stored: the same phone is the same client; without a phone, the same buyer name or link client label. The UI calls it *cliente*.
 - **Phone**: a normalized WhatsApp number (`internal/phone`). Every stored number goes through `phone.Parse`. Argentine numbers become `549` plus ten national digits, and other numbers must carry their country code.
 
@@ -36,3 +40,4 @@ Domain terms used in Bulto's code, and what the UI (Spanish) calls them. Module 
 
 - **Buyer intent**: what buyers do on share links: opens, product views, searches and quotes (`intent`, `CatalogEvent`).
 - **Intent read model**: the read side of buyer intent (`intent.Metrics`). `Analytics` returns the analytics page's whole report and `Dashboard` the home rollup. It is built for one member over the links they may see, so the member's role decides which quotes count. Both bucket days by the workspace's local day (UTC-3). Counts come only from the daily rollup tables, which database triggers maintain; the tests recompute them from the stored rows.
+- **Business dates**: every date a member reads or types is in Argentine time (UTC-3), whatever time zone the device uses (`resources/js/lib/dates.ts`).

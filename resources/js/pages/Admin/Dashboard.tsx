@@ -5,6 +5,7 @@ import { AdminShell, type Shared, type Workspace } from '../../components/Admin'
 import { LiquidaInvite } from '../../components/LiquidaInvite';
 import { SellingShortcuts, type Selling } from '../../components/SellingShortcuts';
 import { Tooltip } from '../../components/Tooltip';
+import { formatDay, formatLongDay } from '../../lib/dates';
 import { formatCompactMoney, formatMoney, formatMoneyWhole } from '../../lib/money';
 
 type Kpi = { current: number; previous: number };
@@ -18,18 +19,6 @@ type Revenue = {
 };
 
 const statusLabels: Record<string, string> = { new: 'Nuevos', contacted: 'Contactados', closed: 'Cerrados' };
-
-const dayFormat = new Intl.DateTimeFormat('es-AR', { day: 'numeric', month: 'short', timeZone: 'UTC' });
-const longDayFormat = new Intl.DateTimeFormat('es-AR', {
-    weekday: 'short',
-    day: 'numeric',
-    month: 'short',
-    timeZone: 'UTC',
-});
-
-function day(date: string, format = dayFormat) {
-    return format.format(new Date(`${date}T00:00:00Z`));
-}
 
 function change(current: number, previous: number): number | null {
     if (previous === 0) return current === 0 ? 0 : null;
@@ -293,9 +282,7 @@ function RevenueCard({ revenue }: { revenue: Revenue }) {
                                             : { left: `${(x(shown) / width) * 100}%`, marginLeft: 12 }
                                     }
                                 >
-                                    <p className="text-neutral-400 capitalize">
-                                        {day(points[shown].date, longDayFormat)}
-                                    </p>
+                                    <p className="text-neutral-400 capitalize">{formatLongDay(points[shown].date)}</p>
                                     <p className="mt-1 flex items-center gap-2 whitespace-nowrap text-neutral-200">
                                         <span className="size-2 rounded-full bg-neutral-200" />
                                         Cotizado
@@ -314,7 +301,7 @@ function RevenueCard({ revenue }: { revenue: Revenue }) {
                                 className={`absolute -translate-x-1/2 whitespace-nowrap ${i === shown ? 'rounded-full bg-white px-2 py-0.5 font-medium text-neutral-900' : ''} ${i % 12 !== 0 && i !== points.length - 1 ? 'max-sm:hidden' : ''}`}
                                 style={{ left: `${(x(i) / width) * 100}%` }}
                             >
-                                {day(date)}
+                                {formatDay(date)}
                             </span>
                         ))}
                     </div>
@@ -484,7 +471,7 @@ function ActivityCard({ weeks }: { weeks: Week[] }) {
                                 </Tooltip>
                             ))}
                         </div>
-                        <span className="text-[11px] whitespace-nowrap text-neutral-500">{day(w.start)}</span>
+                        <span className="text-[11px] whitespace-nowrap text-neutral-500">{formatDay(w.start)}</span>
                     </div>
                 ))}
             </div>

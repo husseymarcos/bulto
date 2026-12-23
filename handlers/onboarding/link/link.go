@@ -1,14 +1,14 @@
 package link
 
 import (
-	"go.laravel.com/db"
+	"errors"
+
 	"go.laravel.com/inertia"
 	"go.laravel.com/urls"
 	"go.laravel.com/web"
 
-	"app/handlers/admin"
 	"app/handlers/onboarding"
-	"app/models"
+	"app/setup"
 )
 
 // Show is the wizard's last step: the catalog link the product step opened,
@@ -18,25 +18,22 @@ func Show(r *web.Request) *web.Response {
 	if err != nil {
 		return onboarding.Fail(err)
 	}
-	link, err := admin.Scoped[models.CatalogLink](access).WhereEq("active", true).OrderBy("id").First(r)
-	if db.IsNotFound(err) {
+	var share setup.Share
+	err = access.Write(r, func(r *web.Request) error {
+		share, err = setup.For(access.Workspace, access.Member).Share(r)
+		return err
+	})
+	if errors.Is(err, setup.ErrNothingToShare) {
 		return web.RedirectRoute("onboarding.product")
 	}
 	if err != nil {
 		return web.Fail(err)
 	}
-	product, err := admin.Scoped[models.Product](access).OrderBy("id").First(r)
-	if db.IsNotFound(err) {
-		return web.RedirectRoute("onboarding.product")
-	}
-	if err != nil {
-		return web.Fail(err)
-	}
-	url, err := urls.Route(r, "catalog.show", "token", link.Token)
+	url, err := urls.Route(r, "catalog.show", "token", share.Token)
 	if err != nil {
 		return web.Fail(err)
 	}
 	return inertia.Render("Onboarding/Link", inertia.Props{
-		"workspace": access.Workspace, "url": url, "product_name": product.Name,
+		"workspace": access.Workspace, "url": url, "product_name": share.ProductName,
 	})
 }

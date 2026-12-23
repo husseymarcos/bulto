@@ -58,4 +58,8 @@ jobs:
             - run: npm ci
             - run: npm run types:check
             - run: npm run check
+            - run: npm test
+              env:
+                  # The tests load vite.config.ts, whose Laravel plugin takes them for a dev server.
+                  LARAVEL_BYPASS_ENV_CHECK: 1
             - run: npm run build

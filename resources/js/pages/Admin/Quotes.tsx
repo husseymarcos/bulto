@@ -11,6 +11,7 @@ import {
     type Workspace,
 } from '../../components/Admin';
 import { WhatsAppIcon } from '../../components/Catalog';
+import { formatDateTime } from '../../lib/dates';
 import { formatMoney } from '../../lib/money';
 import { Count, QuoteStatusText, Select, buttonClass } from '../../components/ui';
 
@@ -36,6 +37,7 @@ type Quote = {
     buyer_note: string | null;
     currency: string;
     total_cents: number;
+    priced: boolean;
     items: QuoteItem[];
     status: 'new' | 'contacted' | 'closed';
     created_at: string;
@@ -91,14 +93,12 @@ function QuoteRow({ quote, url, showRep }: { quote: Quote; url: string; showRep:
                         </span>
                     </span>
                     <strong className="text-sm text-white">
-                        {quote.items.some((item) => item.prices_hidden)
-                            ? 'A cotizar'
-                            : formatMoney(quote.total_cents, quote.currency, false)}
+                        {quote.priced ? formatMoney(quote.total_cents, quote.currency, false) : 'A cotizar'}
                     </strong>
                     <small className="col-span-2">
                         {quote.catalog_link?.title ?? 'Link'} ·{' '}
                         {showRep && <>Vendedor: {quote.rep_member?.user?.name ?? '—'} · </>}
-                        {new Date(quote.created_at).toLocaleString('es-AR')}
+                        {formatDateTime(quote.created_at)}
                     </small>
                 </span>
                 <ChevronDown

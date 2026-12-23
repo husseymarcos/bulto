@@ -9,17 +9,10 @@ import {
 } from '../../components/OnboardingLayout';
 import { OnboardingImport, type WizardImport } from '../../components/OnboardingImport';
 import { Button, SegmentedControl } from '../../components/ui';
-import { formatMoneyInput, parseMoneyPreview } from '../../lib/money';
+import { currencySymbol, formatMoneyInput, parseMoneyPreview } from '../../lib/money';
 
-type Tier = { id: number; label: string; units_per_pack: number };
-type Product = { name: string; sku: string; packaging_tiers: Tier[] };
-
-function packOf(product: Product | null, prices: Record<number, number>, name: string) {
-    const tier = product?.packaging_tiers.find((t) => t.label.startsWith(name));
-    return tier
-        ? { units: String(tier.units_per_pack), price: formatMoneyInput(prices[tier.id]) }
-        : { units: '', price: '' };
-}
+type Pack = { units: number; cents: number | null };
+type Product = { name: string; sku: string; unit_cents: number | null; box: Pack | null; pack: Pack | null };
 
 /** Live savings hint while typing. Display-only: persisted prices go to Go as raw text. */
 function savings(unit: string, pack: string) {
@@ -32,11 +25,12 @@ const units = (value: string) => (value.trim() ? Number(value) : null);
 
 export default function ProductStep({
     product,
-    prices,
+    currency,
     import: latest,
 }: {
     product: Product | null;
-    prices: Record<number, number>;
+    /** The currency typed prices are stored in. */
+    currency: string;
     import: WizardImport | null;
 }) {
     const [mode, setMode] = useState<'excel' | 'manual'>(product && !latest ? 'manual' : 'excel');
@@ -60,24 +54,21 @@ export default function ProductStep({
             {mode === 'excel' ? (
                 <OnboardingImport latest={latest} />
             ) : (
-                <ProductForm product={product} prices={prices} />
+                <ProductForm product={product} currency={currency} />
             )}
         </OnboardingLayout>
     );
 }
 
-function ProductForm({ product, prices }: { product: Product | null; prices: Record<number, number> }) {
-    const unit = packOf(product, prices, 'Unidad');
-    const box = packOf(product, prices, 'Caja');
-    const pack = packOf(product, prices, 'Bulto');
+function ProductForm({ product, currency }: { product: Product | null; currency: string }) {
     const form = useForm({
         name: product?.name ?? '',
         sku: product?.sku ?? '',
-        unit_price: unit.price,
-        box_units: box.units,
-        box_price: box.price,
-        pack_units: pack.units,
-        pack_price: pack.price,
+        unit_price: formatMoneyInput(product?.unit_cents),
+        box_units: String(product?.box?.units ?? ''),
+        box_price: formatMoneyInput(product?.box?.cents),
+        pack_units: String(product?.pack?.units ?? ''),
+        pack_price: formatMoneyInput(product?.pack?.cents),
     });
     const { data } = form;
     const errors = form.errors;
@@ -174,10 +165,10 @@ function ProductForm({ product, prices }: { product: Product | null; prices: Rec
                                 )}
                                 <div className="relative">
                                     <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-sm text-neutral-500">
-                                        $
+                                        {currencySymbol(currency)}
                                     </span>
                                     <input
-                                        className={`${onboardingInput} h-9 text-right`}
+                                        className={`${onboardingInput} h-9 text-right ${currency === 'USD' ? 'pl-10' : ''}`}
                                         value={data[row.priceKey]}
                                         onChange={(event) => form.setData(row.priceKey, event.target.value)}
                                         inputMode="decimal"

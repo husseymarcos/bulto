@@ -93,7 +93,8 @@ func TestGoingBackInTheWizardEditsWhatItMade(t *testing.T) {
 	}).AssertRedirect("/bienvenida/enlace")
 
 	client.Get("/bienvenida/producto").AssertInertia("Onboarding/Product").
-		AssertProp("product.sku", "MT-1").AssertProp("product.packaging_tiers.1.label", "Caja x12")
+		AssertProp("product.sku", "MT-1").AssertProp("product.box.units", 12).
+		AssertProp("product.unit_cents", 640000).AssertProp("product.pack", nil).AssertProp("currency", "ARS")
 	client.PostJSON("/bienvenida/producto", map[string]any{
 		"name": "Mate forrado", "sku": "MT-1", "unit_price": "7.000",
 	}).AssertRedirect("/bienvenida/enlace")

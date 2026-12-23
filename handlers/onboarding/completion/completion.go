@@ -1,15 +1,12 @@
 package completion
 
 import (
-	"time"
-
-	"go.laravel.com/db"
-	"go.laravel.com/model"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
 	"app/handlers/onboarding"
+	"app/setup"
 )
 
 // finish says where the admin goes once setup is over: the dashboard, or
@@ -33,12 +30,11 @@ func Store(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	workspace := access.Workspace
-	if err := model.Update(r, &workspace, db.Values{"onboarded_at": time.Now()}); err != nil {
+	if err := setup.For(access.Workspace, access.Member).Finish(r); err != nil {
 		return web.Fail(err)
 	}
 	if form.Next == "imports" {
-		return web.RedirectRoute("admin.imports.index", "workspace", workspace.ID)
+		return web.RedirectRoute("admin.imports.index", "workspace", access.Workspace.ID)
 	}
-	return web.RedirectRoute("admin.dashboard", "workspace", workspace.ID)
+	return web.RedirectRoute("admin.dashboard", "workspace", access.Workspace.ID)
 }

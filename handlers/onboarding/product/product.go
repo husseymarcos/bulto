@@ -1,9 +1,7 @@
 package product
 
 import (
-	"context"
 	"errors"
-	"fmt"
 	"math"
 	"strings"
 
@@ -13,14 +11,13 @@ import (
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
-	"app/catalogimport"
 	"app/catalogwrite"
 	"app/handlers/admin"
 	"app/handlers/onboarding"
 	"app/httperr"
 	"app/models"
 	"app/pricelists"
-	"app/sharelinks"
+	"app/setup"
 )
 
 type productForm struct {
@@ -43,52 +40,47 @@ func (f *productForm) Rules() validation.Rules {
 	)
 }
 
-func wizardPrice(text string) (cents int64, present bool, err error) {
-	return pricelists.ParsePrice(text)
-}
-
-// tier is one packaging tier the form asks for, with its price.
-type tier struct {
-	input catalogwrite.TierInput
-	cents int64
-}
-
-func (f productForm) tiers() ([]tier, error) {
-	unitCents, present, err := wizardPrice(f.UnitPrice)
+// product reads the typed prices; the error names the field that is wrong.
+func (f productForm) product() (setup.Product, error) {
+	unit, err := typedPrice("unit_price", f.UnitPrice, "Poné el precio por unidad.")
 	if err != nil {
-		return nil, httperr.Invalid("unit_price", "Ingresá un precio válido, por ejemplo 1.234,56.")
+		return setup.Product{}, err
+	}
+	box, err := typedPack("box", f.BoxUnits, f.BoxPrice)
+	if err != nil {
+		return setup.Product{}, err
+	}
+	pack, err := typedPack("pack", f.PackUnits, f.PackPrice)
+	if err != nil {
+		return setup.Product{}, err
+	}
+	return setup.Product{Name: f.Name, SKU: f.SKU, UnitCents: unit, Box: box, Pack: pack}, nil
+}
+
+// typedPack is an optional way to pack the product, nil when left blank.
+func typedPack(field string, units *int64, price string) (*setup.Pack, error) {
+	if units == nil && strings.TrimSpace(price) == "" {
+		return nil, nil
+	}
+	if units == nil {
+		return nil, httperr.Invalid(field+"_units", "Poné cuántas unidades trae este empaque.")
+	}
+	cents, err := typedPrice(field+"_price", price, "Poné el precio por unidad de este empaque.")
+	if err != nil {
+		return nil, err
+	}
+	return &setup.Pack{Units: *units, Cents: cents}, nil
+}
+
+func typedPrice(field, text, missing string) (*int64, error) {
+	cents, present, err := pricelists.ParsePrice(text)
+	if err != nil {
+		return nil, httperr.Invalid(field, "Ingresá un precio válido, por ejemplo 1.234,56.")
 	}
 	if !present {
-		return nil, httperr.Invalid("unit_price", "Poné el precio por unidad.")
+		return nil, httperr.Invalid(field, missing)
 	}
-	tiers := []tier{{catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, unitCents}}
-	for _, pack := range []struct {
-		name, field string
-		units       *int64
-		price       string
-	}{
-		{"Caja", "box", f.BoxUnits, f.BoxPrice},
-		{"Bulto", "pack", f.PackUnits, f.PackPrice},
-	} {
-		pricePresent := strings.TrimSpace(pack.price) != ""
-		if pack.units == nil && !pricePresent {
-			continue
-		}
-		if pack.units == nil {
-			return nil, httperr.Invalid(pack.field+"_units", "Poné cuántas unidades trae este empaque.")
-		}
-		if !pricePresent {
-			return nil, httperr.Invalid(pack.field+"_price", "Poné el precio por unidad de este empaque.")
-		}
-		cents, _, err := wizardPrice(pack.price)
-		if err != nil {
-			return nil, httperr.Invalid(pack.field+"_price", "Ingresá un precio válido, por ejemplo 1.234,56.")
-		}
-		tiers = append(tiers, tier{catalogwrite.TierInput{
-			Label: fmt.Sprintf("%s x%d", pack.name, *pack.units), UnitsPerPack: *pack.units, MinPacks: 1,
-		}, cents})
-	}
-	return tiers, nil
+	return &cents, nil
 }
 
 func Create(r *web.Request) *web.Response {
@@ -96,8 +88,20 @@ func Create(r *web.Request) *web.Response {
 	if err != nil {
 		return onboarding.Fail(err)
 	}
+	wizard := setup.For(access.Workspace, access.Member)
+	product, err := wizard.TypedProduct(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	currency, err := wizard.Currency(r)
+	if err != nil {
+		return web.Fail(err)
+	}
 	props := inertia.Props{
-		"workspace": access.Workspace, "product": nil, "prices": map[int64]int64{}, "import": nil,
+		"workspace": access.Workspace, "product": nil, "currency": currency, "import": nil,
+	}
+	if product != nil {
+		props["product"] = product
 	}
 	latest, err := admin.Scoped[models.CatalogImport](access).OrderByDesc("id").First(r)
 	if err != nil && !db.IsNotFound(err) {
@@ -106,29 +110,10 @@ func Create(r *web.Request) *web.Response {
 	if err == nil {
 		props["import"] = latest
 	}
-	product, err := typedProduct(r, access)
-	if err != nil {
-		return web.Fail(err)
-	}
-	if product.ID != 0 {
-		product.PackagingTiers, err = admin.Scoped[models.PackagingTier](access).
-			WhereEq("product_id", product.ID).OrderBy("sort_order").OrderBy("id").Get(r)
-		if err != nil {
-			return web.Fail(err)
-		}
-		prices, err := tierPrices(r, access, product.PackagingTiers)
-		if err != nil {
-			return web.Fail(err)
-		}
-		props["product"], props["prices"] = product, prices
-	}
 	return inertia.Render("Onboarding/Product", props)
 }
 
-// Store saves the wizard's product (replacing it when the admin comes back
-// to this step), prices it in the default list, and opens the catalog link
-// the next step shares. A fresh workspace has neither list nor link, so
-// both are made here.
+// Store saves the typed product and moves on to the link that shares it.
 func Store(r *web.Request) *web.Response {
 	access, err := onboarding.Resolve(r)
 	if err != nil {
@@ -139,80 +124,18 @@ func Store(r *web.Request) *web.Response {
 		if err != nil {
 			return err
 		}
-		tiers, err := form.tiers()
+		product, err := form.product()
 		if err != nil {
 			return err
 		}
-		list, err := pricelists.New(access.Workspace.ID).EnsureDefault(r, access.Workspace.DefaultCurrency)
-		if err != nil {
-			return err
+		err = setup.For(access.Workspace, access.Member).SaveProduct(r, product)
+		if errors.Is(err, catalogwrite.ErrSKUInUse) {
+			return httperr.Invalid("sku", "Ya existe un producto con ese SKU.")
 		}
-		if err := saveProduct(r, access, form, tiers, list); err != nil {
-			return err
-		}
-		return ensureLink(r, access, list)
+		return err
 	})
 	if err != nil {
 		return web.Fail(err)
 	}
 	return web.RedirectRoute("onboarding.link")
-}
-
-// typedProduct is the product this step created and may still edit, or a
-// zero Product. Once an import may have added products, the oldest one is no
-// longer known to be the typed one, so nothing is edited in place.
-func typedProduct(ctx context.Context, access admin.Access) (models.Product, error) {
-	imported, err := catalogimport.MayHaveAddedProducts(ctx, access.Workspace.ID)
-	if err != nil || imported {
-		return models.Product{}, err
-	}
-	product, err := admin.Scoped[models.Product](access).OrderBy("id").First(ctx)
-	if db.IsNotFound(err) {
-		return models.Product{}, nil
-	}
-	return product, err
-}
-
-func saveProduct(ctx context.Context, access admin.Access, form productForm, tiers []tier, list models.PriceList) error {
-	product, err := typedProduct(ctx, access)
-	if err != nil {
-		return err
-	}
-	writes := catalogwrite.New(access.Workspace.ID)
-	product, err = writes.SaveProduct(ctx, product, catalogwrite.ProductInput{
-		SKU: form.SKU, Name: form.Name, StockStatus: models.InStock, Active: true,
-	})
-	if errors.Is(err, catalogwrite.ErrSKUInUse) {
-		return httperr.Invalid("sku", "Ya existe un producto con ese SKU.")
-	}
-	if err != nil {
-		return err
-	}
-	inputs := make([]catalogwrite.TierInput, len(tiers))
-	for i, t := range tiers {
-		inputs[i] = t.input
-	}
-	saved, err := writes.SetTiers(ctx, product, inputs)
-	if err != nil {
-		return err
-	}
-	for i, t := range saved {
-		if err := pricelists.New(access.Workspace.ID).SetPrice(ctx, list.ID, t.ID, &tiers[i].cents); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func ensureLink(ctx context.Context, access admin.Access, list models.PriceList) error {
-	_, err := sharelinks.New(access.Workspace.ID).EnsureDefault(ctx, access.Member.ID, list.ID)
-	return err
-}
-
-func tierPrices(ctx context.Context, access admin.Access, tiers []models.PackagingTier) (map[int64]int64, error) {
-	tierIDs := make([]int64, 0, len(tiers))
-	for _, tier := range tiers {
-		tierIDs = append(tierIDs, tier.ID)
-	}
-	return pricelists.New(access.Workspace.ID).DefaultPrices(ctx, tierIDs)
 }

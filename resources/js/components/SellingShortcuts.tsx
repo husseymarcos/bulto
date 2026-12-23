@@ -1,8 +1,9 @@
-import { Link } from '@inertiajs/react';
-import { adminUrl, type Workspace } from './Admin';
+import { Link, usePage } from '@inertiajs/react';
+import { adminUrl, type Shared, type Workspace } from './Admin';
 import { WhatsAppIcon } from './Catalog';
 import { ShareButtons } from './ShareButtons';
 import { Count, Panel, buttonClass } from './ui';
+import { formatDate } from '../lib/dates';
 import { formatMoney } from '../lib/money';
 
 export type Selling = {
@@ -14,15 +15,15 @@ export type Selling = {
         link_title: string;
         currency: string;
         total_cents: number;
-        prices_hidden: boolean;
+        priced: boolean;
         created_at: string;
     }[];
-    new_quotes_total: number;
 };
 
 /** What a rep's home opens with: links to share and quotes waiting for an answer. */
 export function SellingShortcuts({ workspace, selling }: { workspace: Workspace; selling: Selling }) {
     const links = adminUrl(workspace, 'links');
+    const { new_quotes } = usePage<Shared>().props;
     return (
         <div className="grid items-start gap-4 lg:grid-cols-2">
             <Panel
@@ -60,7 +61,7 @@ export function SellingShortcuts({ workspace, selling }: { workspace: Workspace;
                         className={buttonClass('secondary', 'sm')}
                         href={`${adminUrl(workspace, 'quotes')}?status=new`}
                     >
-                        Ver todos <Count value={selling.new_quotes_total} />
+                        Ver todos <Count value={new_quotes ?? 0} />
                     </Link>
                 }
             >
@@ -72,11 +73,11 @@ export function SellingShortcuts({ workspace, selling }: { workspace: Workspace;
                                     <strong className="font-medium text-white">{quote.buyer_label}</strong>{' '}
                                     <span className="text-neutral-500">#{quote.id}</span>
                                     <span className="block text-xs text-neutral-500">
-                                        {quote.link_title} · {new Date(quote.created_at).toLocaleDateString('es-AR')}
+                                        {quote.link_title} · {formatDate(quote.created_at)}
                                     </span>
                                 </span>
                                 <span className="text-sm font-medium text-white tabular-nums">
-                                    {quote.prices_hidden ? 'A cotizar' : formatMoney(quote.total_cents, quote.currency)}
+                                    {quote.priced ? formatMoney(quote.total_cents, quote.currency) : 'A cotizar'}
                                 </span>
                                 {quote.buyer_whatsapp_url && (
                                     <a

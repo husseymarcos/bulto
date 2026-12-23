@@ -1,6 +1,7 @@
 package models
 
 import (
+	"strings"
 	"time"
 
 	"go.laravel.com/db"
@@ -50,16 +51,29 @@ type QuoteRequest struct {
 	RepMember   *WorkspaceMember `json:"rep_member,omitzero" model:"belongs_to"`
 }
 
-// BuyerLabel is how members see the buyer: the name they gave, or else the
-// client the share link was made for.
-func (q QuoteRequest) BuyerLabel(clientLabel *string) string {
-	if q.BuyerName != "" {
-		return q.BuyerName
+// Priced reports whether the quote carries a total. One sent from a list with
+// hidden prices has none, and neither does one whose prices are all zero: both
+// still wait for the rep to quote them.
+func (q QuoteRequest) Priced() bool {
+	return QuotePriced(q.TotalCents)
+}
+
+// QuotePriced is Priced for readers that load only the total. The daily rollup
+// triggers apply the same rule in SQL.
+func QuotePriced(totalCents int64) bool {
+	return totalCents > 0
+}
+
+// BuyerName is who sent a quote: the name they gave, or else the client the
+// share link was made for, or "" when neither names anybody.
+func BuyerName(given string, clientLabel *string) string {
+	if name := strings.TrimSpace(given); name != "" {
+		return name
 	}
-	if clientLabel != nil && *clientLabel != "" {
-		return *clientLabel
+	if clientLabel != nil {
+		return strings.TrimSpace(*clientLabel)
 	}
-	return "Sin nombre"
+	return ""
 }
 
 // QuoteRequestsVisibleTo limits a query to the quotes a member may see: every

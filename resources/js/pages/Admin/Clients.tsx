@@ -4,6 +4,7 @@ import { useDeferredValue, useMemo, useState } from 'react';
 import { AdminShell, EmptyState, adminUrl, type Workspace } from '../../components/Admin';
 import { WhatsAppIcon } from '../../components/Catalog';
 import { Button, SearchInput, Select, buttonClass } from '../../components/ui';
+import { ago } from '../../lib/dates';
 import { formatMoney } from '../../lib/money';
 
 type Client = {
@@ -23,16 +24,6 @@ const pageSize = 50;
 
 function normalize(value: string) {
     return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-}
-
-function ago(date: string) {
-    const midnight = (value: Date) => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
-    const days = Math.max(0, Math.round((midnight(new Date()) - midnight(new Date(date))) / 86_400_000));
-    if (days === 0) return 'hoy';
-    if (days === 1) return 'ayer';
-    if (days < 60) return `hace ${days} días`;
-    if (days < 730) return `hace ${Math.floor(days / 30)} meses`;
-    return `hace ${Math.floor(days / 365)} años`;
 }
 
 function ClientRow({ client }: { client: Client }) {

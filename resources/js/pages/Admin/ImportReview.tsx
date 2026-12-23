@@ -6,7 +6,13 @@ import { formatMoney } from '../../lib/money';
 
 type Price = { units_per_pack: number; unit_price_cents: string; pack_price_cents: string | null };
 type Named = { sku: string; name: string };
-type PriceChange = Named & { tier: string; from: Price; to: Price; permille: number };
+type PriceChange = Named & {
+    list: { name: string; currency: string } | null;
+    tier: string;
+    from: Price;
+    to: Price;
+    permille: number;
+};
 type Listed<T> = { count: number; rows: T[] };
 type Summary = {
     products: number;
@@ -16,6 +22,7 @@ type Summary = {
     missing: Listed<Named>;
     inactive: Listed<Named>;
     rejected: Listed<{ row: number; sku?: string; message: string }>;
+    version: string;
 };
 
 const SHOWN = 5;
@@ -81,7 +88,7 @@ export default function ImportReview({
     list: { name: string; currency: string };
     summary: Summary;
 }) {
-    const form = useForm({ review_id: review.id, hide_missing: false });
+    const form = useForm({ review_id: review.id, hide_missing: false, version: '' });
     const { price_changes: changes, missing, inactive, rejected } = summary;
     const added = [
         summary.new_products > 0 && plural(summary.new_products, 'producto nuevo', 'productos nuevos'),
@@ -91,6 +98,8 @@ export default function ImportReview({
 
     function submit(event: SubmitEvent) {
         event.preventDefault();
+        // Read at submit: after an error the page comes back with a fresh summary.
+        form.transform((data) => ({ ...data, version: summary.version }));
         form.post(adminUrl(workspace, 'imports'));
     }
 
@@ -116,13 +125,14 @@ export default function ImportReview({
                                     <span className="text-neutral-500">
                                         {change.sku}
                                         {change.tier !== 'Unidad' && ` · ${change.tier}`}
+                                        {change.list && ` · Lista ${change.list.name}`}
                                     </span>
                                 </span>
                                 <span className="flex flex-wrap items-baseline gap-x-2 text-neutral-400 tabular-nums">
-                                    <span>{priceText(change.from, list.currency)}</span>
+                                    <span>{priceText(change.from, (change.list ?? list).currency)}</span>
                                     <span aria-label="pasa a">→</span>
                                     <strong className="font-medium text-white">
-                                        {priceText(change.to, list.currency)}
+                                        {priceText(change.to, (change.list ?? list).currency)}
                                     </strong>
                                     {change.permille !== 0 && (
                                         <span
@@ -182,6 +192,11 @@ export default function ImportReview({
                         </h2>
                         <Rows list={inactive} shown={0} row={productRow} />
                     </section>
+                )}
+                {form.errors.version && (
+                    <p className="admin-error" role="alert">
+                        {form.errors.version}
+                    </p>
                 )}
                 <div className="admin-save-bar flex gap-3">
                     <Button

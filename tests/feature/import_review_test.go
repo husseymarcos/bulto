@@ -63,6 +63,10 @@ func TestImportReviewShowsTheChangesBeforeMakingThem(t *testing.T) {
 		"NUE-1;Nuevo;Láser;Unidad;1;7,00;\n"+
 		"MAL-1;Malo;Láser;Unidad;1;gratis;\n")
 	review := soleReview(t, client)
+	summary, err := catalogimport.Summarize(client.Context(), review)
+	if err != nil {
+		t.Fatal(err)
+	}
 	reviewURL := fmt.Sprintf("%s/import-reviews/%d", base, review.ID)
 	client.Get(reviewURL).AssertInertia("Admin/ImportReview").
 		AssertProp("summary.products", 3).
@@ -74,12 +78,13 @@ func TestImportReviewShowsTheChangesBeforeMakingThem(t *testing.T) {
 		AssertProp("summary.price_changes.rows.1.permille", 100).
 		AssertProp("summary.missing.count", 1).
 		AssertProp("summary.missing.rows.0.sku", "VIEJO").
-		AssertProp("summary.rejected.rows.0.row", 6)
+		AssertProp("summary.rejected.rows.0.row", 6).
+		AssertProp("summary.version", summary.Version)
 	if got := activeSKUs(t, client); !slices.Equal(got, []string{"CAB-1", "FOC-1", "VIEJO"}) {
 		t.Fatalf("looking at the review changed the catalog: %v", got)
 	}
 
-	confirm := map[string]any{"review_id": review.ID, "hide_missing": true}
+	confirm := map[string]any{"review_id": review.ID, "version": summary.Version, "hide_missing": true}
 	client.PostJSON(base+"/imports", confirm).AssertRedirect(base + "/imports")
 	client.PostJSON(base+"/imports", confirm).AssertRedirect(base + "/imports")
 	client.Get(reviewURL).AssertNotFound()
@@ -87,10 +92,49 @@ func TestImportReviewShowsTheChangesBeforeMakingThem(t *testing.T) {
 	if len(pushed) != 1 {
 		t.Fatalf("pushed %d import jobs, want 1 for a double tap", len(pushed))
 	}
+	// A product added after confirmation was not listed as missing and must stay active.
+	client.Create(factories.Product.Recycle(workspace), func(p *models.Product) { p.SKU = "RECIEN"; p.Active = true })
 	client.Attempt(pushed[0].Job).AssertSucceeded()
-	if got := activeSKUs(t, client); !slices.Equal(got, []string{"CAB-1", "FOC-1", "NUE-1"}) {
-		t.Fatalf("active products = %v, want VIEJO hidden", got)
+	if got := activeSKUs(t, client); !slices.Equal(got, []string{"CAB-1", "FOC-1", "NUE-1", "RECIEN"}) {
+		t.Fatalf("active products = %v, want VIEJO hidden and RECIEN kept", got)
 	}
+}
+
+func TestImportReviewRejectsStaleVersionAndShowsResizedPackDrops(t *testing.T) {
+	client, workspace, admin, base := importSetup(t)
+	list := client.Create(factories.PriceList.Recycle(workspace), func(l *models.PriceList) { l.Name = "Mayorista"; l.Currency = "USD" })
+	otherList := client.Create(factories.PriceList.Recycle(workspace), func(l *models.PriceList) { l.Name = "Minorista"; l.Currency = "ARS" })
+	runImport(t, client, workspace, admin, list, "imports/antes.csv", []byte(firstSheet))
+	runImport(t, client, workspace, admin, otherList, "imports/other.csv", []byte("sku;nombre;presentacion;unidades;precio_pack\nFOC-1;Foco;Pack x60;60;2.000,00\n"))
+	queued := queuetest.New(client)
+
+	// Resizing Pack x60 to 30 units without a price drops the closed pack price in both lists.
+	uploadReview(client, base, list.ID, "sku;nombre;presentacion;unidades\nFOC-1;Foco;Pack x60;30\n")
+	review := soleReview(t, client)
+	summary, err := catalogimport.Summarize(client.Context(), review)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewURL := fmt.Sprintf("%s/import-reviews/%d", base, review.ID)
+	client.Get(reviewURL).AssertInertia("Admin/ImportReview").
+		AssertProp("summary.price_changes.count", 2).
+		AssertProp("summary.price_changes.rows.0.list.name", "Minorista").
+		AssertProp("summary.price_changes.rows.0.list.currency", "ARS").
+		AssertProp("summary.price_changes.rows.0.from.pack_price_cents", "200000").
+		AssertProp("summary.price_changes.rows.0.to.pack_price_cents", nil).
+		AssertProp("summary.price_changes.rows.1.list", nil).
+		AssertProp("summary.price_changes.rows.1.from.pack_price_cents", "100000").
+		AssertProp("summary.price_changes.rows.1.to.pack_price_cents", nil)
+
+	// Moving the catalog invalidates the version the member saw.
+	client.Create(factories.Product.Recycle(workspace), func(p *models.Product) { p.SKU = "TARDE"; p.Active = true })
+	client.From(reviewURL).PostJSON(base+"/imports", map[string]any{
+		"review_id": review.ID, "version": summary.Version, "hide_missing": true,
+	}).AssertInvalid("version")
+	if len(queued.Pushed[catalogimport.ImportCatalog]()) != 0 {
+		t.Fatal("stale confirmation queued an import")
+	}
+	soleReview(t, client)
 }
 
 func TestImportKeepsMissingProductsUnlessAsked(t *testing.T) {
@@ -138,7 +182,7 @@ func TestImportReviewRefusesUnreadableFilesAndOtherPeoplesReviews(t *testing.T) 
 	other := client.NewBrowser().ActingAs(stranger.User)
 	otherBase := fmt.Sprintf("/admin/%d", stranger.WorkspaceID)
 	other.Get(fmt.Sprintf("%s/import-reviews/%d", otherBase, review.ID)).AssertNotFound()
-	other.PostJSON(otherBase+"/imports", map[string]any{"review_id": review.ID})
+	other.PostJSON(otherBase+"/imports", map[string]any{"review_id": review.ID, "version": "any"})
 	soleReview(t, client)
 
 	client.DeleteJSON(fmt.Sprintf("%s/import-reviews/%d", base, review.ID)).AssertRedirect(base + "/imports")

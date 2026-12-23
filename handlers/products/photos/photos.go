@@ -4,6 +4,8 @@
 package photos
 
 import (
+	"errors"
+
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/validation"
@@ -58,16 +60,25 @@ func Store(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	var image models.ProductImage
 	err = access.Write(r, func(r *web.Request) error {
 		product, err := admin.ScopedRoute[models.Product](access, r, "product")
 		if err != nil {
 			return err
 		}
-		_, err = productimages.New(access.Workspace.ID).ReplaceCover(r, product, form.Image)
+		image, err = productimages.New(access.Workspace.ID).ReplaceCover(r, product, form.Image)
 		return err
 	})
 	if err != nil {
 		return web.Fail(err)
+	}
+	// The file is stored after the commit; when that fails its row is gone.
+	stored, err := admin.Scoped[models.ProductImage](access).WhereEq("id", image.ID).Exists(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !stored {
+		return web.Fail(errors.New("photos: the uploaded photo could not be stored"))
 	}
 	return web.NoContent()
 }

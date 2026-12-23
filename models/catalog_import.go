@@ -27,7 +27,7 @@ type CatalogImport struct {
 	ImportedByMemberID int64                           `json:"imported_by_member_id"`
 	Filename           string                          `json:"filename"`
 	StoragePath        string                          `json:"-"`
-	HideMissing        bool                            `json:"hide_missing"`
+	HideProductIDs     *db.JSON[[]int64]               `json:"-" db:"hide_product_ids_json"`
 	Status             ImportStatus                    `json:"status"`
 	TotalRows          int64                           `json:"total_rows"`
 	ImportedRows       int64                           `json:"imported_rows"`

@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { matchPhotos } from './photoMatch';
 
-const products = [{ sku: 'FOC-001' }, { sku: 'A.1' }, { sku: 'A-1' }, { sku: 'Caño 20' }];
+const products = [{ sku: 'FOC-001' }, { sku: 'A.1' }, { sku: 'A-1' }, { sku: 'Caño 20' }, { sku: 'B1' }, { sku: 'b1' }];
 const match = (...names: string[]) => {
     const { matched, repeated, unmatched } = matchPhotos(
         names.map((name) => ({ name })),
@@ -32,6 +32,8 @@ test('keeps the first photo of a product and reports its copies', () => {
     });
 });
 
-test('never guesses between SKUs that only differ in punctuation', () => {
+test('never guesses between SKUs that only differ in punctuation or case', () => {
+    expect(match('B1.jpg')).toMatchObject({ matched: [['B1.jpg', 'B1']] });
+    expect(match('B-1.jpg')).toMatchObject({ unmatched: ['B-1.jpg'] });
     expect(match('a1.jpg', 'A-1.jpg')).toMatchObject({ matched: [['A-1.jpg', 'A-1']], unmatched: ['a1.jpg'] });
 });

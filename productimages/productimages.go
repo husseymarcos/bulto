@@ -135,6 +135,8 @@ func (s Service) Attach(ctx context.Context, product models.Product, upload Uplo
 // ReplaceCover puts an uploaded photo where the product's first one was,
 // so it becomes the photo buyers see. A product without photos just
 // gets it attached. Like Attach and Remove, files move only on commit.
+// The old cover goes last: if storing the new one fails, that callback stops
+// the ones after it and the product keeps the photo it had.
 func (s Service) ReplaceCover(ctx context.Context, product models.Product, upload Upload) (models.ProductImage, error) {
 	return db.TransactionValue(ctx, func(tx context.Context) (models.ProductImage, error) {
 		cover, err := s.cover(tx, product.ID)
@@ -151,7 +153,7 @@ func (s Service) ReplaceCover(ctx context.Context, product models.Product, uploa
 		if err := model.Update(tx, &image, db.Values{"sort_order": cover.SortOrder - 1}); err != nil {
 			return models.ProductImage{}, err
 		}
-		return image, s.Remove(tx, cover)
+		return image, db.AfterCommit(tx, func(ctx context.Context) error { return s.Remove(ctx, cover) })
 	})
 }
 

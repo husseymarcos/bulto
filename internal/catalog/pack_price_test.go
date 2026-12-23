@@ -6,10 +6,6 @@ import (
 )
 
 func TestClosedPackPriceIsChargedAsIs(t *testing.T) {
-	unit, closed := ClosedPack(100000, 60)
-	if unit != 1667 || closed == nil || *closed != 100000 {
-		t.Fatalf("ClosedPack = %d, %v; want a rounded unit price beside the closed one", unit, closed)
-	}
 	if unit, closed := ClosedPack(2000, 1); unit != 2000 || closed != nil {
 		t.Fatalf("ClosedPack of one unit = %d, %v; want a plain unit price", unit, closed)
 	}

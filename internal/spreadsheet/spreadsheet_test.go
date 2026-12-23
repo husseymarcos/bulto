@@ -55,14 +55,14 @@ func TestReadReportsBadRowsAndKeepsTheRest(t *testing.T) {
 
 func TestReadTakesAClosedPackPrice(t *testing.T) {
 	rows, errs, err := Read("lista.csv", []byte("sku;nombre;presentacion;unidades;precio;precio_pack\n"+
-		"A-1;Foco;Pack x60;60;16,67;1.000,00\n"+
+		"A-1;Foco;Pack x60;60;gratis;1.000,00\n"+
 		"A-1;Foco;Unidad;1;20,00;\n"+
 		"B-2;Cable;Pack x10;10;;gratis\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 2 || rows[0].PackPriceCents == nil || *rows[0].PackPriceCents != 100000 {
-		t.Fatalf("rows = %+v, want the pack at 100000 cents", rows)
+	if len(rows) != 2 || rows[0].PackPriceCents == nil || *rows[0].PackPriceCents != 100000 || rows[0].PriceCents != nil {
+		t.Fatalf("rows = %+v, want the pack at 100000 cents and the unit column ignored", rows)
 	}
 	if rows[1].PackPriceCents != nil || rows[1].PriceCents == nil || *rows[1].PriceCents != 2000 {
 		t.Fatalf("unit row = %s, want only a unit price", describeRow(rows[1]))

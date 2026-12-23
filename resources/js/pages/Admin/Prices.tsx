@@ -32,9 +32,11 @@ function PriceRow({ tier, symbol, action }: { tier: TierPrice; symbol: string; a
         unit: formatMoneyInput(tier.unit_price_cents),
         pack: tier.unit_price_cents === null ? '' : formatMoneyInput(packCents(tier)),
     };
-    const [typed, setTyped] = useState<'unit' | 'pack'>(tier.pack_price_cents === null ? 'unit' : 'pack');
+    const savedAs = tier.pack_price_cents === null ? 'unit' : 'pack';
+    const [typed, setTyped] = useState<'unit' | 'pack'>(savedAs);
     const [values, setValues] = useState(saved);
-    const changed = values[typed] !== saved[typed];
+    // The same amount typed on the other side still changes what the pack costs.
+    const changed = values[typed] !== saved[typed] || (typed !== savedAs && values[typed] !== '');
 
     const field = (side: 'unit' | 'pack', name: string, error?: string) => (
         <Field label={`${symbol} ${name} · ${tier.label}`} error={error}>

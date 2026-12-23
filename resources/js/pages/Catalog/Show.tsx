@@ -954,11 +954,7 @@ export default function Show({
                                     >
                                         {!phone_required && <WhatsAppIcon className="size-5 shrink-0" />}
                                         <span className="truncate">
-                                            {demo
-                                                ? 'Ver el mensaje de WhatsApp'
-                                                : phone_required
-                                                  ? 'Enviar pedido'
-                                                  : `Enviar pedido a ${workspace.name}`}
+                                            {demo ? 'Ver el mensaje de WhatsApp' : `Enviar pedido a ${workspace.name}`}
                                         </span>
                                     </button>
                                     <p className="-mt-1 text-center text-xs text-neutral-500">

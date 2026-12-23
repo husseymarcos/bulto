@@ -3,6 +3,8 @@ package catalogimport
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -21,6 +23,10 @@ import (
 // ErrReviewGone reports a review somebody already confirmed or discarded.
 var ErrReviewGone = errors.New("catalogimport: the review was already confirmed or discarded")
 
+// ErrReviewChanged reports a catalog that no longer matches the summary the
+// member confirmed.
+var ErrReviewChanged = errors.New("catalogimport: the catalog changed since the review")
+
 // maxListed caps each list of a Summary. Its count is always complete.
 const maxListed = 200
 
@@ -34,6 +40,10 @@ type Summary struct {
 	Missing      Listed[Named]                `json:"missing"`
 	Inactive     Listed[Named]                `json:"inactive"`
 	Rejected     Listed[spreadsheet.RowError] `json:"rejected"`
+	// Version identifies everything above, lists in full.
+	Version string `json:"version"`
+
+	missingIDs []int64
 }
 
 // Listed is a count with its first rows.
@@ -56,13 +66,21 @@ type Named struct {
 }
 
 // PriceChange is one presentation of a stored product that would cost
-// something else. Permille is how much its unit price moves.
+// something else. Permille is how much its unit price moves. List is set when
+// the price belongs to another list than the imported one.
 type PriceChange struct {
 	Named
-	Tier     string `json:"tier"`
-	From     Price  `json:"from"`
-	To       Price  `json:"to"`
-	Permille int64  `json:"permille"`
+	List     *ListName `json:"list"`
+	Tier     string    `json:"tier"`
+	From     Price     `json:"from"`
+	To       Price     `json:"to"`
+	Permille int64     `json:"permille"`
+}
+
+// ListName is a price list as the review names it.
+type ListName struct {
+	Name     string `json:"name"`
+	Currency string `json:"currency"`
 }
 
 // Price is a presentation's price: per unit, and for the whole pack when that
@@ -126,12 +144,26 @@ func Discard(ctx context.Context, review models.ImportReview) error {
 	return nil
 }
 
-// Confirm queues the import of a reviewed file. With hideMissing, active
-// products the file does not name stop showing once it is applied.
-func Confirm(ctx context.Context, member models.WorkspaceMember, review models.ImportReview, hideMissing bool) error {
+// Confirm queues the import of a reviewed file. version is the Summary the
+// member saw; if the catalog moved since, it answers ErrReviewChanged. With
+// hideMissing, the products that summary listed as missing stop showing once
+// the file is applied.
+func Confirm(ctx context.Context, member models.WorkspaceMember, review models.ImportReview, version string, hideMissing bool) error {
+	summary, err := Summarize(ctx, review)
+	if err != nil {
+		return err
+	}
+	if summary.Version != version {
+		return ErrReviewChanged
+	}
+	var hidden *db.JSON[[]int64]
+	if hideMissing {
+		ids := db.NewJSON(summary.missingIDs)
+		hidden = &ids
+	}
 	return enqueue(ctx, models.CatalogImport{
 		WorkspaceID: review.WorkspaceID, PriceListID: review.PriceListID, ImportedByMemberID: member.ID,
-		Filename: review.Filename, StoragePath: review.StoragePath, HideMissing: hideMissing,
+		Filename: review.Filename, StoragePath: review.StoragePath, HideProductIDs: hidden,
 	}, func(ctx context.Context) error {
 		// The row is the claim: of two confirmations only one deletes it.
 		claimed, err := model.Query[models.ImportReview]().WhereEq("id", review.ID).Delete(ctx)
@@ -156,6 +188,10 @@ func Summarize(ctx context.Context, review models.ImportReview) (Summary, error)
 	if err != nil {
 		return Summary{}, err
 	}
+	closedElsewhere, err := closedInOtherLists(ctx, review.WorkspaceID, review.PriceListID)
+	if err != nil {
+		return Summary{}, err
+	}
 	bySKU := make(map[string]storedProduct, len(products))
 	for _, product := range products {
 		bySKU[product.SKU] = product
@@ -163,11 +199,13 @@ func Summarize(ctx context.Context, review models.ImportReview) (Summary, error)
 
 	// A later row for the same presentation wins, as it does when importing.
 	type rowKey struct{ sku, tier string }
-	type sheetPrice struct {
+	// price stays nil when no row of the presentation has one.
+	type sheetTier struct {
 		key   rowKey
-		price Price
+		units int64
+		price *Price
 	}
-	var order []sheetPrice
+	var order []sheetTier
 	position := map[rowKey]int{}
 	names := map[string]string{}
 	activates := map[string]*bool{}
@@ -180,17 +218,20 @@ func Summarize(ctx context.Context, review models.ImportReview) (Summary, error)
 		if row.Active != nil {
 			activates[row.SKU] = row.Active
 		}
-		price, priced := sheetRowPrice(row)
-		if !priced {
-			continue
-		}
 		key := rowKey{row.SKU, row.TierLabel}
-		if at, seen := position[key]; seen {
-			order[at].price = price
-			continue
+		at, seen := position[key]
+		if !seen {
+			at = len(order)
+			position[key] = at
+			order = append(order, sheetTier{key: key, units: row.UnitsPerPack})
 		}
-		position[key] = len(order)
-		order = append(order, sheetPrice{key, price})
+		entry := &order[at]
+		if price := sheetRowPrice(row); price != nil {
+			entry.price = price
+		} else if entry.price != nil && entry.units != row.UnitsPerPack {
+			entry.price = entry.price.resized(row.UnitsPerPack)
+		}
+		entry.units = row.UnitsPerPack
 	}
 
 	summary := Summary{Products: len(skus), Rejected: listed(rejected)}
@@ -216,18 +257,37 @@ func Summarize(ctx context.Context, review models.ImportReview) (Summary, error)
 			continue
 		}
 		tier, stored := tiers[tierKey{product.ID, entry.key.tier}]
+		change := PriceChange{Named: Named{SKU: entry.key.sku, Name: names[entry.key.sku]}, Tier: entry.key.tier}
+		if stored && tier.UnitsPerPack != entry.units {
+			// Another pack size drops the closed price in every list.
+			for _, other := range closedElsewhere[tier.ID] {
+				change.List = &ListName{Name: other.ListName, Currency: other.Currency}
+				change.From = Price{UnitsPerPack: tier.UnitsPerPack, UnitPriceCents: other.UnitPriceCents, PackPriceCents: &other.PackPriceCents}
+				change.To = *change.From.resized(entry.units)
+				changes = append(changes, change)
+			}
+			change.List = nil
+		}
 		if !stored || tier.UnitPriceCents == nil {
-			summary.NewPrices++
+			if entry.price != nil {
+				summary.NewPrices++
+			}
 			continue
 		}
-		from := Price{UnitsPerPack: tier.UnitsPerPack, UnitPriceCents: *tier.UnitPriceCents, PackPriceCents: tier.PackPriceCents}
-		if from.equal(entry.price) {
+		change.From = Price{UnitsPerPack: tier.UnitsPerPack, UnitPriceCents: *tier.UnitPriceCents, PackPriceCents: tier.PackPriceCents}
+		switch {
+		case entry.price != nil:
+			change.To = *entry.price
+		case tier.PackPriceCents != nil && tier.UnitsPerPack != entry.units:
+			change.To = *change.From.resized(entry.units)
+		default:
 			continue
 		}
-		changes = append(changes, PriceChange{
-			Named: Named{SKU: entry.key.sku, Name: names[entry.key.sku]}, Tier: entry.key.tier,
-			From: from, To: entry.price, Permille: permille(from.UnitPriceCents, entry.price.UnitPriceCents),
-		})
+		if change.From.equal(change.To) {
+			continue
+		}
+		change.Permille = permille(change.From.UnitPriceCents, change.To.UnitPriceCents)
+		changes = append(changes, change)
 	}
 	// The biggest jumps first: that is where a typo in the sheet shows.
 	slices.SortStableFunc(changes, func(a, b PriceChange) int {
@@ -238,12 +298,25 @@ func Summarize(ctx context.Context, review models.ImportReview) (Summary, error)
 	var missing []Named
 	for _, product := range missingFrom(products, rows, rejected) {
 		missing = append(missing, Named{SKU: product.SKU, Name: product.Name})
+		summary.missingIDs = append(summary.missingIDs, product.ID)
 	}
 	summary.Missing = listed(missing)
+	seen, err := json.Marshal([]any{summary.NewProducts, summary.NewPrices, changes, summary.missingIDs, inactive})
+	if err != nil {
+		return Summary{}, err
+	}
+	summary.Version = fmt.Sprintf("%x", sha256.Sum256(seen))
 	return summary, nil
 }
 
-func sheetRowPrice(row spreadsheet.Row) (Price, bool) {
+// resized is what the price becomes in a pack of another size: the closed
+// amount was for the old pack, so only the unit price is left.
+func (p Price) resized(units int64) *Price {
+	return &Price{UnitsPerPack: units, UnitPriceCents: p.UnitPriceCents}
+}
+
+// sheetRowPrice is the price a row sets, or nil when it has none.
+func sheetRowPrice(row spreadsheet.Row) *Price {
 	price := Price{UnitsPerPack: row.UnitsPerPack}
 	switch {
 	case row.PackPriceCents != nil:
@@ -251,9 +324,9 @@ func sheetRowPrice(row spreadsheet.Row) (Price, bool) {
 	case row.PriceCents != nil:
 		price.UnitPriceCents = *row.PriceCents
 	default:
-		return Price{}, false
+		return nil
 	}
-	return price, true
+	return &price
 }
 
 func permille(from, to int64) int64 {
@@ -281,6 +354,7 @@ type tierKey struct {
 }
 
 type storedTier struct {
+	ID             int64  `db:"id"`
 	ProductID      int64  `db:"product_id"`
 	Label          string `db:"label"`
 	UnitsPerPack   int64  `db:"units_per_pack"`
@@ -290,7 +364,7 @@ type storedTier struct {
 
 func storedTiers(ctx context.Context, workspaceID, priceListID int64) (map[tierKey]storedTier, error) {
 	rows, err := db.Table("packaging_tiers").
-		Select("packaging_tiers.product_id", "packaging_tiers.label", "packaging_tiers.units_per_pack",
+		Select("packaging_tiers.id", "packaging_tiers.product_id", "packaging_tiers.label", "packaging_tiers.units_per_pack",
 			"price_list_items.unit_price_cents", "price_list_items.pack_price_cents").
 		LeftJoinOn("price_list_items", func(q *db.Query) *db.Query {
 			return q.WhereColumn("price_list_items.packaging_tier_id", "=", "packaging_tiers.id").
@@ -306,6 +380,34 @@ func storedTiers(ctx context.Context, workspaceID, priceListID int64) (map[tierK
 		tiers[tierKey{row.ProductID, row.Label}] = row
 	}
 	return tiers, nil
+}
+
+type closedPrice struct {
+	TierID         int64  `db:"packaging_tier_id"`
+	ListName       string `db:"name"`
+	Currency       string `db:"currency"`
+	UnitPriceCents int64  `db:"unit_price_cents"`
+	PackPriceCents int64  `db:"pack_price_cents"`
+}
+
+// closedInOtherLists is the closed pack prices outside priceListID, by tier.
+func closedInOtherLists(ctx context.Context, workspaceID, priceListID int64) (map[int64][]closedPrice, error) {
+	rows, err := db.Table("price_list_items").
+		Select("price_list_items.packaging_tier_id", "price_lists.name", "price_lists.currency",
+			"price_list_items.unit_price_cents", "price_list_items.pack_price_cents").
+		Join("price_lists", "price_lists.id", "=", "price_list_items.price_list_id").
+		WhereEq("price_list_items.workspace_id", workspaceID).
+		Where("price_list_items.price_list_id", "!=", priceListID).
+		WhereNotNull("price_list_items.pack_price_cents").
+		OrderBy("price_list_items.id").Get[closedPrice](ctx)
+	if err != nil {
+		return nil, err
+	}
+	prices := make(map[int64][]closedPrice)
+	for _, row := range rows {
+		prices[row.TierID] = append(prices[row.TierID], row)
+	}
+	return prices, nil
 }
 
 // missingFrom is the active products a file does not name. A product whose row
@@ -327,16 +429,8 @@ func missingFrom(products []storedProduct, rows []spreadsheet.Row, rejected []sp
 	return missing
 }
 
-// hideMissing deactivates the products missingFrom finds once the file is applied.
-func hideMissing(ctx context.Context, workspaceID int64, rows []spreadsheet.Row, rejected []spreadsheet.RowError) error {
-	products, err := storedProducts(ctx, workspaceID)
-	if err != nil {
-		return err
-	}
-	var ids []int64
-	for _, product := range missingFrom(products, rows, rejected) {
-		ids = append(ids, product.ID)
-	}
+// hide deactivates products of the workspace.
+func hide(ctx context.Context, workspaceID int64, ids []int64) error {
 	for chunk := range slices.Chunk(ids, 500) {
 		if _, err := model.Query[models.Product]().WhereEq("workspace_id", workspaceID).
 			WhereIn("id", chunk).Update(ctx, db.Values{"active": false}); err != nil {

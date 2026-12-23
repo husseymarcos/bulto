@@ -69,6 +69,9 @@ func enqueue(ctx context.Context, imp models.CatalogImport, claim func(context.C
 	if err != nil {
 		return err
 	}
+	// The record is committed: a request canceled now must not leave it queued
+	// with no job.
+	ctx = context.WithoutCancel(ctx)
 	if _, err := queue.Dispatch(ctx, ImportCatalog{ImportID: imp.ID}); err != nil {
 		_ = recordFailure(ctx, imp.ID, interruptedMessage)
 		return err

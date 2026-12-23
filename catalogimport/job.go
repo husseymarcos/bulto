@@ -79,7 +79,7 @@ func (j ImportCatalog) Handle(ctx context.Context) error {
 		errs = append(errs, chunkErrs...)
 	}
 	if imported > 0 {
-		err := arrange(ctx, imp, rows, unread)
+		err := arrange(ctx, imp, rows)
 		if errors.Is(err, models.ErrMemberNotActive) || errors.Is(err, models.ErrMemberNotAdmin) {
 			return fail(demotedMessage)
 		}
@@ -95,8 +95,8 @@ func (j ImportCatalog) Handle(ctx context.Context) error {
 }
 
 // arrange does what only the whole file can tell, once its rows are in: the
-// order of the categories, and which products it no longer names.
-func arrange(ctx context.Context, imp models.CatalogImport, rows []spreadsheet.Row, unread []spreadsheet.RowError) error {
+// order of the categories, and that the products it left out can go.
+func arrange(ctx context.Context, imp models.CatalogImport, rows []spreadsheet.Row) error {
 	return models.WithWorkspaceAdminByMemberID(ctx, imp.ImportedByMemberID, imp.WorkspaceID, func(tx context.Context, _ models.WorkspaceMember) error {
 		var categories []string
 		seen := map[string]bool{}
@@ -109,10 +109,10 @@ func arrange(ctx context.Context, imp models.CatalogImport, rows []spreadsheet.R
 		if err := catalogwrite.New(imp.WorkspaceID).OrderCategories(tx, categories); err != nil {
 			return err
 		}
-		if !imp.HideMissing {
+		if imp.HideProductIDs == nil {
 			return nil
 		}
-		return hideMissing(tx, imp.WorkspaceID, rows, unread)
+		return hide(tx, imp.WorkspaceID, imp.HideProductIDs.V)
 	})
 }
 

@@ -206,16 +206,18 @@ func parseRow(cells []cell, columns columnIndex, arenas *arenas, number int64) (
 			*count.into = n
 		}
 	}
+	// A closed pack price wins, so the unit price beside it is not even read.
 	for _, price := range []struct {
 		column int
 		into   **int64
-	}{{columns.price, &row.PriceCents}, {columns.packPrice, &row.PackPriceCents}} {
+	}{{columns.packPrice, &row.PackPriceCents}, {columns.price, &row.PriceCents}} {
 		cents, present, err := priceCell(cells, price.column)
 		if err != nil {
 			return Row{}, fmt.Sprintf("el precio %q no es válido. Usá, por ejemplo, 1.234,56.", cellAt(cells, price.column))
 		}
 		if present {
 			*price.into = arenas.centsPtr(cents)
+			break
 		}
 	}
 	return row, ""

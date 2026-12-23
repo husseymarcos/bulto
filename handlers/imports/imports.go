@@ -11,16 +11,21 @@ import (
 
 	"app/catalogimport"
 	"app/handlers/admin"
+	"app/httperr"
 	"app/models"
 )
 
 type importForm struct {
-	ReviewID    int64 `json:"review_id"`
-	HideMissing bool  `json:"hide_missing"`
+	ReviewID    int64  `json:"review_id"`
+	Version     string `json:"version"`
+	HideMissing bool   `json:"hide_missing"`
 }
 
 func (f *importForm) Rules() validation.Rules {
-	return validation.For(f, rule.Field(&f.ReviewID, rule.Required, rule.Min(1)))
+	return validation.For(f,
+		rule.Field(&f.ReviewID, rule.Required, rule.Min(1)),
+		rule.Field(&f.Version, rule.Required),
+	)
 }
 
 func Index(r *web.Request) *web.Response {
@@ -56,11 +61,14 @@ func Store(r *web.Request) *web.Response {
 	done := web.RedirectRoute("admin.imports.index", "workspace", access.Workspace.ID)
 	review, err := admin.Scoped[models.ImportReview](access).WhereEq("id", form.ReviewID).First(r)
 	if err == nil {
-		err = catalogimport.Confirm(r, access.Member, review, form.HideMissing)
+		err = catalogimport.Confirm(r, access.Member, review, form.Version, form.HideMissing)
 	}
 	// A second tap on the button finds its import already in the history.
 	if db.IsNotFound(err) || errors.Is(err, catalogimport.ErrReviewGone) {
 		return done
+	}
+	if errors.Is(err, catalogimport.ErrReviewChanged) {
+		return web.Fail(httperr.Invalid("version", "Tu catálogo cambió mientras revisabas. Mirá de nuevo y tocá Importar."))
 	}
 	if err != nil {
 		return web.Fail(err)

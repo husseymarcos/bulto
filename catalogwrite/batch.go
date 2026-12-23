@@ -12,6 +12,7 @@ import (
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 
+	pricing "app/internal/catalog"
 	"app/models"
 )
 
@@ -32,12 +33,15 @@ type Batch struct {
 
 // Row is one import-style row for Batch.ApplyRows. Category decides the
 // product's category by name: nil leaves any stored category alone. A
-// nil PriceCents leaves any stored price alone.
+// row with neither price leaves any stored price alone.
 type Row struct {
 	Category   *string
 	Patch      ProductPatch
 	Tier       TierInput
 	PriceCents *int64
+	// PackPriceCents is a closed price for the whole pack. It wins over
+	// PriceCents when a row has both.
+	PackPriceCents *int64
 }
 
 // RowError reports one row ApplyRows rejected. Index is the row's
@@ -231,6 +235,8 @@ type stagedBatch struct {
 	tierUpdates    []*stagedTier
 	newItems       []*stagedItem
 	itemUpdates    []*stagedItem
+	// resized holds stored tiers whose units per pack changed.
+	resized []int64
 
 	catRemap  map[int64]int64
 	prodRemap map[int64]int64
@@ -249,6 +255,11 @@ type stagedTier struct {
 	models.PackagingTier
 	isNew bool
 	dirty bool
+}
+
+type stagedPrice struct {
+	unitCents int64
+	packCents *int64
 }
 
 type stagedItem struct {
@@ -388,10 +399,19 @@ func (s *stagedBatch) stageRow(row Row) error {
 		return ErrTierNotOnProduct
 	}
 	// Price: shared limits, checked before anything is staged.
-	if row.PriceCents != nil {
+	var price *stagedPrice
+	switch {
+	case row.PackPriceCents != nil:
+		if err := validatePrice(*row.PackPriceCents); err != nil {
+			return err
+		}
+		unit, pack := pricing.ClosedPack(*row.PackPriceCents, row.Tier.UnitsPerPack)
+		price = &stagedPrice{unitCents: unit, packCents: pack}
+	case row.PriceCents != nil:
 		if err := validatePrice(*row.PriceCents); err != nil {
 			return err
 		}
+		price = &stagedPrice{unitCents: *row.PriceCents}
 	}
 
 	// Stage: category, created on its first successful sighting.
@@ -456,6 +476,13 @@ func (s *stagedBatch) stageRow(row Row) error {
 		tier = matched
 		if row.Tier.Label != tier.Label || row.Tier.UnitsPerPack != tier.UnitsPerPack ||
 			row.Tier.MinPacks != tier.MinPacks {
+			if row.Tier.UnitsPerPack != tier.UnitsPerPack && !tier.isNew {
+				s.resized = append(s.resized, tier.ID)
+				// flush drops the closed prices this pack had in every list.
+				if item, ok := s.prices[tier.ID]; ok {
+					item.PackPriceCents = nil
+				}
+			}
 			tier.Label, tier.UnitsPerPack, tier.MinPacks = row.Tier.Label, row.Tier.UnitsPerPack, row.Tier.MinPacks
 			if !tier.dirty && !tier.isNew {
 				tier.dirty = true
@@ -472,10 +499,10 @@ func (s *stagedBatch) stageRow(row Row) error {
 		s.newTiers = append(s.newTiers, tier)
 	}
 	// Stage: price update-or-create.
-	if row.PriceCents != nil {
+	if price != nil {
 		if item, ok := s.prices[tier.ID]; ok {
-			if *row.PriceCents != item.UnitPriceCents {
-				item.UnitPriceCents = *row.PriceCents
+			if price.unitCents != item.UnitPriceCents || !ptrEqual(price.packCents, item.PackPriceCents) {
+				item.UnitPriceCents, item.PackPriceCents = price.unitCents, price.packCents
 				if !item.dirty && !item.isNew {
 					item.dirty = true
 					s.itemUpdates = append(s.itemUpdates, item)
@@ -484,7 +511,7 @@ func (s *stagedBatch) stageRow(row Row) error {
 		} else {
 			item := &stagedItem{PriceListItem: models.PriceListItem{
 				ID: s.tempID(), WorkspaceID: s.workspaceID, PriceListID: s.priceListID,
-				PackagingTierID: tier.ID, UnitPriceCents: *row.PriceCents,
+				PackagingTierID: tier.ID, UnitPriceCents: price.unitCents, PackPriceCents: price.packCents,
 			}, isNew: true}
 			s.prices[tier.ID] = item
 			s.newItems = append(s.newItems, item)
@@ -604,6 +631,9 @@ func (s *stagedBatch) flush(ctx context.Context) error {
 		if err := s.flushTierUpdates(ctx, ws, now); err != nil {
 			return err
 		}
+		if err := dropPackPrices(ctx, ws, s.resized); err != nil {
+			return err
+		}
 	}
 
 	// Tier inserts. New tiers per product have distinct sort orders
@@ -655,6 +685,7 @@ func (s *stagedBatch) flush(ctx context.Context) error {
 				"workspace_id": ws, "price_list_id": s.priceListID,
 				"packaging_tier_id": s.resolveTier(si.PackagingTierID),
 				"unit_price_cents":  si.UnitPriceCents,
+				"pack_price_cents":  si.PackPriceCents,
 				"created_at":        now, "updated_at": now,
 			})
 		}
@@ -848,16 +879,16 @@ func (s *stagedBatch) flushItemUpdates(ctx context.Context, workspaceID int64, n
 		part := s.itemUpdates[start:min(start+chunk, len(s.itemUpdates))]
 		sb.Reset()
 		sb.Grow(180 + len(part)*8)
-		sb.WriteString("WITH v(id, unit_price_cents) AS (VALUES ")
-		args := make([]any, 0, len(part)*2+2)
+		sb.WriteString("WITH v(id, unit_price_cents, pack_price_cents) AS (VALUES ")
+		args := make([]any, 0, len(part)*3+2)
 		for i, si := range part {
 			if i > 0 {
 				sb.WriteByte(',')
 			}
-			sb.WriteString("(?,?)")
-			args = append(args, si.ID, si.UnitPriceCents)
+			sb.WriteString("(?,?,?)")
+			args = append(args, si.ID, si.UnitPriceCents, si.PackPriceCents)
 		}
-		sb.WriteString(") UPDATE price_list_items SET unit_price_cents = v.unit_price_cents, updated_at = ? FROM v WHERE price_list_items.workspace_id = ? AND price_list_items.id = v.id")
+		sb.WriteString(") UPDATE price_list_items SET unit_price_cents = v.unit_price_cents, pack_price_cents = v.pack_price_cents, updated_at = ? FROM v WHERE price_list_items.workspace_id = ? AND price_list_items.id = v.id")
 		args = append(args, now, workspaceID)
 		res, err := conn.ExecContext(ctx, bindPlaceholders(conn.Dialect(), sb.String()), args...)
 		if err != nil {

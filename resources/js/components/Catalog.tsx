@@ -81,30 +81,42 @@ export function ProductImage({
 /**
  * The buyer catalog card, shared by the storefront grid and the admin live
  * preview so the preview cannot drift from what buyers see. Interactive
- * when `onSelect` is given (a button); otherwise a static preview.
+ * when `onSelect` is given: the photo and text open the product, and `action`
+ * sits under them. Otherwise a static preview.
  * `priceCents` omitted hides the price block (the editor preview, whose
- * prices live in price lists); `null` renders "A cotizar".
+ * prices live in price lists); `null` renders "A cotizar". Every line keeps to
+ * one row and `reserveTiers` holds an empty one, because the virtual grid
+ * needs all cards equally tall.
  */
 export const BuyerProductCard = memo(function BuyerProductCard({
+    sku,
     name,
     stockStatus,
     thumbUrl,
     tierLabels,
     priceCents,
+    perUnit = true,
+    reserveTiers = false,
     currency = 'ARS',
     inCart = 0,
     onSelect,
+    action,
     nameFallback,
     tiersFallback,
 }: {
+    sku?: string;
     name: string;
     stockStatus: string;
     thumbUrl: string | null;
     tierLabels: string[];
     priceCents?: string | number | null;
+    /** Says "c/u": the product is also sold by the pack. */
+    perUnit?: boolean;
+    reserveTiers?: boolean;
     currency?: string;
     inCart?: number;
     onSelect?: () => void;
+    action?: ReactNode;
     nameFallback?: string;
     tiersFallback?: string;
 }) {
@@ -129,42 +141,50 @@ export const BuyerProductCard = memo(function BuyerProductCard({
                     </span>
                 )}
             </span>
-            <span className="grid gap-1 px-1 pb-1">
+            <span className="grid min-w-0 gap-1 px-1 pb-1">
+                {sku !== undefined && (
+                    <span className="block h-4 truncate font-mono text-[11px] leading-4 text-neutral-500">{sku}</span>
+                )}
                 <span
                     className={`line-clamp-2 min-h-10 text-sm leading-5 font-medium ${nameMissing ? 'text-neutral-500' : 'text-white'}`}
                 >
                     {displayName}
                 </span>
-                {priceCents !== undefined &&
-                    (priceCents !== null ? (
-                        <>
-                            <span className="text-xs text-neutral-500">desde</span>
-                            <span className="-mt-1 flex items-baseline gap-1.5">
+                {(tiersText || reserveTiers) && (
+                    <span className="h-4 truncate text-xs text-neutral-500">{tiersText}</span>
+                )}
+                {priceCents !== undefined && (
+                    <span className="flex h-6 items-baseline gap-1.5 whitespace-nowrap">
+                        {priceCents === null ? (
+                            <span className="text-sm leading-6 font-medium text-neutral-300">A cotizar</span>
+                        ) : (
+                            <>
                                 <span className="text-base font-semibold text-white tabular-nums">
                                     {formatMoney(priceCents, currency)}
                                 </span>
-                                <span className="text-xs text-neutral-500">c/u</span>
-                            </span>
-                        </>
-                    ) : (
-                        <span className="text-sm font-medium text-neutral-300">A cotizar</span>
-                    ))}
-                <span className="text-xs text-neutral-500">{tiersText}</span>
+                                {perUnit && <span className="text-xs text-neutral-500">c/u</span>}
+                            </>
+                        )}
+                    </span>
+                )}
             </span>
         </>
     );
     if (onSelect) {
         return (
-            <button
-                type="button"
-                onClick={onSelect}
-                className={`gloss group grid h-full w-full cursor-pointer content-start gap-2.5 rounded-xl p-2 text-left transition-transform duration-150 ease-out active:scale-[0.98] ${focus}`}
-            >
-                {body}
-            </button>
+            <div className="gloss flex h-full flex-col gap-1.5 rounded-xl p-2">
+                <button
+                    type="button"
+                    onClick={onSelect}
+                    className={`grid w-full flex-1 cursor-pointer grid-cols-1 content-start gap-2.5 rounded-lg text-left transition-transform duration-150 ease-out active:scale-[0.98] ${focus}`}
+                >
+                    {body}
+                </button>
+                {action}
+            </div>
         );
     }
-    return <div className="gloss grid content-start gap-2.5 rounded-xl p-2">{body}</div>;
+    return <div className="gloss grid grid-cols-1 content-start gap-2.5 rounded-xl p-2">{body}</div>;
 });
 
 export function PackStepper({
@@ -179,10 +199,11 @@ export function PackStepper({
     min: number;
     label: string;
     disabled?: boolean;
-    size?: 'md' | 'sm';
+    /** `full` spans its container, big enough for a thumb. */
+    size?: 'md' | 'sm' | 'full';
     onChange: (packs: number) => void;
 }) {
-    const height = size === 'sm' ? 'h-8' : 'h-9';
+    const height = { sm: 'h-8', md: 'h-9', full: 'h-11 w-full' }[size];
     if (packs === 0) {
         return (
             <button
@@ -193,10 +214,11 @@ export function PackStepper({
             >
                 <Plus className="size-4" aria-hidden />
                 {disabled ? 'Sin stock' : min > 1 ? `Agregar ${min}` : 'Agregar'}
+                {size === 'full' && <span className="sr-only"> {label}</span>}
             </button>
         );
     }
-    const step = `grid h-full ${size === 'sm' ? 'w-8' : 'w-9'} cursor-pointer place-items-center rounded-md text-neutral-300 transition-colors hover:bg-white/5 hover:text-white active:scale-[0.94] ${focus}`;
+    const step = `grid h-full ${{ sm: 'w-8', md: 'w-9', full: 'w-11' }[size]} cursor-pointer place-items-center rounded-md text-neutral-300 transition-colors hover:bg-white/5 hover:text-white active:scale-[0.94] ${focus}`;
     return (
         <span className={`gloss-inset inline-flex ${height} shrink-0 items-center rounded-lg p-0.5`}>
             <button
@@ -208,7 +230,7 @@ export function PackStepper({
                 <Minus className="size-4" />
             </button>
             <span
-                className="min-w-8 text-center font-mono text-sm text-white tabular-nums"
+                className="min-w-8 flex-1 text-center font-mono text-sm text-white tabular-nums"
                 aria-label={`${packs} packs de ${label}`}
             >
                 {packs}

@@ -51,3 +51,49 @@ func (w Writer) DeleteCategory(ctx context.Context, category models.Category) er
 	}
 	return model.Delete(ctx, &category)
 }
+
+// CategoryOrder is how buyers and members read a workspace's categories: in
+// the order of the last spreadsheet that named them, then the rest by name. A
+// category no spreadsheet placed has sort_order 0.
+const CategoryOrder = "case when sort_order = 0 then 1 else 0 end, sort_order, name, id"
+
+// OrderCategories puts the named categories in the given order, the one the
+// wholesaler keeps in their spreadsheet. Categories the names leave out stay
+// where they are, so importing a sheet for part of the catalog only reorders
+// that part.
+func (w Writer) OrderCategories(ctx context.Context, names []string) error {
+	stored, err := scoped[models.Category](w.workspaceID).OrderByRaw(CategoryOrder).Get(ctx)
+	if err != nil {
+		return err
+	}
+	bySlug := make(map[string]models.Category, len(stored))
+	for _, category := range stored {
+		bySlug[category.Slug] = category
+	}
+	named := make([]models.Category, 0, len(stored))
+	taken := make(map[int64]bool, len(stored))
+	for _, name := range names {
+		category, ok := bySlug[Slug(name)]
+		if ok && !taken[category.ID] {
+			taken[category.ID] = true
+			named = append(named, category)
+		}
+	}
+	if len(named) == 0 {
+		return nil
+	}
+	for i, next := 0, 0; i < len(stored); i++ {
+		category := stored[i]
+		if taken[category.ID] {
+			category = named[next]
+			next++
+		}
+		if category.SortOrder == int64(i+1) {
+			continue
+		}
+		if err := model.Update(ctx, &category, db.Values{"sort_order": i + 1}); err != nil {
+			return err
+		}
+	}
+	return nil
+}

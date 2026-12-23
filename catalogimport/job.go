@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 
 	"go.laravel.com/db"
 	"go.laravel.com/model"
@@ -56,12 +57,7 @@ func (j ImportCatalog) Handle(ctx context.Context) error {
 		return fail("La lista de precios elegida ya no existe.")
 	}
 
-	data, err := readStored(ctx, imp.StoragePath)
-	if err != nil {
-		slog.ErrorContext(ctx, "reading an uploaded price list failed", "import_id", imp.ID, "err", err)
-		return fail("No pudimos leer el archivo. Volvé a subirlo.")
-	}
-	rows, errs, err := spreadsheet.Read(imp.StoragePath, data)
+	rows, unread, err := read(ctx, imp.StoragePath)
 	if err != nil {
 		return fail(err.Error())
 	}
@@ -69,7 +65,7 @@ func (j ImportCatalog) Handle(ctx context.Context) error {
 	if err := model.Update(ctx, &imp, db.Values{"status": models.ImportRunning}); err != nil {
 		return err
 	}
-	imported := int64(0)
+	imported, errs := int64(0), slices.Clone(unread)
 	for start := 0; start < len(rows); start += importChunkSize {
 		end := min(start+importChunkSize, len(rows))
 		count, chunkErrs, err := applyImportChunk(ctx, imp, imported, rows[start:end])
@@ -82,10 +78,41 @@ func (j ImportCatalog) Handle(ctx context.Context) error {
 		imported += count
 		errs = append(errs, chunkErrs...)
 	}
+	if imported > 0 {
+		err := arrange(ctx, imp, rows, unread)
+		if errors.Is(err, models.ErrMemberNotActive) || errors.Is(err, models.ErrMemberNotAdmin) {
+			return fail(demotedMessage)
+		}
+		if err != nil {
+			return err
+		}
+	}
 	failed := int64(len(errs))
 	return model.Update(ctx, &imp, db.Values{
 		"status": models.ImportCompleted, "total_rows": imported + failed,
 		"imported_rows": imported, "failed_rows": failed, "errors_json": db.NewJSON(errs),
+	})
+}
+
+// arrange does what only the whole file can tell, once its rows are in: the
+// order of the categories, and which products it no longer names.
+func arrange(ctx context.Context, imp models.CatalogImport, rows []spreadsheet.Row, unread []spreadsheet.RowError) error {
+	return models.WithWorkspaceAdminByMemberID(ctx, imp.ImportedByMemberID, imp.WorkspaceID, func(tx context.Context, _ models.WorkspaceMember) error {
+		var categories []string
+		seen := map[string]bool{}
+		for _, row := range rows {
+			if row.Category != nil && !seen[*row.Category] {
+				seen[*row.Category] = true
+				categories = append(categories, *row.Category)
+			}
+		}
+		if err := catalogwrite.New(imp.WorkspaceID).OrderCategories(tx, categories); err != nil {
+			return err
+		}
+		if !imp.HideMissing {
+			return nil
+		}
+		return hideMissing(tx, imp.WorkspaceID, rows, unread)
 	})
 }
 
@@ -167,7 +194,7 @@ func applyImportChunk(ctx context.Context, imp models.CatalogImport, importedBef
 				Tier: catalogwrite.TierInput{
 					Label: row.TierLabel, UnitsPerPack: row.UnitsPerPack, MinPacks: row.MinPacks,
 				},
-				PriceCents: row.PriceCents,
+				PriceCents: row.PriceCents, PackPriceCents: row.PackPriceCents,
 			})
 		}
 		applied, rowErrs, err := batch.ApplyRows(tx, wrows)

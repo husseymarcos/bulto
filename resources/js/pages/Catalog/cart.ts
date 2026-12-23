@@ -1,5 +1,5 @@
-// The buyer's cart on a share link (/c/{token}): restored from the browser
-// tab, kept across reloads and PIN prompts, and priced line by line.
+// The buyer's cart on a share link (/c/{token}): kept on the phone for a week
+// since the last visit, across reloads and PIN prompts, and priced line by line.
 //
 // buildTierIndex runs once per catalog (memoized on the product list);
 // deriveCart then costs O(cart) per cart change instead of scanning every
@@ -20,6 +20,8 @@ export type TierLike = {
     units_per_pack: number;
     min_packs: number;
     unit_price_cents: string | number | null;
+    /** Set when the whole pack has a closed price; the unit price is then rounded. */
+    pack_price_cents?: string | number | null;
     hidden: boolean;
 };
 
@@ -58,8 +60,10 @@ export function cents(value: string | number | null | undefined): bigint {
     return BigInt(String(value));
 }
 
-export const packCents = (tier: Pick<TierLike, 'unit_price_cents' | 'units_per_pack'>): bigint =>
-    cents(tier.unit_price_cents) * BigInt(tier.units_per_pack);
+export const packCents = (tier: Pick<TierLike, 'unit_price_cents' | 'pack_price_cents' | 'units_per_pack'>): bigint =>
+    tier.pack_price_cents != null
+        ? cents(tier.pack_price_cents)
+        : cents(tier.unit_price_cents) * BigInt(tier.units_per_pack);
 
 /** Whether buyers see a price for the tier; otherwise the rep quotes it. */
 export const priced = (tier: TierLike) => !tier.hidden && tier.unit_price_cents !== null;
@@ -71,6 +75,11 @@ export function bestPrice(product: ProductLike<TierLike>): string | number | nul
         if (priced(tier) && (best === null || cents(tier.unit_price_cents) < cents(best))) best = tier.unit_price_cents;
     }
     return best;
+}
+
+/** How many different unit prices the product shows. Past one, its best price is only a "desde". */
+export function countPrices(product: ProductLike<TierLike>): number {
+    return new Set(product.tiers.filter(priced).map((tier) => String(tier.unit_price_cents))).size;
 }
 
 /** Percent saved per unit against the product's smallest presentation. */
@@ -150,10 +159,13 @@ export function deriveCart<Product extends ProductLike<TierLike>>(
 
 const cartStorageKey = (token: string) => `bulto.cart.${token}`;
 
-// sessionStorage survives the reloads flaky in-app WebViews inflict on
-// buyers, but restricted WebViews may throw on access, so every touch
-// is wrapped.
-const tabStorage = () => window.sessionStorage;
+/** How long a cart waits for the buyer to come back. */
+const CART_DAYS = 7;
+
+// Buyers build an order over days and WhatsApp's browser closes with the chat,
+// so the cart stays on the phone. Restricted WebViews may throw on access:
+// every touch is wrapped.
+const phoneStorage = () => window.localStorage;
 
 /**
  * The cart after a render of the link. index is null while the link asks for
@@ -167,7 +179,7 @@ export function openCart(
     current: Cart | null,
     token: string,
     index: TierIndex<ProductLike<TierLike>, TierLike> | null,
-    storage: () => CartStorage = tabStorage,
+    storage: () => CartStorage = phoneStorage,
 ): Cart | null {
     if (index === null) return null;
     const cart = current ?? storedCart(token, storage);
@@ -182,9 +194,14 @@ export function openCart(
 function storedCart(token: string, storage: () => CartStorage): Cart {
     const cart: Cart = {};
     try {
-        const parsed: unknown = JSON.parse(storage().getItem(cartStorageKey(token)) ?? '{}');
-        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return cart;
-        for (const [key, value] of Object.entries(parsed)) {
+        const parsed = JSON.parse(storage().getItem(cartStorageKey(token)) ?? '{}') as {
+            saved_at?: unknown;
+            packs?: unknown;
+        } | null;
+        const packs = parsed?.packs;
+        if (typeof packs !== 'object' || packs === null || typeof parsed?.saved_at !== 'number') return cart;
+        if (Date.now() - parsed.saved_at > CART_DAYS * 24 * 60 * 60 * 1000) return cart;
+        for (const [key, value] of Object.entries(packs)) {
             if (Number.isInteger(value) && (value as number) > 0) cart[Number(key)] = value as number;
         }
     } catch {
@@ -194,13 +211,13 @@ function storedCart(token: string, storage: () => CartStorage): Cart {
 }
 
 /** Stores the cart. A locked link's null cart leaves the stored one alone. */
-export function saveCart(cart: Cart | null, token: string, storage: () => CartStorage = tabStorage) {
+export function saveCart(cart: Cart | null, token: string, storage: () => CartStorage = phoneStorage) {
     if (cart === null) return;
     try {
         if (Object.keys(cart).length === 0) {
             storage().removeItem(cartStorageKey(token));
         } else {
-            storage().setItem(cartStorageKey(token), JSON.stringify(cart));
+            storage().setItem(cartStorageKey(token), JSON.stringify({ saved_at: Date.now(), packs: cart }));
         }
     } catch {
         // Restricted WebView: the in-memory cart still works.
@@ -220,7 +237,7 @@ export function useBuyerCart<Tier extends TierLike, Product extends ProductLike<
     const index = useMemo(() => (products === null ? null : buildTierIndex(products)), [products]);
     const [stored, setCart] = useState<Cart | null>(null);
     const [dropped, setDropped] = useState(false);
-    const before = useMemo(() => stored ?? (index && storedCart(token, tabStorage)), [stored, index, token]);
+    const before = useMemo(() => stored ?? (index && storedCart(token, phoneStorage)), [stored, index, token]);
     const cart = openCart(before, token, index);
     if (cart !== stored) {
         setCart(cart);

@@ -162,7 +162,7 @@ func sameRow(g, w Row) bool {
 		g.UnitsPerPack == w.UnitsPerPack && g.MinPacks == w.MinPacks &&
 		equalStrPtr(g.Description, w.Description) && equalStrPtr(g.Category, w.Category) &&
 		equalStrPtr(g.StockStatus, w.StockStatus) && equalBoolPtr(g.Active, w.Active) &&
-		equalInt64Ptr(g.PriceCents, w.PriceCents)
+		equalInt64Ptr(g.PriceCents, w.PriceCents) && equalInt64Ptr(g.PackPriceCents, w.PackPriceCents)
 }
 
 func describeRow(r Row) string {
@@ -181,6 +181,9 @@ func describeRow(r Row) string {
 	}
 	if r.PriceCents != nil {
 		s += fmt.Sprintf(" price_cents %d", *r.PriceCents)
+	}
+	if r.PackPriceCents != nil {
+		s += fmt.Sprintf(" pack_price_cents %d", *r.PackPriceCents)
 	}
 	return s + "}"
 }

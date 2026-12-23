@@ -70,7 +70,8 @@ export function SpreadsheetHelp() {
             <p>
                 Necesita las columnas <strong className="font-medium text-neutral-300">sku</strong> y{' '}
                 <strong className="font-medium text-neutral-300">nombre</strong>. Para los precios, poné una fila por
-                empaque con presentacion, unidades y precio por unidad.
+                empaque con presentacion, unidades y precio por unidad. Si cobrás el pack cerrado, poné ese precio en{' '}
+                <strong className="font-medium text-neutral-300">precio_pack</strong>.
             </p>
             <a
                 href="/plantilla-bulto.xlsx"

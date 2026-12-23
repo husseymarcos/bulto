@@ -4,10 +4,11 @@ A buyer opens a catalog link and browses products with their tier prices. They a
 
 ## Sub-features
 
-- `catalog-browse` lists the link's products with a "desde" price per unit and tier labels.
-- `catalog-search` filters by name or SKU.
-- `catalog-category` filters by category chip.
-- `cart-add` adds packs of a tier from the product sheet, respecting the tier's minimum packs.
+- `catalog-browse` lists the link's products with SKU, price and tier labels. "N precios desde" shows only when a product's unit prices differ.
+- `catalog-search` finds every typed word, in any order, in the SKU, name, category or description. Starting a search leaves the chosen category.
+- `catalog-category` filters by category chip. With more than 5 categories, phones also get a `Categorías` button that lists them all, and wide screens a left column instead of the chips.
+- `cart-add` adds packs from the card when the product has one tier, or from the product sheet (`Elegir`) when it has several, respecting the tier's minimum packs.
+- `product-photo` opens the photo full screen from the product sheet.
 - `cart-review` shows lines, the total, and the buyer form in the `Tu pedido` sheet.
 - `quote-submit` saves a `quote_requests` row priced on the server and redirects the tab to `wa.me`.
 - `quote-out-of-stock` makes out-of-stock products show `Sin stock` with the add button disabled.
@@ -28,7 +29,7 @@ Preconditions:
 
 Steps:
 
-- **Open catalog.** Call `preview_open` with `url: "$BASE/c/demo-1-13a04e51"` and `reuseExistingTab: false`. The tab title is `Catálogo general · Bulto` and there are 16 product buttons. The `role=group[name="Categorías"]` group shows `Todos (16)`.
+- **Open catalog.** Call `preview_open` with `url: "$BASE/c/demo-1-13a04e51"` and `reuseExistingTab: false`. The tab title is `Catálogo general · Bulto` and there are 16 product buttons. The `role=group[name="Filtrar por categoría"]` group shows `Todos (16)`.
 - **Search.** `type` `resma` into `role=searchbox[name="Buscar por nombre o SKU"]`. Only the `Resma A4 75 g` card remains. Clear the box with `type` and `clear: true` and empty text.
 - **Category.** Click `role=button[name="Librería (5)"]`. Five cards remain. Click `role=button[name="Todos (16)"]` to reset.
 - **Open product.** Click `button:has-text("Resma A4 75 g")`. A `[role=dialog]` with heading `Resma A4 75 g` lists `Unidad` (`mín. 6`), `Caja x12` and `Bulto x48`.
@@ -43,8 +44,8 @@ Steps:
 ## Gotchas
 
 - The first tier button is labelled only `Agregar`, or `Agregar 6` when the tier's minimum is above 1, so the name repeats across tiers. Always scope it with `li:has-text("<tier label>")`. After the first click it becomes a stepper with distinct names: `Agregar una presentación de <tier>` and `Quitar una presentación de <tier>`.
-- The cart is kept in `localStorage` per token and survives reloads. Use a fresh tab or profile, or submit the cart, before starting another cart test on the same link.
+- The cart is kept in `localStorage` per token for 7 days and survives reloads. Use a fresh tab or profile, or submit the cart, before starting another cart test on the same link.
 - A successful submit navigates the tab away to WhatsApp (public internet). Take the cart screenshot before you submit. The WhatsApp number is the link owner's `whatsapp_number`, falling back to the workspace's. The in-page receipt (`role=status`, `¡Pedido #N registrado!`) only shows when neither number is set, and the seed always sets both.
 - Opening `/c/<token>` records `link_open` and `product_view` events in `catalog_events`. Analytics counts on the same run include your visits.
 - The quote POST is throttled to 10 per minute per client, so space out repeated submits.
-- Prices are computed on the server from the link's price list. On `Mayorista`, Resma A4 costs `$ 7.800,00` per unit for `Unidad` (minimum 6), `$ 7.176,00` per unit for `Caja x12` (`−8%`), and `$ 6.630,00` per unit for `Bulto x48` (`−15%`). The `desde` price on the card is the cheapest per-unit tier price.
+- Prices are computed on the server from the link's price list. On `Mayorista`, Resma A4 costs `$ 7.800,00` per unit for `Unidad` (minimum 6), `$ 7.176,00` per unit for `Caja x12` (`−8%`), and `$ 6.630,00` per unit for `Bulto x48` (`−15%`). The price on the card (under `3 precios desde`) is the cheapest per-unit tier price.

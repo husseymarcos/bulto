@@ -38,14 +38,13 @@ export default function Import({
     lists: PriceList[];
     imports: Page<CatalogImport>;
 }) {
-    const url = adminUrl(workspace, 'imports');
     const form = useForm({ file: null as File | null, price_list_id: lists.length === 1 ? String(lists[0].id) : '' });
     const { data, errors, setData, processing } = form;
     const listName = (id: number) => lists.find((list) => list.id === id)?.name ?? `#${id}`;
 
     function submit(event: SubmitEvent) {
         event.preventDefault();
-        form.post(url, { forceFormData: true, onSuccess: () => form.reset('file') });
+        form.post(adminUrl(workspace, 'import-reviews'), { forceFormData: true });
     }
 
     if (lists.length === 0) {
@@ -75,8 +74,8 @@ export default function Import({
             <div className="grid max-w-2xl gap-6">
                 <form className="admin-panel" onSubmit={submit}>
                     <p className="admin-muted">
-                        Subí tu planilla y cargá todos los productos de una vez. Si un SKU ya existe, se actualiza. Los
-                        links que compartiste siguen andando.
+                        Subí tu planilla y te mostramos qué cambia antes de tocar nada. Los links que compartiste siguen
+                        andando.
                     </p>
                     <SpreadsheetDrop
                         label={data.file ? data.file.name : 'Elegí tu Excel o CSV'}
@@ -126,7 +125,7 @@ export default function Import({
                         className="max-lg:h-11! max-sm:w-full"
                         disabled={processing || !data.file}
                     >
-                        {processing ? 'Subiendo…' : 'Importar'}
+                        {processing ? 'Leyendo la planilla…' : 'Ver qué cambia'}
                     </Button>
                     <SpreadsheetHelp />
                 </form>

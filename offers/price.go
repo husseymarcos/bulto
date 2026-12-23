@@ -87,7 +87,7 @@ func (o Offer) Price(ctx context.Context, lines []Line) (Priced, error) {
 	}
 	tiersByID := make(map[int64]models.PackagingTier, len(rows))
 	products := map[int64]models.Product{}
-	unitCents := map[int64]int64{}
+	unitCents, packCents := map[int64]int64{}, map[int64]int64{}
 	for _, row := range rows {
 		tiersByID[row.TierID] = models.PackagingTier{
 			ID: row.TierID, ProductID: row.TierProductID, Label: row.Label,
@@ -95,6 +95,9 @@ func (o Offer) Price(ctx context.Context, lines []Line) (Priced, error) {
 		}
 		if row.UnitPriceCents != nil {
 			unitCents[row.TierID] = *row.UnitPriceCents
+		}
+		if row.PackPriceCents != nil {
+			packCents[row.TierID] = *row.PackPriceCents
 		}
 		if row.ProductID != nil && (o.link.Scope == models.ScopeFull || row.PickID != nil) {
 			products[*row.ProductID] = models.Product{
@@ -105,7 +108,7 @@ func (o Offer) Price(ctx context.Context, lines []Line) (Priced, error) {
 	}
 	resolved := pricing.PriceList{
 		Name: o.priceList.Name, Currency: pricing.Currency(o.priceList.Currency),
-		ShowPrices: o.priceList.ShowPrices, UnitCents: unitCents,
+		ShowPrices: o.priceList.ShowPrices, UnitCents: unitCents, PackCents: packCents,
 	}
 	quote, err := pricing.NewQuote(resolved)
 	if err != nil {
@@ -180,6 +183,7 @@ type quoteRow struct {
 	StockStatus    *string `db:"stock_status"`
 	PickID         *int64  `db:"pick_id"`
 	UnitPriceCents *int64  `db:"unit_price_cents"`
+	PackPriceCents *int64  `db:"pack_price_cents"`
 }
 
 // quoteRows loads the cart tiers in one scan: tiers left-joined to their
@@ -210,7 +214,7 @@ func (o Offer) quoteRows(ctx context.Context, tierIDs []int64) ([]quoteRow, erro
 		})
 	}
 	if o.priceList.ShowPrices {
-		columns = append(columns, "price_list_items.unit_price_cents")
+		columns = append(columns, "price_list_items.unit_price_cents", "price_list_items.pack_price_cents")
 		query = query.LeftJoinOn("price_list_items", func(q *db.Query) *db.Query {
 			return q.WhereColumn("price_list_items.packaging_tier_id", "=", "packaging_tiers.id").
 				WhereEq("price_list_items.workspace_id", o.priceList.WorkspaceID).

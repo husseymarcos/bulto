@@ -84,8 +84,13 @@ func (o Order) WhatsAppMessage() (string, error) {
 			b.WriteString("   Precio: a cotizar\n")
 		} else {
 			b.WriteString("   ")
-			b.WriteString(l.Price.String())
-			b.WriteString(" c/u · Subtotal: ")
+			if l.PackPrice != nil {
+				b.WriteString(Price{UnitPrice: *l.PackPrice}.String())
+				b.WriteString(" por pack · Subtotal: ")
+			} else {
+				b.WriteString(l.Price.String())
+				b.WriteString(" c/u · Subtotal: ")
+			}
 			b.WriteString(sub.String())
 			b.WriteString("\n")
 		}

@@ -1,0 +1,148 @@
+package feature_test
+
+import (
+	"fmt"
+	"net/url"
+	"slices"
+	"testing"
+
+	"go.laravel.com/laraveltest"
+	"go.laravel.com/model"
+	"go.laravel.com/queuetest"
+	"go.laravel.com/storage"
+	"go.laravel.com/webtest"
+
+	"app/catalogimport"
+	"app/database/factories"
+	"app/models"
+)
+
+const firstSheet = "sku;nombre;categoria;presentacion;unidades;precio;precio_pack\n" +
+	"FOC-1;Foco;Iluminación;Unidad;1;10,00;\n" +
+	"FOC-1;Foco;Iluminación;Pack x60;60;;1.000,00\n" +
+	"CAB-1;Cable;Accesorios;Unidad;1;5,00;\n" +
+	"VIEJO;Ya no viene;Accesorios;Unidad;1;1,00;\n"
+
+func uploadReview(client *laraveltest.Client, base string, listID int64, sheet string) *webtest.Response {
+	return client.From(base+"/imports").Upload(base+"/import-reviews", url.Values{"price_list_id": {fmt.Sprint(listID)}},
+		webtest.File{Field: "file", Name: "precios.csv", Content: []byte(sheet)})
+}
+
+func soleReview(t *testing.T, client *laraveltest.Client) models.ImportReview {
+	t.Helper()
+	review, err := model.Query[models.ImportReview]().Sole(client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return review
+}
+
+func activeSKUs(t *testing.T, client *laraveltest.Client) []string {
+	t.Helper()
+	products, err := model.Query[models.Product]().WhereEq("active", true).OrderBy("sku").Get(client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var skus []string
+	for _, product := range products {
+		skus = append(skus, product.SKU)
+	}
+	return skus
+}
+
+func TestImportReviewShowsTheChangesBeforeMakingThem(t *testing.T) {
+	client, workspace, admin, base := importSetup(t)
+	list := client.Create(factories.PriceList.Recycle(workspace))
+	runImport(t, client, workspace, admin, list, "imports/antes.csv", []byte(firstSheet))
+	queued := queuetest.New(client)
+
+	uploadReview(client, base, list.ID, "sku;nombre;categoria;presentacion;unidades;precio;precio_pack\n"+
+		"CAB-1;Cable;Accesorios;Unidad;1;5,50;\n"+
+		"FOC-1;Foco;Iluminación;Unidad;1;10,00;\n"+
+		"FOC-1;Foco;Iluminación;Pack x60;60;;1.800,00\n"+
+		"NUE-1;Nuevo;Láser;Unidad;1;7,00;\n"+
+		"MAL-1;Malo;Láser;Unidad;1;gratis;\n")
+	review := soleReview(t, client)
+	reviewURL := fmt.Sprintf("%s/import-reviews/%d", base, review.ID)
+	client.Get(reviewURL).AssertInertia("Admin/ImportReview").
+		AssertProp("summary.products", 3).
+		AssertProp("summary.new_products", 1).
+		AssertProp("summary.price_changes.count", 2).
+		AssertProp("summary.price_changes.rows.0.sku", "FOC-1").
+		AssertProp("summary.price_changes.rows.0.from.pack_price_cents", "100000").
+		AssertProp("summary.price_changes.rows.0.to.pack_price_cents", "180000").
+		AssertProp("summary.price_changes.rows.1.permille", 100).
+		AssertProp("summary.missing.count", 1).
+		AssertProp("summary.missing.rows.0.sku", "VIEJO").
+		AssertProp("summary.rejected.rows.0.row", 6)
+	if got := activeSKUs(t, client); !slices.Equal(got, []string{"CAB-1", "FOC-1", "VIEJO"}) {
+		t.Fatalf("looking at the review changed the catalog: %v", got)
+	}
+
+	confirm := map[string]any{"review_id": review.ID, "hide_missing": true}
+	client.PostJSON(base+"/imports", confirm).AssertRedirect(base + "/imports")
+	client.PostJSON(base+"/imports", confirm).AssertRedirect(base + "/imports")
+	client.Get(reviewURL).AssertNotFound()
+	pushed := queued.Pushed[catalogimport.ImportCatalog]()
+	if len(pushed) != 1 {
+		t.Fatalf("pushed %d import jobs, want 1 for a double tap", len(pushed))
+	}
+	client.Attempt(pushed[0].Job).AssertSucceeded()
+	if got := activeSKUs(t, client); !slices.Equal(got, []string{"CAB-1", "FOC-1", "NUE-1"}) {
+		t.Fatalf("active products = %v, want VIEJO hidden", got)
+	}
+}
+
+func TestImportKeepsMissingProductsUnlessAsked(t *testing.T) {
+	client, workspace, admin, _ := importSetup(t)
+	list := client.Create(factories.PriceList.Recycle(workspace))
+	runImport(t, client, workspace, admin, list, "imports/a.csv", []byte(firstSheet))
+	runImport(t, client, workspace, admin, list, "imports/b.csv", []byte("sku;nombre\nCAB-1;Cable\n"))
+	if got := activeSKUs(t, client); !slices.Equal(got, []string{"CAB-1", "FOC-1", "VIEJO"}) {
+		t.Fatalf("active products = %v, want all three", got)
+	}
+}
+
+func TestImportOrdersCategoriesAsTheSheet(t *testing.T) {
+	client, workspace, admin, _ := importSetup(t)
+	list := client.Create(factories.PriceList.Recycle(workspace))
+	runImport(t, client, workspace, admin, list, "imports/a.csv", []byte(firstSheet))
+	categories, err := model.Query[models.Category]().OrderBy("sort_order").Get(client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(categories) != 2 || categories[0].Name != "Iluminación" || categories[1].Name != "Accesorios" {
+		t.Fatalf("categories = %+v, want the sheet's order", categories)
+	}
+}
+
+func TestImportReviewRefusesUnreadableFilesAndOtherPeoplesReviews(t *testing.T) {
+	client, workspace, _, base := importSetup(t)
+	list := client.Create(factories.PriceList.Recycle(workspace))
+	foreignList := client.Create(factories.PriceList)
+	uploadReview(client, base, list.ID, "precio\n10\n").AssertInvalid("file")
+	uploadReview(client, base, foreignList.ID, firstSheet).AssertInvalid("price_list_id")
+
+	uploadReview(client, base, list.ID, firstSheet)
+	old := soleReview(t, client)
+	uploadReview(client, base, list.ID, firstSheet)
+	review := soleReview(t, client)
+	if review.ID == old.ID {
+		t.Fatal("the second upload left the first review in place")
+	}
+	if exists, err := storage.Exists(client.Context(), old.StoragePath); err != nil || exists {
+		t.Fatalf("the replaced file is still stored (%v)", err)
+	}
+
+	stranger := client.Create(factories.WorkspaceMember.State(factories.Admin))
+	other := client.NewBrowser().ActingAs(stranger.User)
+	otherBase := fmt.Sprintf("/admin/%d", stranger.WorkspaceID)
+	other.Get(fmt.Sprintf("%s/import-reviews/%d", otherBase, review.ID)).AssertNotFound()
+	other.PostJSON(otherBase+"/imports", map[string]any{"review_id": review.ID})
+	soleReview(t, client)
+
+	client.DeleteJSON(fmt.Sprintf("%s/import-reviews/%d", base, review.ID)).AssertRedirect(base + "/imports")
+	if exists, err := storage.Exists(client.Context(), review.StoragePath); err != nil || exists {
+		t.Fatalf("the discarded file is still stored (%v)", err)
+	}
+}

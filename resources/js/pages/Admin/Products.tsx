@@ -1,5 +1,5 @@
 import { Link } from '@inertiajs/react';
-import { Boxes, LayoutGrid, List, Plus, Upload } from 'lucide-react';
+import { Boxes, ImagePlus, LayoutGrid, List, Plus, Upload } from 'lucide-react';
 import { useState } from 'react';
 import {
     AdminShell,
@@ -10,6 +10,7 @@ import {
     type Page,
     type Workspace,
 } from '../../components/Admin';
+import { ProductSearch } from '../../components/ProductSearch';
 import { ProductImage, stockLabels, type StockStatus } from '../../components/Catalog';
 import { buttonClass } from '../../components/ui';
 
@@ -43,7 +44,7 @@ function ViewToggle({ view, onChange }: { view: ViewMode; onChange: (view: ViewM
         { value: 'grilla', label: 'Grilla', icon: LayoutGrid },
     ];
     return (
-        <div className="mb-4 flex justify-end" role="group" aria-label="Vista de productos">
+        <div role="group" aria-label="Vista de productos">
             <div className="gloss-inset flex gap-1 rounded-lg p-1">
                 {options.map((option) => {
                     const Icon = option.icon;
@@ -108,10 +109,18 @@ function ProductCard({ product, url }: { product: ProductRow; url: string }) {
     );
 }
 
-export default function Products({ workspace, products }: { workspace: Workspace; products: Page<ProductRow> }) {
+export default function Products({
+    workspace,
+    products,
+    search,
+}: {
+    workspace: Workspace;
+    products: Page<ProductRow>;
+    search: string;
+}) {
     const url = adminUrl(workspace, 'products');
     // With nothing loaded yet, the empty state holds the only create button.
-    const hasProducts = products.data.length > 0;
+    const hasProducts = products.data.length > 0 || search !== '';
     const [view, setView] = useState<ViewMode>(readView);
     const changeView = (next: ViewMode) => {
         setView(next);
@@ -137,8 +146,21 @@ export default function Products({ workspace, products }: { workspace: Workspace
         >
             {hasProducts ? (
                 <>
-                    <ViewToggle view={view} onChange={changeView} />
-                    {view === 'grilla' ? (
+                    <div className="mb-4 flex flex-wrap items-center gap-3">
+                        <ProductSearch url={url} search={search} className="w-full sm:w-auto sm:flex-1" />
+                        <Link
+                            className={`${buttonClass('secondary')} max-lg:h-11!`}
+                            href={adminUrl(workspace, 'photos')}
+                        >
+                            <ImagePlus className="size-4" aria-hidden /> Cargar fotos
+                        </Link>
+                        <div className="ml-auto">
+                            <ViewToggle view={view} onChange={changeView} />
+                        </div>
+                    </div>
+                    {products.data.length === 0 ? (
+                        <p className="admin-empty">Ningún producto coincide con la búsqueda.</p>
+                    ) : view === 'grilla' ? (
                         <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
                             {products.data.map((product) => (
                                 <ProductCard key={product.id} product={product} url={url} />

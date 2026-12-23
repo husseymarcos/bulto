@@ -8,6 +8,8 @@ An admin creates and edits products with one photo, a name, a stock status and p
 - `product-tiers` adds rows with `Caja`, `Bulto` or `Otra`, removes them with the `Quitar <name>` cross, and shows minimums with `Pedir un mínimo`.
 - `product-photo` picks a photo with `Agregar foto`, `Cambiar foto` and `Quitar`. The browser shrinks it, and it is stored when the form is saved, replacing the current one.
 - `product-edit` changes an existing product at `/admin/1/products/<id>/edit`.
+- `product-search` filters the list as you type (`?q=`), by any words of the SKU, name, category or description. The prices page has the same box.
+- `product-photos` loads many photos at once at `/admin/1/photos` (`Cargar fotos` on the list). Each file goes to the product whose SKU is its filename; the rest are listed as `sin producto`.
 - `product-in-catalog` shows a new active product in `/c/demo-1-13a04e51`.
 
 ## How to get to it (user POV)
@@ -27,7 +29,7 @@ Steps:
 - **Fill data.** `type` `Producto de verificación` into the textbox labelled `Nombre`. Open `Más datos (opcional)` and `type` `VER-001` into `Código (SKU)`. Click `Caja` and `type` `6` into `Unidades por Caja`.
 - **Save.** Click `role=button[name="Guardar producto"]`. You land on the products list with the status `Producto guardado.`
 - **Side effect.** Run `$V db "select p.id,p.name,p.sku,p.active,t.label,t.units_per_pack,t.min_packs from products p join packaging_tiers t on t.product_id=p.id where p.sku='VER-001'"`. It returns one row per tier.
-- **Buyer view.** Open `$BASE/c/demo-1-13a04e51` in a fresh tab. The product card `Producto de verificación` is listed. The "desde" price shows only if a price exists in `Mayorista`; otherwise the card shows `A cotizar`.
+- **Buyer view.** Open `$BASE/c/demo-1-13a04e51` in a fresh tab. The product card `Producto de verificación` is listed. The price shows only if one exists in `Mayorista`; otherwise the card shows `A cotizar`.
 - **Proof.** Save `products-form.png`, `products-saved.png` and `products-in-catalog.png`, plus the `$V db` rows, in `$EVIDENCE`.
 
 ## Gotchas

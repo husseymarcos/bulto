@@ -28,12 +28,14 @@ type ProductImage = { id: number; url: string; thumb_url: string };
 
 /** Live preview reusing the buyer card itself, so it cannot drift from the storefront. */
 function BuyerPreview({
+    sku,
     name,
     stockStatus,
     active,
     thumbUrl,
     tierLabels,
 }: {
+    sku: string;
     name: string;
     stockStatus: StockStatus;
     active: boolean;
@@ -44,6 +46,7 @@ function BuyerPreview({
     return (
         <>
             <BuyerProductCard
+                sku={sku}
                 name={name}
                 stockStatus={stockStatus}
                 thumbUrl={thumbUrl}
@@ -538,6 +541,7 @@ export default function ProductEditor({
                 <aside className="admin-panel admin-preview max-lg:hidden" aria-labelledby="product-preview">
                     <h2 id="product-preview">Vista del comprador</h2>
                     <BuyerPreview
+                        sku={data.sku}
                         name={data.name}
                         stockStatus={data.stock_status}
                         active={data.active}

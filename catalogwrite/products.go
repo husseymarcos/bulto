@@ -200,6 +200,15 @@ func (w Writer) SetTiers(ctx context.Context, product models.Product, inputs []T
 		if err := w.updateTiers(ctx, product, updates, now); err != nil {
 			return nil, err
 		}
+		var resized []int64
+		for _, change := range updates {
+			if change.input.UnitsPerPack != change.stored.UnitsPerPack {
+				resized = append(resized, change.stored.ID)
+			}
+		}
+		if err := dropPackPrices(ctx, w.workspaceID, resized); err != nil {
+			return nil, err
+		}
 	}
 	if len(creates) > 0 {
 		rows := make([]db.Values, 0, len(creates))

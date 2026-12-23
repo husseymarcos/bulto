@@ -22,6 +22,7 @@ import (
 	"app/handlers/designsystem"
 	"app/handlers/feedback"
 	"app/handlers/imports"
+	"app/handlers/imports/reviews"
 	"app/handlers/links"
 	"app/handlers/members"
 	"app/handlers/onboarding"
@@ -38,6 +39,7 @@ import (
 	"app/handlers/pricelists/prices"
 	"app/handlers/products"
 	"app/handlers/products/categories"
+	"app/handlers/products/photos"
 	"app/handlers/quotes"
 	"app/handlers/registrations"
 	"app/handlers/sessions"
@@ -101,6 +103,9 @@ func Web(route *routing.Router, cfg *config.Config) {
 		manage.Put("/products/{product}", products.Update)
 		manage.Delete("/products/{product}", products.Destroy)
 
+		manage.Get("/photos", photos.Index).Name("photos.index")
+		manage.Post("/photos/{product}", photos.Store)
+
 		manage.Get("/categories", categories.Index).Name("categories.index")
 		manage.Post("/categories", categories.Store)
 		manage.Get("/categories/{category}/edit", categories.Edit)
@@ -135,6 +140,9 @@ func Web(route *routing.Router, cfg *config.Config) {
 
 		manage.Get("/imports", imports.Index).Name("imports.index")
 		manage.Post("/imports", imports.Store)
+		manage.Post("/import-reviews", reviews.Store)
+		manage.Get("/import-reviews/{review}", reviews.Show).Name("import-reviews.show")
+		manage.Delete("/import-reviews/{review}", reviews.Destroy)
 
 		manage.Get("/links", links.Index).Name("links.index")
 		manage.Post("/links", links.Store)

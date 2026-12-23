@@ -5,13 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/url"
 
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
+	"go.laravel.com/pagination"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/catalogsearch"
 	"app/catalogwrite"
 	"app/handlers/admin"
 	"app/httperr"
@@ -74,8 +77,7 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	workspace := access.Workspace
-	products, err := admin.Scoped[models.Product](access).With("category").
-		OrderBy("name").OrderBy("id").SimplePaginate(r, r.Page(30))
+	search, products, err := Page(r, access, admin.Scoped[models.Product](access).With("category"))
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -90,7 +92,33 @@ func Index(r *web.Request) *web.Response {
 	rows := products.Map(func(product models.Product) productRow {
 		return productRow{Product: product, ThumbURL: thumbs[product.ID]}
 	})
-	return inertia.Render("Admin/Products", inertia.Props{"workspace": workspace, "products": rows})
+	return inertia.Render("Admin/Products", inertia.Props{"workspace": workspace, "products": rows, "search": search})
+}
+
+type searchFilter struct {
+	Query string `json:"q"`
+}
+
+func (f *searchFilter) Rules() validation.Rules {
+	return validation.For(f, rule.Field(&f.Query, rule.Max(catalogsearch.MaxLength)))
+}
+
+// Page is one page of the workspace's products by name, narrowed by what the
+// member typed in the page's search box, which it also returns.
+func Page(r *web.Request, access admin.Access, query *model.Builder[models.Product]) (string, *pagination.SimplePaginator[models.Product], error) {
+	var filter searchFilter
+	if err := r.QueryInto(&filter); err != nil {
+		return "", nil, err
+	}
+	query, err := catalogsearch.Filter(r, query, access.Workspace.ID, filter.Query)
+	if err != nil {
+		return "", nil, err
+	}
+	products, err := query.OrderBy("name").OrderBy("id").SimplePaginate(r, r.Page(30))
+	if err != nil {
+		return "", nil, err
+	}
+	return filter.Query, products.Appends(url.Values{"q": {filter.Query}}), nil
 }
 
 func Create(r *web.Request) *web.Response {

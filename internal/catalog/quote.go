@@ -30,16 +30,24 @@ type Line struct {
 	Tier        Tier
 	Packs       int64
 	Price       Price
+	// PackPrice is the closed price of one pack, nil when a pack costs its
+	// units at Price.
+	PackPrice *Money
 }
 
 func (l Line) Units() int64 { return l.Packs * l.Tier.UnitsPerPack }
 
-// Subtotal is unit price × total units; hidden prices yield a hidden subtotal.
+// Subtotal is packs × pack price for a tier with a closed pack price, and
+// unit price × total units otherwise. Hidden prices yield a hidden subtotal.
 func (l Line) Subtotal() (Price, error) {
 	if l.Price.Hidden {
 		return l.Price, nil
 	}
-	cents, err := mulChecked(l.Price.UnitPrice.Cents, l.Units())
+	each, count := l.Price.UnitPrice.Cents, l.Units()
+	if l.PackPrice != nil {
+		each, count = l.PackPrice.Cents, l.Packs
+	}
+	cents, err := mulChecked(each, count)
 	if err != nil {
 		return Price{}, fmt.Errorf("%s: %w", l.SKU, err)
 	}
@@ -66,20 +74,20 @@ func (q *Quote) Add(sku, name string, tier Tier, packs int64) (Line, error) {
 	if err := tier.CheckPacks(packs); err != nil {
 		return Line{}, fmt.Errorf("%s: %w", sku, err)
 	}
-	units, err := mulChecked(packs, tier.UnitsPerPack)
-	if err != nil {
+	if _, err := mulChecked(packs, tier.UnitsPerPack); err != nil {
 		return Line{}, fmt.Errorf("%s: %w", sku, err)
 	}
 	price, err := q.PriceList.Lookup(tier.ID)
 	if err != nil {
 		return Line{}, fmt.Errorf("%s: %w", sku, err)
 	}
-	if !price.Hidden {
-		if _, err := mulChecked(price.UnitPrice.Cents, units); err != nil {
-			return Line{}, fmt.Errorf("%s: %w", sku, err)
-		}
-	}
 	line := Line{SKU: sku, ProductName: name, Tier: tier, Packs: packs, Price: price}
+	if cents, closed := q.PriceList.PackCents[tier.ID]; closed && !price.Hidden {
+		line.PackPrice = &Money{Cents: cents, Currency: price.UnitPrice.Currency}
+	}
+	if _, err := line.Subtotal(); err != nil {
+		return Line{}, err
+	}
 	q.Lines = append(q.Lines, line)
 	return line, nil
 }

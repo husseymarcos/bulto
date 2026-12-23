@@ -5,6 +5,8 @@ import { AdminShell, EmptyState, adminUrl, type Workspace } from '../../componen
 import { ProductImage, stockLabels, type StockStatus } from '../../components/Catalog';
 import { Button, SearchInput, Select, StatusText } from '../../components/ui';
 import { formatMoney } from '../../lib/money';
+import { search, searchText, searchWords } from '../../lib/search';
+import { packCents } from '../Catalog/cart';
 
 type PriceList = { id: number; name: string; currency: string; show_prices: boolean };
 type Tier = {
@@ -13,6 +15,7 @@ type Tier = {
     units_per_pack: number;
     min_packs: number;
     unit_price_cents: string | null;
+    pack_price_cents?: string | null;
     hidden: boolean;
 };
 type Product = {
@@ -26,12 +29,8 @@ type Product = {
 
 const pageSize = 50;
 
-function normalize(value: string) {
-    return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-}
-
 function TierPrice({ tier, currency }: { tier: Tier; currency: string }) {
-    const pack = tier.unit_price_cents === null ? null : BigInt(tier.unit_price_cents) * BigInt(tier.units_per_pack);
+    const pack = tier.unit_price_cents === null ? null : packCents(tier);
     return (
         <li className="flex items-baseline justify-between gap-4 text-sm">
             <span className="text-neutral-400">
@@ -63,10 +62,10 @@ export default function PriceBook({
 }) {
     const [query, setQuery] = useState('');
     const [limit, setLimit] = useState(pageSize);
-    const needle = normalize(useDeferredValue(query).trim());
+    const deferredQuery = useDeferredValue(query);
     const matches = useMemo(
-        () => products.filter((product) => normalize(`${product.sku} ${product.name}`).includes(needle)),
-        [products, needle],
+        () => search(products, searchWords(deferredQuery), (product) => searchText(product)),
+        [products, deferredQuery],
     );
 
     return (

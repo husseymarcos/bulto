@@ -51,6 +51,11 @@ builder:
         type: registry
         options: mode=max
 
+# Worker and scheduler start together, once the web container is healthy (and
+# so has migrated).
+boot:
+    parallel_roles: true
+
 # SQLite database (including queue tables), product
 # images (public disk) and import spreadsheets (local disk) live here.
 volumes:

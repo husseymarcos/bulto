@@ -548,7 +548,7 @@ export default function Show({
     return (
         <div className="min-h-dvh bg-neutral-950 pb-28 text-neutral-100" lang="es-AR">
             <header className="sticky top-0 z-20 border-b border-neutral-600/20 bg-neutral-950/85 backdrop-blur-xl">
-                <div className="mx-auto grid max-w-6xl gap-3 px-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-3">
+                <div className="mx-auto grid max-w-6xl grid-cols-1 gap-3 px-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-3">
                     <div className="flex items-center gap-3">
                         <CompanyMark name={workspace.name} logo={logo} />
                         <div className="min-w-0 flex-1">
@@ -950,21 +950,23 @@ export default function Show({
                                     <button
                                         type="submit"
                                         disabled={processing}
-                                        className={`flex h-12 cursor-pointer items-center justify-center gap-2 rounded-xl bg-emerald-400 text-[15px] font-semibold text-neutral-950 shadow-[inset_0_1px_0_rgb(255_255_255/0.3),0_1px_2px_rgb(0_0_0/0.3)] transition-[filter,transform] duration-150 ease-out hover:brightness-105 active:scale-[0.98] disabled:cursor-default disabled:opacity-60 ${focus}`}
+                                        className={`flex h-12 cursor-pointer items-center justify-center gap-2 rounded-xl bg-emerald-400 px-4 text-[15px] font-semibold text-neutral-950 shadow-[inset_0_1px_0_rgb(255_255_255/0.3),0_1px_2px_rgb(0_0_0/0.3)] transition-[filter,transform] duration-150 ease-out hover:brightness-105 active:scale-[0.98] disabled:cursor-default disabled:opacity-60 ${focus}`}
                                     >
-                                        {!phone_required && <WhatsAppIcon className="size-5" />}
-                                        {demo
-                                            ? 'Ver el mensaje de WhatsApp'
-                                            : phone_required
-                                              ? 'Enviar pedido'
-                                              : 'Enviar pedido por WhatsApp'}
+                                        {!phone_required && <WhatsAppIcon className="size-5 shrink-0" />}
+                                        <span className="truncate">
+                                            {demo
+                                                ? 'Ver el mensaje de WhatsApp'
+                                                : phone_required
+                                                  ? 'Enviar pedido'
+                                                  : `Enviar pedido a ${workspace.name}`}
+                                        </span>
                                     </button>
                                     <p className="-mt-1 text-center text-xs text-neutral-500">
                                         {demo
                                             ? 'Es un ejemplo: no se guarda ni se envía nada.'
                                             : phone_required
                                               ? 'Guardamos tu pedido y tu vendedor te contacta a ese teléfono.'
-                                              : 'Guardamos tu pedido y lo abrimos en WhatsApp para tu vendedor.'}
+                                              : 'Se abre tu WhatsApp con el pedido escrito. Solo tocá enviar.'}
                                     </p>
                                 </>
                             )}

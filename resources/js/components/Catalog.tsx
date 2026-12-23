@@ -557,7 +557,16 @@ export function WhatsAppIcon({ className = 'size-4' }: { className?: string }) {
 export type Logo = { url: string; width: number; height: number };
 
 /** The company in the catalog header: its logo, or its initials until it uploads one. */
-export function CompanyMark({ name, logo }: { name: string; logo?: Logo | null }) {
+export function CompanyMark({
+    name,
+    logo,
+    square = false,
+}: {
+    name: string;
+    logo?: Logo | null;
+    /** In a list: every mark takes the same square, so the names line up. */
+    square?: boolean;
+}) {
     if (logo) {
         // The name is right beside it, so the logo itself stays silent.
         return (
@@ -566,7 +575,11 @@ export function CompanyMark({ name, logo }: { name: string; logo?: Logo | null }
                 width={logo.width}
                 height={logo.height}
                 alt=""
-                className="h-auto max-h-10 w-auto max-w-28 shrink-0 rounded-md"
+                className={
+                    square
+                        ? 'gloss-raised size-12 shrink-0 rounded-xl object-contain p-px'
+                        : 'h-auto max-h-10 w-auto max-w-28 shrink-0 rounded-md'
+                }
             />
         );
     }
@@ -577,7 +590,11 @@ export function CompanyMark({ name, logo }: { name: string; logo?: Logo | null }
         .map((word) => word[0]?.toUpperCase())
         .join('');
     return (
-        <span className="gloss-raised grid size-9 shrink-0 place-items-center rounded-lg text-xs font-semibold text-white">
+        <span
+            className={`gloss-raised grid shrink-0 place-items-center font-semibold text-white ${
+                square ? 'size-12 rounded-xl text-base' : 'size-9 rounded-lg text-xs'
+            }`}
+        >
             {initials}
         </span>
     );

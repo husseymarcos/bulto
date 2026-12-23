@@ -10,6 +10,7 @@ import (
 	"go.laravel.com/model"
 	"go.laravel.com/web"
 
+	"app/companylogo"
 	"app/models"
 )
 
@@ -33,13 +34,28 @@ func Index(r *web.Request) *web.Response {
 		return web.RedirectRoute("admin.dashboard", "workspace", only.WorkspaceID)
 	}
 
-	workspaces := make([]models.Workspace, 0, len(memberships))
+	companies := make([]company, 0, len(memberships))
 	for _, membership := range memberships {
-		if membership.Workspace != nil {
-			workspaces = append(workspaces, *membership.Workspace)
+		if membership.Workspace == nil {
+			continue
 		}
+		logo, err := companylogo.For(r, *membership.Workspace)
+		if err != nil {
+			return web.Fail(err)
+		}
+		companies = append(companies, company{
+			ID: membership.Workspace.ID, Name: membership.Workspace.Name, Role: membership.Role, Logo: logo,
+		})
 	}
-	return inertia.Render("Admin/Workspaces", inertia.Props{"workspaces": workspaces, "memberships": memberships})
+	return inertia.Render("Admin/Workspaces", inertia.Props{"companies": companies})
+}
+
+// company is one row of the list a member of several workspaces picks from.
+type company struct {
+	ID   int64             `json:"id"`
+	Name string            `json:"name"`
+	Role models.Role       `json:"role"`
+	Logo *companylogo.View `json:"logo"`
 }
 
 // Access is the workspace a request acts in and the member acting there,

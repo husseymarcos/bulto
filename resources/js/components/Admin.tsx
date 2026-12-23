@@ -118,7 +118,7 @@ export function AdminShell({
     };
 
     return (
-        <div className="min-h-screen bg-neutral-950 text-neutral-100 lg:flex" lang="es-AR">
+        <div className="flex min-h-screen flex-col bg-neutral-950 text-neutral-100 lg:flex-row" lang="es-AR">
             <Head title={title} />
 
             <Sidebar
@@ -148,7 +148,7 @@ export function AdminShell({
                 />
             )}
 
-            <div className="min-w-0 flex-1 lg:py-2 lg:pr-2">
+            <div className="min-w-0 flex-1 max-lg:grid max-lg:grid-cols-[minmax(0,1fr)] lg:py-2 lg:pr-2">
                 <main className="admin-main min-h-full bg-neutral-900/60 px-4 py-6 max-lg:pt-[calc(1rem+env(safe-area-inset-top))] max-lg:pb-[calc(6rem+env(safe-area-inset-bottom))] sm:px-6 lg:gloss lg:rounded-xl lg:px-8">
                     <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
                         <div className="flex min-w-0 items-center gap-3">
@@ -617,7 +617,18 @@ export function CancelCreate({ always = false, onClick }: { always?: boolean; on
 }
 
 /** A register row that is one big link: everything it says stays, and there is a single thing to tap. */
-export function RowLink({ href, label, children }: { href: string; label: string; children: ReactNode }) {
+export function RowLink({
+    href,
+    label,
+    mark,
+    children,
+}: {
+    href: string;
+    label: string;
+    /** A picture before the text. */
+    mark?: ReactNode;
+    children: ReactNode;
+}) {
     return (
         <li className="p-0!">
             <Link
@@ -625,6 +636,7 @@ export function RowLink({ href, label, children }: { href: string; label: string
                 aria-label={label}
                 className="flex min-h-14 w-full items-center gap-4 px-4 py-3.5 transition-colors hover:bg-white/[0.03] active:bg-white/5"
             >
+                {mark}
                 <span className="grid min-w-0 flex-1 gap-1">{children}</span>
                 <ChevronRight className="size-5 shrink-0 text-neutral-500" aria-hidden />
             </Link>

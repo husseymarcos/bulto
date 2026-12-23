@@ -12,7 +12,7 @@ Admins and reps sign in with an email and password to reach their workspace dash
 ## How to get to it (user POV)
 
 - Open `$BASE/login`, or follow any redirect from an `/admin` URL when signed out.
-- The `Cerrar sesión` button sits at the bottom of the admin sidebar. Below 1024px wide there is no sidebar: open the bottom bar (`Abrir menú`) and accept the confirmation.
+- The `Cerrar sesión` button sits at the bottom of the admin sidebar. Below 1024px wide there is no sidebar: open the bottom bar (`Abrir menú`), tap `Más` if it shows, tap the `Cerrar sesión` icon and confirm in the sheet that opens.
 
 ## Driving it with preview + verify.sh
 

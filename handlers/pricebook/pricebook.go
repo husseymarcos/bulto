@@ -9,8 +9,10 @@ import (
 	"go.laravel.com/web"
 
 	"app/handlers/admin"
+	"app/internal/chunk"
 	"app/models"
 	"app/offers"
+	"app/services"
 )
 
 type listFilter struct {
@@ -55,10 +57,10 @@ func Index(r *web.Request) *web.Response {
 		}
 		return inertia.Render("Admin/PriceBook", props)
 	}
-	products, err := offers.ForPriceList(*list).Products(r)
+	page, err := services.From(r).CatalogPages.PriceBook(r, access.Workspace, *list)
 	if err != nil {
 		return web.Fail(err)
 	}
-	props["list"], props["products"] = list, products
-	return inertia.Render("Admin/PriceBook", props)
+	props["list"] = list
+	return chunk.Render(r, "Admin/PriceBook", props, "products", page.Products())
 }

@@ -14,7 +14,9 @@ servers:
     worker:
         hosts:
             - bulbasaur
-        cmd: '/app/app queue:work'
+        # An idle worker looks for jobs once per --sleep seconds. The default
+        # of 3 made imports wait far longer than they take to run.
+        cmd: '/app/app queue:work --sleep 1'
         stop_timeout: 30
     schedule:
         hosts:

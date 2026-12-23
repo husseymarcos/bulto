@@ -13,6 +13,7 @@ import (
 	"app/buyervisit"
 	"app/companylogo"
 	"app/httperr"
+	"app/internal/chunk"
 	"app/models"
 	"app/services"
 )
@@ -52,7 +53,6 @@ func Show(r *web.Request) *web.Response {
 		"show_prices": visit.PriceList.ShowPrices,
 	}
 	if !page.Locked {
-		props["products"] = page.ProductsJSON
 		props["categories"] = page.CategoriesJSON
 		phoneRequired, err := visit.PhoneRequired(r)
 		if err != nil {
@@ -61,8 +61,10 @@ func Show(r *web.Request) *web.Response {
 		props["phone_required"] = phoneRequired
 	}
 	mergeHead(r, visit.Link, visit.Workspace, logo, page.CoverImage, !page.Locked)
-	resp := inertia.Render("Catalog/Show", props)
-	return visit.EnsureCookies(r, resp)
+	if page.Locked {
+		return visit.EnsureCookies(r, inertia.Render("Catalog/Show", props))
+	}
+	return visit.EnsureCookies(r, chunk.Render(r, "Catalog/Show", props, "products", page.Products()))
 }
 
 func Unlock(r *web.Request) *web.Response {

@@ -1,8 +1,6 @@
 package bootstrap
 
 import (
-	"bytes"
-	"compress/gzip"
 	"mime"
 	"net/http"
 	"os"
@@ -12,6 +10,8 @@ import (
 
 	"go.laravel.com/config"
 	"go.laravel.com/web"
+
+	"app/internal/compress"
 )
 
 // gzipCompress compresses compressible buffered responses (HTML, JSON, JS, CSS,
@@ -35,7 +35,7 @@ type cachedAsset struct {
 }
 
 func (m gzipCompress) Handle(r *web.Request, next web.Next) *web.Response {
-	if !acceptsGzip(r.Header.Get("Accept-Encoding")) {
+	if !compress.AcceptsGzip(r.Header.Get("Accept-Encoding")) {
 		return next(r)
 	}
 
@@ -75,15 +75,13 @@ func (m gzipCompress) Handle(r *web.Request, next web.Next) *web.Response {
 		return res
 	}
 
-	compressed, err := gzipBytes(res.Body)
+	compressed, err := compress.Gzip(res.Body)
 	if err != nil || len(compressed) >= len(res.Body) {
 		return res
 	}
 
 	res.Body = compressed
-	res.Header.Set("Content-Encoding", "gzip")
-	res.Header.Del("Content-Length")
-	appendVary(res.Header, "Accept-Encoding")
+	compress.MarkGzip(res.Header)
 	return res
 }
 
@@ -100,7 +98,7 @@ func (m gzipCompress) loadCompressedAsset(urlPath string) (cachedAsset, bool) {
 	if err != nil || len(raw) < 256 {
 		return cachedAsset{}, false
 	}
-	compressed, err := gzipBytes(raw)
+	compressed, err := compress.Gzip(raw)
 	if err != nil || len(compressed) >= len(raw) {
 		return cachedAsset{}, false
 	}
@@ -112,32 +110,6 @@ func (m gzipCompress) loadCompressedAsset(urlPath string) (cachedAsset, bool) {
 	asset := cachedAsset{body: compressed, contentType: ct}
 	m.assets.Store(urlPath, asset)
 	return asset, true
-}
-
-func gzipBytes(raw []byte) ([]byte, error) {
-	var buf bytes.Buffer
-	w, err := gzip.NewWriterLevel(&buf, gzip.DefaultCompression)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := w.Write(raw); err != nil {
-		_ = w.Close()
-		return nil, err
-	}
-	if err := w.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
-}
-
-func acceptsGzip(header string) bool {
-	for part := range strings.SplitSeq(header, ",") {
-		encoding := strings.TrimSpace(strings.Split(part, ";")[0])
-		if strings.EqualFold(encoding, "gzip") {
-			return !strings.Contains(strings.ToLower(part), "q=0")
-		}
-	}
-	return false
 }
 
 func isCompressibleExt(ext string) bool {
@@ -156,15 +128,4 @@ func isCompressibleContentType(ct string) bool {
 		ct == "application/javascript" ||
 		ct == "application/manifest+json" ||
 		ct == "image/svg+xml"
-}
-
-func appendVary(h http.Header, token string) {
-	for _, existing := range h.Values("Vary") {
-		for part := range strings.SplitSeq(existing, ",") {
-			if strings.EqualFold(strings.TrimSpace(part), token) {
-				return
-			}
-		}
-	}
-	h.Add("Vary", token)
 }

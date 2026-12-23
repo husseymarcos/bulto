@@ -40,13 +40,17 @@ type Total struct {
 	Cents    int64           `json:"cents"`
 }
 
-type quoteRow struct {
+// quoteGroup is the quotes that share a link, buyer name, phone and
+// currency. Buyers repeat themselves, so there are far fewer than quotes.
+type quoteGroup struct {
 	CatalogLinkID int64           `db:"catalog_link_id"`
 	BuyerName     string          `db:"buyer_name"`
 	BuyerPhone    string          `db:"buyer_phone"`
 	Currency      models.Currency `db:"currency"`
+	Orders        int             `db:"orders"`
+	Unpriced      int             `db:"unpriced"`
 	TotalCents    int64           `db:"total_cents"`
-	CreatedAt     time.Time       `db:"created_at"`
+	LastOrderAt   time.Time       `db:"last_order_at"`
 }
 
 type linkRow struct {
@@ -65,20 +69,25 @@ func List(ctx context.Context, workspaceID int64) ([]Client, error) {
 	for _, link := range links {
 		labels[link.ID] = strings.TrimSpace(*link.ClientLabel)
 	}
-	quotes, err := db.Table("quote_requests").
-		Select("catalog_link_id", "buyer_name", "buyer_phone", "currency", "total_cents", "created_at").
+	groups, err := db.Table("quote_requests").
+		Select("catalog_link_id", "buyer_name", "buyer_phone", "currency").
+		SelectRaw("count(*) as orders").
+		SelectRaw("sum(case when total_cents = 0 then 1 else 0 end) as unpriced").
+		SelectRaw("sum(total_cents) as total_cents").
+		SelectRaw("max(created_at) as last_order_at").
 		WhereEq("workspace_id", workspaceID).
-		OrderByDesc("created_at").OrderByDesc("id").Get[quoteRow](ctx)
+		GroupBy("catalog_link_id", "buyer_name", "buyer_phone", "currency").
+		OrderByRaw("max(created_at) desc, max(id) desc").Get[quoteGroup](ctx)
 	if err != nil {
 		return nil, err
 	}
-	// Quotes come newest first, so clients are met in the order they are
+	// Groups come newest first, so clients are met in the order they are
 	// returned and take the latest name they gave.
 	out := []Client{}
 	index := map[string]int{}
-	for _, quote := range quotes {
-		name := cmp.Or(strings.TrimSpace(quote.BuyerName), labels[quote.CatalogLinkID])
-		key := identity(quote.BuyerPhone, name)
+	for _, group := range groups {
+		name := cmp.Or(strings.TrimSpace(group.BuyerName), labels[group.CatalogLinkID])
+		key := identity(group.BuyerPhone, name)
 		if key == "" {
 			continue
 		}
@@ -86,13 +95,13 @@ func List(ctx context.Context, workspaceID int64) ([]Client, error) {
 		if !known {
 			i = len(out)
 			index[key] = i
-			display, link := phone.DisplayAndURL(quote.BuyerPhone)
+			display, link := phone.DisplayAndURL(group.BuyerPhone)
 			out = append(out, Client{
 				Key: strconv.Itoa(i), PhoneDisplay: display, WhatsAppURL: link,
-				LastOrderAt: quote.CreatedAt, Totals: []Total{},
+				LastOrderAt: group.LastOrderAt, Totals: []Total{},
 			})
 		}
-		out[i].add(name, quote)
+		out[i].add(name, group)
 	}
 	return out, nil
 }
@@ -108,21 +117,21 @@ func identity(rawPhone, name string) string {
 	return "name:" + strings.ToLower(strings.Join(strings.Fields(name), " "))
 }
 
-func (c *Client) add(name string, quote quoteRow) {
-	c.Orders++
+func (c *Client) add(name string, quotes quoteGroup) {
+	c.Orders += quotes.Orders
+	c.Unpriced += quotes.Unpriced
 	if c.Name == "" {
 		c.Name = name
 	}
-	if quote.TotalCents == 0 {
-		c.Unpriced++
+	if quotes.Orders == quotes.Unpriced {
 		return
 	}
 	for i := range c.Totals {
-		if c.Totals[i].Currency == quote.Currency {
-			c.Totals[i].Cents += quote.TotalCents
+		if c.Totals[i].Currency == quotes.Currency {
+			c.Totals[i].Cents += quotes.TotalCents
 			return
 		}
 	}
-	c.Totals = append(c.Totals, Total{Currency: quote.Currency, Cents: quote.TotalCents})
+	c.Totals = append(c.Totals, Total{Currency: quotes.Currency, Cents: quotes.TotalCents})
 	slices.SortFunc(c.Totals, func(a, b Total) int { return cmp.Compare(a.Currency, b.Currency) })
 }

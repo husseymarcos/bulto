@@ -146,7 +146,7 @@ func BenchmarkPublicCatalogShow(b *testing.B) {
 		b.Run(fmt.Sprintf("%d_products", count), func(b *testing.B) {
 			client := tests.New(b)
 			token := seedCatalogProducts(b, client, count)
-			guest := client.NewBrowser()
+			guest := client.NewBrowser().WithHeader("Accept-Encoding", "gzip")
 
 			// Warm up once to verify 200 OK and initialize session/cookies.
 			guest.Get("/c/" + token).AssertOK()

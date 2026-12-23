@@ -12,7 +12,9 @@ import (
 
 	"go.laravel.com/db"
 
+	"app/internal/compress"
 	"app/models"
+	"app/offers"
 )
 
 const (
@@ -34,12 +36,20 @@ const (
 // Locked is true, ProductsJSON, CategoriesJSON, and CoverImage are
 // always empty.
 type CachedPage struct {
-	Locked         bool
-	ProductsJSON   jsontext.Value
-	CategoriesJSON jsontext.Value
-	CoverImage     string
+	Locked       bool
+	ProductsJSON jsontext.Value
+	// ProductsDeflated is ProductsJSON compressed, see [CachedPage.Products].
+	ProductsDeflated []byte
+	CategoriesJSON   jsontext.Value
+	CoverImage       string
 }
 
+// Products is the products prop, ready to go into a page.
+func (p CachedPage) Products() compress.Chunk {
+	return compress.Chunk{Raw: p.ProductsJSON, Deflated: p.ProductsDeflated}
+}
+
+// pageCacheKey has linkID 0 for a price book page, which no link opens.
 type pageCacheKey struct {
 	workspaceID    int64
 	linkID         int64
@@ -51,13 +61,14 @@ type pageCacheKey struct {
 }
 
 type cachedPayload struct {
-	productsJSON   jsontext.Value
-	categoriesJSON jsontext.Value
-	coverImage     string
+	productsJSON     jsontext.Value
+	productsDeflated []byte
+	categoriesJSON   jsontext.Value
+	coverImage       string
 }
 
 func (p cachedPayload) sizeBytes() int {
-	return len(p.productsJSON) + len(p.categoriesJSON) + len(p.coverImage)
+	return len(p.productsJSON) + len(p.productsDeflated) + len(p.categoriesJSON) + len(p.coverImage)
 }
 
 type cacheEntry struct {
@@ -159,6 +170,15 @@ func (c *PageCache) Page(ctx context.Context, v Visit) (CachedPage, error) {
 	return flight.wait(ctx)
 }
 
+// PriceBook is the page a full-catalog link on list would show, for a
+// member looking up prices without a link.
+func (c *PageCache) PriceBook(ctx context.Context, workspace models.Workspace, list models.PriceList) (CachedPage, error) {
+	return c.Page(ctx, Visit{
+		Link:      models.CatalogLink{WorkspaceID: workspace.ID, PriceListID: list.ID, Scope: models.ScopeFull},
+		Workspace: workspace, PriceList: list, Offer: offers.ForPriceList(list),
+	})
+}
+
 func (f *pageFlight) wait(ctx context.Context) (CachedPage, error) {
 	select {
 	case <-f.done:
@@ -216,12 +236,13 @@ func (c *PageCache) putLocked(key pageCacheKey, payload cachedPayload, now time.
 	if size > c.maxBytes {
 		return
 	}
-	// Superseded versions of this link can never be served again (the
-	// version only grows), so drop them instead of letting them occupy
-	// the entry and byte budgets until LRU eviction reaches them.
+	// Superseded versions of this link or price book can never be served
+	// again (the version only grows), so drop them instead of letting them
+	// occupy the entry and byte budgets until LRU eviction reaches them.
 	stale := make([]pageCacheKey, 0, 1)
 	for existing := range c.items {
-		if existing != key && existing.workspaceID == key.workspaceID && existing.linkID == key.linkID {
+		if existing.workspaceID == key.workspaceID && existing.linkID == key.linkID &&
+			existing.catalogVersion < key.catalogVersion {
 			stale = append(stale, existing)
 		}
 	}
@@ -264,9 +285,10 @@ func (c *PageCache) removeElementLocked(elem *list.Element) {
 
 func (p cachedPayload) toCachedPage() CachedPage {
 	return CachedPage{
-		ProductsJSON:   p.productsJSON,
-		CategoriesJSON: p.categoriesJSON,
-		CoverImage:     p.coverImage,
+		ProductsJSON:     p.productsJSON,
+		ProductsDeflated: p.productsDeflated,
+		CategoriesJSON:   p.categoriesJSON,
+		CoverImage:       p.coverImage,
 	}
 }
 
@@ -295,9 +317,14 @@ func loadEncodedPage(ctx context.Context, v Visit) (cachedPayload, error) {
 	if err != nil {
 		return cachedPayload{}, err
 	}
+	products, err := compress.NewChunk(productsJSON)
+	if err != nil {
+		return cachedPayload{}, err
+	}
 	return cachedPayload{
-		productsJSON:   jsontext.Value(productsJSON),
-		categoriesJSON: jsontext.Value(categoriesJSON),
-		coverImage:     page.CoverImage,
+		productsJSON:     jsontext.Value(productsJSON),
+		productsDeflated: products.Deflated,
+		categoriesJSON:   jsontext.Value(categoriesJSON),
+		coverImage:       page.CoverImage,
 	}, nil
 }

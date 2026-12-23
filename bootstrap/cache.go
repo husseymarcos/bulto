@@ -8,8 +8,12 @@ import (
 )
 
 // staticCacheHeaders attaches long-lived immutable Cache-Control headers to
-// content-hashed Vite build assets and sensible cache lifetimes to static
-// icons and fonts in public/.
+// content-hashed Vite build assets, fonts and uploaded images, and sensible
+// cache lifetimes to static icons in public/.
+//
+// An uploaded image never changes under its path: originals and logos have
+// random names, and a thumbnail is named after its photo's row ID, which the
+// database never reuses. Thumbnails made in another way need another name.
 type staticCacheHeaders struct{}
 
 func (staticCacheHeaders) Handle(r *web.Request, next web.Next) *web.Response {
@@ -26,7 +30,8 @@ func (staticCacheHeaders) Handle(r *web.Request, next web.Next) *web.Response {
 
 	path := r.URL.Path
 	switch {
-	case strings.HasPrefix(path, "/build/assets/"), strings.HasPrefix(path, "/fonts/"):
+	case strings.HasPrefix(path, "/build/assets/"), strings.HasPrefix(path, "/fonts/"),
+		strings.HasPrefix(path, "/storage/products/"), strings.HasPrefix(path, "/storage/logos/"):
 		res.Header.Set("Cache-Control", "public, max-age=31536000, immutable")
 	case path == "/favicon.ico" ||
 		strings.HasPrefix(path, "/favicon-") ||

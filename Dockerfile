@@ -49,8 +49,11 @@ RUN CC=""; \
         go.laravel.com/db \
         go.laravel.com/inertia \
         go.laravel.com/mail/resend
-COPY . .
-# This layer changes on every commit: drop the compiler's cache so it is not uploaded.
+# Go embeds only resources/views, so a frontend-only merge reuses the binary.
+COPY --exclude=resources/js --exclude=resources/css --exclude=public \
+    --exclude=package.json --exclude=package-lock.json --exclude=elyx.json \
+    --exclude=tsconfig.json --exclude=vite.config.ts . .
+# This layer changes on every Go commit: drop the compiler's cache so it is not uploaded.
 RUN CC=""; \
     if [ "$TARGETARCH" != "$BUILDARCH" ] && [ "$TARGETARCH" = "amd64" ]; then CC=x86_64-linux-gnu-gcc; \
     elif [ "$TARGETARCH" != "$BUILDARCH" ] && [ "$TARGETARCH" = "arm64" ]; then CC=aarch64-linux-gnu-gcc; fi; \

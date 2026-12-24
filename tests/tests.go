@@ -34,6 +34,10 @@ func New(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
 	with = append([]laraveltest.Option{
 		laraveltest.Env(env),
 		laraveltest.RefreshDatabase,
+		// Files go to a directory of the test's own. In storage/app, tests running
+		// at once would share paths, and go test never reuses a result when the
+		// files a test read have changed.
+		laraveltest.FakeDisk("public", "local"),
 	}, with...)
 
 	return laraveltest.New(t, bootstrap.Options(), with...)

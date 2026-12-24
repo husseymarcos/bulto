@@ -8,7 +8,7 @@ import (
 )
 
 func TestWhatsAppMessage(t *testing.T) {
-	priced := PriceList{Currency: USD, ShowPrices: true, UnitCents: map[int64]int64{2: 199, 3: 150}}
+	priced := PriceList{Currency: USD, ShowPrices: true, Prices: perUnit(map[int64]int64{2: 199, 3: 150})}
 	hidden := PriceList{Currency: ARS, ShowPrices: false}
 	tests := []struct {
 		name  string

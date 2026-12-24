@@ -23,8 +23,8 @@ import (
 	"go.laravel.com/storage"
 	"go.laravel.com/str"
 
+	"app/internal/imaging"
 	"app/models"
-	"app/productimages"
 )
 
 const (
@@ -72,31 +72,16 @@ func Prepare(upload Upload) (Logo, error) {
 	if err != nil {
 		return Logo{}, err
 	}
-	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	img, err := imaging.Read(data, imaging.Limits{Pixels: maxPixels, Width: maxSide, Height: maxSide})
 	if err != nil {
 		return Logo{}, fmt.Errorf("%w: %w", ErrUnusable, err)
 	}
-	if config.Width <= 0 || config.Height <= 0 || config.Width > maxPixels/config.Height {
-		return Logo{}, fmt.Errorf("%w: %dx%d pixels", ErrUnusable, config.Width, config.Height)
-	}
-	img, err := productimages.DecodeImage(data)
-	if err != nil {
-		return Logo{}, fmt.Errorf("%w: %w", ErrUnusable, err)
-	}
-	flat := flatten(productimages.ResizeToWidth(img, fittingWidth(img.Bounds())))
+	flat := flatten(img)
 	var out bytes.Buffer
 	if err := webp.Encode(&out, flat, webp.Options{Quality: webpQuality}); err != nil {
 		return Logo{}, fmt.Errorf("encode logo: %w", err)
 	}
 	return Logo{data: out.Bytes(), width: flat.Rect.Dx(), height: flat.Rect.Dy()}, nil
-}
-
-// fittingWidth is the width at which an image fits a maxSide square.
-func fittingWidth(b image.Rectangle) int {
-	if b.Dy() <= b.Dx() {
-		return maxSide
-	}
-	return max(1, maxSide*b.Dx()/b.Dy())
 }
 
 func flatten(src image.Image) *image.RGBA {

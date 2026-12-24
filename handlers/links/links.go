@@ -160,26 +160,9 @@ func invalidFor(err error) error {
 	case errors.Is(err, sharelinks.ErrPicksOutOfRange):
 		return httperr.Invalid("product_ids", "Elegí entre 5 y 20 productos para la selección.")
 	case errors.Is(err, sharelinks.ErrPicksUnavailable):
-		return httperr.Invalid("product_ids", "Todos los productos deben estar activos en esta empresa.")
+		return httperr.Invalid("product_ids", "Los productos que agregues deben estar activos en esta empresa.")
 	}
 	return err
-}
-
-// pickerProduct is the product-picker row the page renders: identity,
-// label, and code only. Selecting just these columns keeps long
-// descriptions and timestamps out of a payload that can hold thousands
-// of products.
-type pickerProduct struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
-	SKU  string `json:"sku"`
-}
-
-func loadPickerProducts(access admin.Access) func(context.Context) ([]pickerProduct, error) {
-	return func(ctx context.Context) ([]pickerProduct, error) {
-		return admin.Scoped[models.Product](access).WhereEq("active", true).
-			OrderBy("name").OrderBy("id").Select("id", "name", "sku").Get[pickerProduct](ctx)
-	}
 }
 
 func page(access admin.Access, link *models.CatalogLink, links inertia.Func) *web.Response {
@@ -191,12 +174,13 @@ func page(access admin.Access, link *models.CatalogLink, links inertia.Func) *we
 		"workspace": workspace,
 		"lists":     loadLists,
 	}
+	choices := func(ctx context.Context) (any, error) {
+		return sharelinks.New(workspace.ID).Choices(ctx, link)
+	}
 	if link != nil && link.Scope == models.ScopeCurated {
-		props["products"] = inertia.Func(func(ctx context.Context) (any, error) {
-			return loadPickerProducts(access)(ctx)
-		})
+		props["products"] = inertia.Func(choices)
 	} else {
-		props["products"] = inertia.Optional(loadPickerProducts(access))
+		props["products"] = inertia.Optional(choices)
 	}
 	if links != nil {
 		props["links"] = links

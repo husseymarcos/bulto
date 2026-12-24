@@ -43,3 +43,24 @@ func TestChangingUnitsDropsTheClosedPackPrice(t *testing.T) {
 		t.Fatalf("item = %+v, want only the unit price after the pack grew", item)
 	}
 }
+
+func TestResizingATierCreatedInTheSameWriteDropsItsClosedPrice(t *testing.T) {
+	s := newWriteSetup(t)
+	row := func(units int64, pack *int64) catalogwrite.Row {
+		return catalogwrite.Row{
+			Patch:          catalogwrite.ProductPatch{SKU: "FOC-1", Name: "Foco"},
+			Tier:           catalogwrite.TierInput{Label: "Pack", UnitsPerPack: units, MinPacks: 1},
+			PackPriceCents: pack,
+		}
+	}
+	if applied, errs := s.apply(t, row(60, cents(100000)), row(12, nil)); applied != 2 || len(errs) > 0 {
+		t.Fatalf("applied %d, errors %v", applied, errs)
+	}
+	item, err := model.Query[models.PriceListItem]().Sole(s.client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item.PackPriceCents != nil || item.UnitPriceCents != 1667 {
+		t.Fatalf("item = %+v, want only the unit price: the closed one was for 60 units", item)
+	}
+}

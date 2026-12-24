@@ -87,17 +87,14 @@ func (o Offer) Price(ctx context.Context, lines []Line) (Priced, error) {
 	}
 	tiersByID := make(map[int64]models.PackagingTier, len(rows))
 	products := map[int64]models.Product{}
-	unitCents, packCents := map[int64]int64{}, map[int64]int64{}
+	prices := map[int64]pricing.TierPrice{}
 	for _, row := range rows {
 		tiersByID[row.TierID] = models.PackagingTier{
 			ID: row.TierID, ProductID: row.TierProductID, Label: row.Label,
 			UnitsPerPack: row.UnitsPerPack, MinPacks: row.MinPacks,
 		}
 		if row.UnitPriceCents != nil {
-			unitCents[row.TierID] = *row.UnitPriceCents
-		}
-		if row.PackPriceCents != nil {
-			packCents[row.TierID] = *row.PackPriceCents
+			prices[row.TierID] = pricing.TierPrice{UnitCents: *row.UnitPriceCents, PackCents: row.PackPriceCents}
 		}
 		if row.ProductID != nil && (o.link.Scope == models.ScopeFull || row.PickID != nil) {
 			products[*row.ProductID] = models.Product{
@@ -108,7 +105,7 @@ func (o Offer) Price(ctx context.Context, lines []Line) (Priced, error) {
 	}
 	resolved := pricing.PriceList{
 		Name: o.priceList.Name, Currency: pricing.Currency(o.priceList.Currency),
-		ShowPrices: o.priceList.ShowPrices, UnitCents: unitCents, PackCents: packCents,
+		ShowPrices: o.priceList.ShowPrices, Prices: prices,
 	}
 	quote, err := pricing.NewQuote(resolved)
 	if err != nil {

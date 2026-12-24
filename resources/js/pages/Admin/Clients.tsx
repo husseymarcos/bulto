@@ -6,6 +6,7 @@ import { WhatsAppIcon } from '../../components/Catalog';
 import { Button, SearchInput, Select, buttonClass } from '../../components/ui';
 import { ago } from '../../lib/dates';
 import { formatMoney } from '../../lib/money';
+import { normalize } from '../../lib/search';
 
 type Client = {
     key: string;
@@ -21,10 +22,6 @@ type Client = {
 type Order = 'recent' | 'quiet' | 'frequent';
 
 const pageSize = 50;
-
-function normalize(value: string) {
-    return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-}
 
 function ClientRow({ client }: { client: Client }) {
     const label = client.name || client.phone_display;

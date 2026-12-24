@@ -8,37 +8,13 @@ import (
 
 var ErrNoPrice = errors.New("catalog: no price for packaging tier")
 
-// PriceList maps packaging tier IDs to per-unit prices in cents. A tier sold
-// at a closed price for the whole pack is also in PackCents, and that exact
-// amount is what a pack costs: dividing it into units can lose cents.
+// PriceList prices packaging tiers by ID.
 // When ShowPrices is false (e.g. "Sin precios") every lookup is quote-only.
 type PriceList struct {
 	Name       string
 	Currency   Currency
 	ShowPrices bool
-	UnitCents  map[int64]int64
-	PackCents  map[int64]int64
-}
-
-// UnitFromPack is the per-unit price a closed pack price works out to,
-// rounded to the nearest cent with halves up. It is for display and
-// comparison only.
-func UnitFromPack(packCents, unitsPerPack int64) int64 {
-	unit, rest := packCents/unitsPerPack, packCents%unitsPerPack
-	if rest >= unitsPerPack-rest {
-		unit++
-	}
-	return unit
-}
-
-// ClosedPack splits a closed pack price into what gets stored: the per-unit
-// price, and the pack price itself, nil for a pack of one, whose closed price
-// is just its unit price.
-func ClosedPack(packCents, unitsPerPack int64) (unitCents int64, closed *int64) {
-	if unitsPerPack <= 1 {
-		return packCents, nil
-	}
-	return UnitFromPack(packCents, unitsPerPack), &packCents
+	Prices     map[int64]TierPrice
 }
 
 // Price is a resolved per-unit price, or a hidden quote-only price.
@@ -97,12 +73,12 @@ func (pl PriceList) Lookup(tierID int64) (Price, error) {
 	if !pl.ShowPrices {
 		return Price{Hidden: true, UnitPrice: Money{Currency: pl.Currency}}, nil
 	}
-	cents, ok := pl.UnitCents[tierID]
+	price, ok := pl.Prices[tierID]
 	if !ok {
 		return Price{}, fmt.Errorf("%w: tier %d in %q", ErrNoPrice, tierID, pl.Name)
 	}
-	if cents < 0 {
+	if price.UnitCents < 0 {
 		return Price{}, fmt.Errorf("%w: negative price for tier %d", ErrNoPrice, tierID)
 	}
-	return Price{UnitPrice: Money{Cents: cents, Currency: pl.Currency}}, nil
+	return Price{UnitPrice: Money{Cents: price.UnitCents, Currency: pl.Currency}}, nil
 }

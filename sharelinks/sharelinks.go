@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"go.laravel.com/db"
@@ -153,6 +154,49 @@ func (s Service) Picks(ctx context.Context, linkID int64) ([]int64, error) {
 	return ids, nil
 }
 
+// Choice is a product a curated link can pick. A hidden one is there only
+// because the link already picked it; buyers do not see it.
+type Choice struct {
+	ID     int64  `json:"id"`
+	Name   string `json:"name"`
+	SKU    string `json:"sku"`
+	Hidden bool   `json:"hidden,omitzero"`
+}
+
+// Choices lists the products a link can pick, by name: the active ones and,
+// for an existing link, the hidden ones it already has.
+func (s Service) Choices(ctx context.Context, link *models.CatalogLink) ([]Choice, error) {
+	type row struct {
+		ID     int64  `db:"id"`
+		Name   string `db:"name"`
+		SKU    string `db:"sku"`
+		Active bool   `db:"active"`
+	}
+	picks := []int64{}
+	if link != nil {
+		stored, err := s.Picks(ctx, link.ID)
+		if err != nil {
+			return nil, err
+		}
+		picks = stored
+	}
+	rows, err := db.Table("products").Select("id", "name", "sku", "active").
+		WhereEq("workspace_id", s.workspaceID).
+		WhereGroup(func(q *db.Query) *db.Query {
+			return q.WhereEq("active", true).
+				OrWhereGroup(func(q *db.Query) *db.Query { return q.WhereIn("id", picks) })
+		}).
+		OrderBy("name").OrderBy("id").Get[row](ctx)
+	if err != nil {
+		return nil, err
+	}
+	choices := make([]Choice, 0, len(rows))
+	for _, product := range rows {
+		choices = append(choices, Choice{ID: product.ID, Name: product.Name, SKU: product.SKU, Hidden: !product.Active})
+	}
+	return choices, nil
+}
+
 // EnsureDefault returns the first link buyers can open, and opens the
 // workspace's general catalog link when there is none. The new link is a
 // full-catalog link on the given price list, created by memberID.
@@ -196,7 +240,7 @@ func (s Service) prepare(ctx context.Context, in Input, current *models.CatalogL
 	if err != nil {
 		return nil, nil, false, nil, err
 	}
-	picks, err := s.pickedProducts(ctx, in)
+	picks, err := s.pickedProducts(ctx, in, current)
 	if err != nil {
 		return nil, nil, false, nil, err
 	}
@@ -208,9 +252,12 @@ func (s Service) prepare(ctx context.Context, in Input, current *models.CatalogL
 }
 
 // pickedProducts deduplicates a curated payload (positive IDs, first
-// occurrence wins), requires 5-20 picks, and requires every pick to be
-// an active product of this workspace. Full links pick nothing.
-func (s Service) pickedProducts(ctx context.Context, in Input) ([]int64, error) {
+// occurrence wins), requires 5-20 picks, and requires every new pick to
+// be an active product of this workspace. A pick the link already has may
+// stay when its product was hidden since, and counts like any other: hiding
+// a product must neither block an edit nor cost the link its pick. Full
+// links pick nothing.
+func (s Service) pickedProducts(ctx context.Context, in Input, current *models.CatalogLink) ([]int64, error) {
 	if in.Scope != models.ScopeCurated {
 		return nil, nil
 	}
@@ -225,13 +272,21 @@ func (s Service) pickedProducts(ctx context.Context, in Input) ([]int64, error) 
 	if len(ids) < 5 || len(ids) > 20 {
 		return nil, ErrPicksOutOfRange
 	}
+	added := ids
+	if current != nil {
+		stored, err := s.Picks(ctx, current.ID)
+		if err != nil {
+			return nil, err
+		}
+		added = slices.DeleteFunc(slices.Clone(ids), func(id int64) bool { return slices.Contains(stored, id) })
+	}
 	count, err := model.Query[models.Product]().
 		WhereEq("workspace_id", s.workspaceID).WhereEq("active", true).
-		WhereIn("id", ids).Count(ctx)
+		WhereIn("id", added).Count(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if count != len(ids) {
+	if count != len(added) {
 		return nil, ErrPicksUnavailable
 	}
 	return ids, nil

@@ -11,6 +11,7 @@ import (
 
 	"go.laravel.com/date"
 	"go.laravel.com/db"
+	"go.laravel.com/model"
 
 	pricing "app/internal/catalog"
 	"app/models"
@@ -121,7 +122,7 @@ func (w Writer) NewBatch(ctx context.Context, priceListID int64, categoryNames, 
 	slices.Sort(uniqSKUs)
 	productIDs := make([]int64, 0, len(uniqSKUs))
 	if len(uniqSKUs) > 0 {
-		products, err := scoped[models.Product](w.workspaceID).WhereIn("sku", uniqSKUs).Get(ctx)
+		products, err := getWhereIn(ctx, scoped[models.Product](w.workspaceID), "sku", uniqSKUs)
 		if err != nil {
 			return nil, err
 		}
@@ -133,8 +134,8 @@ func (w Writer) NewBatch(ctx context.Context, priceListID int64, categoryNames, 
 	slices.Sort(productIDs)
 	tierIDs := make([]int64, 0, len(productIDs))
 	if len(productIDs) > 0 {
-		tiers, err := scoped[models.PackagingTier](w.workspaceID).WhereIn("product_id", productIDs).
-			OrderBy("sort_order").OrderBy("id").Get(ctx)
+		tiers, err := getWhereIn(ctx, scoped[models.PackagingTier](w.workspaceID).
+			OrderBy("sort_order").OrderBy("id"), "product_id", productIDs)
 		if err != nil {
 			return nil, err
 		}
@@ -145,8 +146,8 @@ func (w Writer) NewBatch(ctx context.Context, priceListID int64, categoryNames, 
 	}
 	slices.Sort(tierIDs)
 	if len(tierIDs) > 0 {
-		items, err := scoped[models.PriceListItem](w.workspaceID).
-			WhereEq("price_list_id", priceListID).WhereIn("packaging_tier_id", tierIDs).Get(ctx)
+		items, err := getWhereIn(ctx, scoped[models.PriceListItem](w.workspaceID).
+			WhereEq("price_list_id", priceListID), "packaging_tier_id", tierIDs)
 		if err != nil {
 			return nil, err
 		}
@@ -201,7 +202,7 @@ func (b *Batch) write(ctx context.Context, rows []Row) (applied int, errs []RowE
 		if err := ctx.Err(); err != nil {
 			return 0, nil, err
 		}
-		if err := staged.stageRow(row); err != nil {
+		if _, err := staged.stageRow(row); err != nil {
 			errs = append(errs, RowError{Index: i, SKU: row.Patch.SKU, Err: err})
 			continue
 		}
@@ -257,15 +258,20 @@ type stagedTier struct {
 	dirty bool
 }
 
-type stagedPrice struct {
-	unitCents int64
-	packCents *int64
-}
-
 type stagedItem struct {
 	models.PriceListItem
 	isNew bool
 	dirty bool
+}
+
+func (i *stagedItem) price() pricing.TierPrice { return storedPrice(i.PriceListItem) }
+
+func (i *stagedItem) setPrice(price pricing.TierPrice) {
+	i.UnitPriceCents, i.PackPriceCents = price.UnitCents, price.PackCents
+}
+
+func storedPrice(item models.PriceListItem) pricing.TierPrice {
+	return pricing.TierPrice{UnitCents: item.UnitPriceCents, PackCents: item.PackPriceCents}
 }
 
 // newStagedBatch copies only what rows can reach, so writing one row does
@@ -354,7 +360,8 @@ func ptrEqual[T comparable](a, b *T) bool {
 // Validation reads staged state but mutates none of it (except the
 // deterministic slug cache), so a rejected
 // row leaves no trace: no category, product, tier, or price is staged.
-func (s *stagedBatch) stageRow(row Row) error {
+// It answers the tier the row landed on.
+func (s *stagedBatch) stageRow(row Row) (*stagedTier, error) {
 	// Category: slug must be usable, checked before every other step.
 	var (
 		cat         *models.Category
@@ -366,23 +373,23 @@ func (s *stagedBatch) stageRow(row Row) error {
 		name := strings.TrimSpace(*row.Category)
 		slug := s.categorySlug(name)
 		if slug == "" {
-			return fmt.Errorf("%w: %q", ErrCategoryName, *row.Category)
+			return nil, fmt.Errorf("%w: %q", ErrCategoryName, *row.Category)
 		}
 		cat = s.categories[slug]
 		pendingName, pendingSlug = name, slug
 	}
 	// Product: stock status, then create requirements.
 	if row.Patch.StockStatus != nil && !validStockStatus(*row.Patch.StockStatus) {
-		return fmt.Errorf("catalogwrite: stock status %q must be in_stock, low_stock or out_of_stock", *row.Patch.StockStatus)
+		return nil, fmt.Errorf("catalogwrite: stock status %q must be in_stock, low_stock or out_of_stock", *row.Patch.StockStatus)
 	}
 	sp, productExists := s.products[row.Patch.SKU]
 	if !productExists && (row.Patch.SKU == "" || row.Patch.Name == "") {
-		return fmt.Errorf("catalogwrite: sku and name are required to create a product")
+		return nil, fmt.Errorf("catalogwrite: sku and name are required to create a product")
 	}
 	// Tier: shape, then match against the product's staged tiers, then the duplicate-label
 	// guard for ID-matched renames.
 	if err := pricingTier(row.Tier).Validate(); err != nil {
-		return err
+		return nil, err
 	}
 	var tierList []*stagedTier
 	var matched *stagedTier
@@ -392,26 +399,27 @@ func (s *stagedBatch) stageRow(row Row) error {
 	}
 	if matched != nil && row.Tier.Label != matched.Label {
 		if matchStagedTier(tierList, TierInput{Label: row.Tier.Label}) != nil {
-			return ErrDuplicateTierLabel
+			return nil, ErrDuplicateTierLabel
 		}
 	}
 	if row.Tier.ID != 0 && matched == nil {
-		return ErrTierNotOnProduct
+		return nil, ErrTierNotOnProduct
 	}
 	// Price: shared limits, checked before anything is staged.
-	var price *stagedPrice
+	var price *pricing.TierPrice
 	switch {
 	case row.PackPriceCents != nil:
 		if err := validatePrice(*row.PackPriceCents); err != nil {
-			return err
+			return nil, err
 		}
-		unit, pack := pricing.ClosedPack(*row.PackPriceCents, row.Tier.UnitsPerPack)
-		price = &stagedPrice{unitCents: unit, packCents: pack}
+		closed := pricing.PerPack(*row.PackPriceCents, row.Tier.UnitsPerPack)
+		price = &closed
 	case row.PriceCents != nil:
 		if err := validatePrice(*row.PriceCents); err != nil {
-			return err
+			return nil, err
 		}
-		price = &stagedPrice{unitCents: *row.PriceCents}
+		unit := pricing.PerUnit(*row.PriceCents)
+		price = &unit
 	}
 
 	// Stage: category, created on its first successful sighting.
@@ -476,11 +484,13 @@ func (s *stagedBatch) stageRow(row Row) error {
 		tier = matched
 		if row.Tier.Label != tier.Label || row.Tier.UnitsPerPack != tier.UnitsPerPack ||
 			row.Tier.MinPacks != tier.MinPacks {
-			if row.Tier.UnitsPerPack != tier.UnitsPerPack && !tier.isNew {
-				s.resized = append(s.resized, tier.ID)
-				// flush drops the closed prices this pack had in every list.
+			if row.Tier.UnitsPerPack != tier.UnitsPerPack {
 				if item, ok := s.prices[tier.ID]; ok {
-					item.PackPriceCents = nil
+					item.setPrice(item.price().Resized())
+				}
+				if !tier.isNew {
+					// flush does the same in every other list.
+					s.resized = append(s.resized, tier.ID)
 				}
 			}
 			tier.Label, tier.UnitsPerPack, tier.MinPacks = row.Tier.Label, row.Tier.UnitsPerPack, row.Tier.MinPacks
@@ -501,8 +511,8 @@ func (s *stagedBatch) stageRow(row Row) error {
 	// Stage: price update-or-create.
 	if price != nil {
 		if item, ok := s.prices[tier.ID]; ok {
-			if price.unitCents != item.UnitPriceCents || !ptrEqual(price.packCents, item.PackPriceCents) {
-				item.UnitPriceCents, item.PackPriceCents = price.unitCents, price.packCents
+			if !price.Equal(item.price()) {
+				item.setPrice(*price)
 				if !item.dirty && !item.isNew {
 					item.dirty = true
 					s.itemUpdates = append(s.itemUpdates, item)
@@ -511,13 +521,13 @@ func (s *stagedBatch) stageRow(row Row) error {
 		} else {
 			item := &stagedItem{PriceListItem: models.PriceListItem{
 				ID: s.tempID(), WorkspaceID: s.workspaceID, PriceListID: s.priceListID,
-				PackagingTierID: tier.ID, UnitPriceCents: price.unitCents, PackPriceCents: price.packCents,
+				PackagingTierID: tier.ID, UnitPriceCents: price.UnitCents, PackPriceCents: price.PackCents,
 			}, isNew: true}
 			s.prices[tier.ID] = item
 			s.newItems = append(s.newItems, item)
 		}
 	}
-	return nil
+	return tier, nil
 }
 
 func (s *stagedBatch) hasWrites() bool {
@@ -753,6 +763,23 @@ func (s *stagedBatch) commit(b *Batch) {
 		}
 		b.pricesByTierID[it.PackagingTierID] = it
 	}
+}
+
+// maxBound keeps a query far below the database's limit of bound parameters.
+const maxBound = 5000
+
+// getWhereIn is a query's rows whose column is one of values, however many
+// there are. Its order holds among the rows of one value.
+func getWhereIn[T, V any](ctx context.Context, query *model.Builder[T], column string, values []V) ([]T, error) {
+	var out []T
+	for part := range slices.Chunk(values, maxBound) {
+		rows, err := query.WhereIn(column, part).Get(ctx)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rows...)
+	}
+	return out, nil
 }
 
 func matchStagedTier(siblings []*stagedTier, in TierInput) *stagedTier {

@@ -24,14 +24,14 @@ func TestQuoteTotals(t *testing.T) {
 	}{
 		{
 			name:      "usd mixed tiers",
-			pl:        PriceList{Currency: USD, ShowPrices: true, UnitCents: prices},
+			pl:        PriceList{Currency: USD, ShowPrices: true, Prices: perUnit(prices)},
 			adds:      []addReq{{unidad, 6}, {caja, 2}, {bulto, 2}},
 			wantUnits: 6 + 24 + 96,
 			wantTotal: "US$ 206,76", // 6*2.50 + 24*1.99 + 96*1.50 = 15 + 47.76 + 144
 		},
 		{
 			name:      "ars large amounts",
-			pl:        PriceList{Currency: ARS, ShowPrices: true, UnitCents: map[int64]int64{3: 1234500}},
+			pl:        PriceList{Currency: ARS, ShowPrices: true, Prices: perUnit(map[int64]int64{3: 1234500})},
 			adds:      []addReq{{bulto, 10}},
 			wantUnits: 480,
 			wantTotal: "$ 5.925.600,00",
@@ -51,25 +51,25 @@ func TestQuoteTotals(t *testing.T) {
 		},
 		{
 			name:    "moq enforced on add",
-			pl:      PriceList{Currency: USD, ShowPrices: true, UnitCents: prices},
+			pl:      PriceList{Currency: USD, ShowPrices: true, Prices: perUnit(prices)},
 			adds:    []addReq{{bulto, 1}},
 			wantErr: ErrBelowMOQ,
 		},
 		{
 			name:    "unpriced tier",
-			pl:      PriceList{Currency: USD, ShowPrices: true, UnitCents: map[int64]int64{}},
+			pl:      PriceList{Currency: USD, ShowPrices: true, Prices: perUnit(map[int64]int64{})},
 			adds:    []addReq{{caja, 1}},
 			wantErr: ErrNoPrice,
 		},
 		{
 			name:    "overflow rejected",
-			pl:      PriceList{Currency: USD, ShowPrices: true, UnitCents: map[int64]int64{2: math.MaxInt64 / 2}},
+			pl:      PriceList{Currency: USD, ShowPrices: true, Prices: perUnit(map[int64]int64{2: math.MaxInt64 / 2})},
 			adds:    []addReq{{caja, 1}},
 			wantErr: ErrOverflow,
 		},
 		{
 			name:    "packs overflow rejected before lookup",
-			pl:      PriceList{Currency: USD, ShowPrices: true, UnitCents: map[int64]int64{}},
+			pl:      PriceList{Currency: USD, ShowPrices: true, Prices: perUnit(map[int64]int64{})},
 			adds:    []addReq{{bulto, math.MaxInt64 / 2}},
 			wantErr: ErrOverflow,
 		},
@@ -103,7 +103,7 @@ func TestQuoteTotals(t *testing.T) {
 }
 
 func TestQuoteTotalOverflow(t *testing.T) {
-	pl := PriceList{Currency: USD, ShowPrices: true, UnitCents: map[int64]int64{1: math.MaxInt64 / 6}}
+	pl := PriceList{Currency: USD, ShowPrices: true, Prices: perUnit(map[int64]int64{1: math.MaxInt64 / 6})}
 	q, _ := NewQuote(pl)
 	for range 2 {
 		if _, err := q.Add("A", "A", unidad, 6); err != nil {

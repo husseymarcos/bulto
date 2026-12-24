@@ -82,8 +82,8 @@ func (q *Quote) Add(sku, name string, tier Tier, packs int64) (Line, error) {
 		return Line{}, fmt.Errorf("%s: %w", sku, err)
 	}
 	line := Line{SKU: sku, ProductName: name, Tier: tier, Packs: packs, Price: price}
-	if cents, closed := q.PriceList.PackCents[tier.ID]; closed && !price.Hidden {
-		line.PackPrice = &Money{Cents: cents, Currency: price.UnitPrice.Currency}
+	if pack := q.PriceList.Prices[tier.ID].PackCents; pack != nil && !price.Hidden {
+		line.PackPrice = &Money{Cents: *pack, Currency: price.UnitPrice.Currency}
 	}
 	if _, err := line.Subtotal(); err != nil {
 		return Line{}, err

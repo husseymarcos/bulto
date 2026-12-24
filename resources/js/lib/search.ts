@@ -1,9 +1,38 @@
 // Product search as people type it on a phone: any word order, no accents,
 // singular or plural, half a SKU. The admin's Go search (catalogsearch)
-// applies the same rules.
+// applies the same rules, and its testdata/examples.json holds both to them.
+
+/** What people type for the symbols a wholesaler's sheet is full of, as Go's str.ASCII spells them. */
+const typed: Record<string, string> = {
+    '×': 'x',
+    '÷': '/',
+    '⁄': '/',
+    '°': 'deg',
+    '″': '"',
+    '′': "'",
+    '“': '"',
+    '”': '"',
+    '‘': "'",
+    '’': "'",
+    '‐': '-',
+    '‑': '-',
+    '‒': '-',
+    '–': '-',
+    '—': '-',
+    '−': '-',
+    ß: 'ss',
+    æ: 'ae',
+    œ: 'oe',
+    ø: 'o',
+    đ: 'd',
+    ł: 'l',
+};
+const symbols = new RegExp(`[${Object.keys(typed).join('')}]`, 'g');
 
 export function normalize(text: string): string {
-    return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+    const spell = (value: string) => value.replace(symbols, (symbol) => typed[symbol]);
+    // Twice: ″ is lost when decomposing, and ½ only then becomes 1⁄2.
+    return spell(spell(text.toLowerCase()).normalize('NFKD').replace(/\p{M}/gu, '')).toLowerCase();
 }
 
 /** The words a product must contain, all of them. A final "s" is dropped so a plural finds the singular. */

@@ -1,0 +1,31 @@
+{
+    "products": [
+        { "sku": "CAB-01", "name": "Cable canon 3 m", "category": "Accesorios", "description": "Para consola DMX" },
+        { "sku": "CON-192", "name": "Consola DMX 192 canales", "category": "Controladores", "description": null },
+        { "sku": "PAR-54", "name": "Tacho LED Ñandú", "category": "Iluminación", "description": null },
+        { "sku": "CAJ-1", "name": "Caja 10×20", "category": null, "description": null },
+        { "sku": "CAN-12", "name": "Caño ½″", "category": null, "description": null },
+        { "sku": "CAB-25", "name": "Cable 2,5 mm²", "category": null, "description": null },
+        { "sku": "COD-90", "name": "Codo 90° – corto", "category": null, "description": null },
+        { "sku": "SMO-1", "name": "Smørrebrød", "category": null, "description": null }
+    ],
+    "searches": [
+        { "query": "dmx consola", "finds": ["CAB-01", "CON-192"] },
+        { "query": "consolas 192", "finds": ["CON-192"] },
+        { "query": "consola tacho", "finds": [] },
+        { "query": "ñandu", "finds": ["PAR-54"] },
+        { "query": "ILUMINACION", "finds": ["PAR-54"] },
+        { "query": "par-5", "finds": ["PAR-54"] },
+        { "query": "10x20", "finds": ["CAJ-1"] },
+        { "query": "10×20", "finds": ["CAJ-1"] },
+        { "query": "1/2", "finds": ["CAN-12"] },
+        { "query": "1/2\"", "finds": ["CAN-12"] },
+        { "query": "caño ½", "finds": ["CAN-12"] },
+        { "query": "mm2", "finds": ["CAB-25"] },
+        { "query": "mm²", "finds": ["CAB-25"] },
+        { "query": "90°", "finds": ["COD-90"] },
+        { "query": "codo - corto", "finds": ["COD-90"] },
+        { "query": "smorrebrod", "finds": ["SMO-1"] },
+        { "query": "gas", "finds": [] }
+    ]
+}

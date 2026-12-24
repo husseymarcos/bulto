@@ -1,6 +1,8 @@
 package feature_test
 
 import (
+	"cmp"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"slices"
@@ -14,6 +16,7 @@ import (
 
 	"app/catalogimport"
 	"app/database/factories"
+	"app/internal/spreadsheet"
 	"app/models"
 )
 
@@ -189,4 +192,101 @@ func TestImportReviewRefusesUnreadableFilesAndOtherPeoplesReviews(t *testing.T) 
 	if exists, err := storage.Exists(client.Context(), review.StoragePath); err != nil || exists {
 		t.Fatalf("the discarded file is still stored (%v)", err)
 	}
+}
+
+// What the review promises must be what the import does, row by row.
+func TestImportReviewAgreesWithTheImport(t *testing.T) {
+	client, workspace, admin, base := importSetup(t)
+	ctx := client.Context()
+	list := client.Create(factories.PriceList.Recycle(workspace))
+	other := client.Create(factories.PriceList.Recycle(workspace), func(l *models.PriceList) { l.Name = "Minorista" })
+	runImport(t, client, workspace, admin, list, "imports/antes.csv", []byte(firstSheet))
+	runImport(t, client, workspace, admin, other, "imports/otra.csv", []byte("sku;nombre;presentacion;unidades;precio_pack\nFOC-1;Foco;Pack x60;60;2.000,00\n"))
+
+	sheet := "sku;nombre;categoria;presentacion;unidades;precio;precio_pack\n" +
+		"CAB-1;Cable;-;Unidad;1;5,50;\n" + // no usable category
+		"VIEJO;Ya no viene;Accesorios;Unidad;1;20.000.000.000,00;\n" + // over the maximum
+		"NUE-0;Nunca entra;-;Unidad;1;3,00;\n" +
+		"MAL-1;Malo;Accesorios;Unidad;1;gratis;\n" +
+		"FOC-1;Foco;Iluminación;Pack x60;30;;\n" + // resized there and back, so the closed prices go
+		"FOC-1;Foco nuevo;Iluminación;Pack x60;60;;\n" +
+		"FOC-1;Foco nuevo;Iluminación;Unidad;1;11,00;\n" +
+		"FOC-1;Foco nuevo;Iluminación;Unidad;1;12,00;\n" + // the last row wins
+		"FOC-1;Foco nuevo;Iluminación;Caja;12;;100,00\n" + // a price it did not have
+		"NUE-1;Nuevo;Láser;Unidad;1;7,00;\n"
+	uploadReview(client, base, list.ID, sheet)
+	summary, err := catalogimport.Summarize(ctx, soleReview(t, client))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	type key struct{ sku, tier, list string }
+	prices := func() map[key]catalogimport.Price {
+		t.Helper()
+		items, err := model.Query[models.PriceListItem]().With("price_list").With("packaging_tier.product").Get(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[key]catalogimport.Price{}
+		for _, item := range items {
+			tier := item.PackagingTier
+			name := ""
+			if item.PriceListID != list.ID {
+				name = item.PriceList.Name
+			}
+			out[key{tier.Product.SKU, tier.Label, name}] = catalogimport.Price{
+				UnitsPerPack: tier.UnitsPerPack, UnitPriceCents: item.UnitPriceCents, PackPriceCents: item.PackPriceCents,
+			}
+		}
+		return out
+	}
+	same := func(a, b catalogimport.Price) bool { return jsonOf(t, a) == jsonOf(t, b) }
+
+	before := prices()
+	imp := runImport(t, client, workspace, admin, list, "imports/despues.csv", []byte(sheet))
+	after := prices()
+
+	if fmt.Sprint(rowsOf(summary.Rejected.Rows)) != fmt.Sprint(rowsOf(imp.Errors.V)) || len(imp.Errors.V) != 4 {
+		t.Fatalf("the review rejects %+v, the import %+v", summary.Rejected.Rows, imp.Errors.V)
+	}
+	promised := map[key]catalogimport.PriceChange{}
+	for _, change := range summary.PriceChanges.Rows {
+		name := ""
+		if change.List != nil {
+			name = change.List.Name
+		}
+		promised[key{change.SKU, change.Tier, name}] = change
+	}
+	if len(promised) != 3 || summary.PriceChanges.Count != 3 {
+		t.Fatalf("price changes = %+v, want both closed prices dropped and one new unit price", summary.PriceChanges)
+	}
+	for k, was := range before {
+		change, listed := promised[k]
+		if !listed {
+			if !same(was, after[k]) {
+				t.Errorf("%v went from %+v to %+v and the review did not say so", k, was, after[k])
+			}
+			continue
+		}
+		if !same(change.From, was) || !same(change.To, after[k]) {
+			t.Errorf("%v: the review said %+v, the import went from %+v to %+v", k, change, was, after[k])
+		}
+	}
+	if summary.NewProducts != 1 || summary.NewPrices != 1 || summary.Products != 2 {
+		t.Errorf("summary = %+v, want one new product and one new price over two products", summary)
+	}
+}
+
+func jsonOf(t *testing.T, value any) string {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// rowsOf orders rejections by row, since the import lists what it could not read first.
+func rowsOf(errs []spreadsheet.RowError) []spreadsheet.RowError {
+	return slices.SortedFunc(slices.Values(errs), func(a, b spreadsheet.RowError) int { return cmp.Compare(a.Row, b.Row) })
 }

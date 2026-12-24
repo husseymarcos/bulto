@@ -11,6 +11,11 @@ if [ -n "$staged_go" ]; then
         echo "$unformatted" >&2
         exit 1
     fi
+    # Without -trimpath, Go keys its build cache on the checkout's path, so every
+    # new worktree compiles the whole app again. `go env GOFLAGS` keeps the
+    # machine's own flags, which setting the variable would otherwise replace.
+    GOFLAGS="$(go env GOFLAGS) -trimpath"
+    export GOFLAGS
     go vet ./...
     go test ./tests
 fi

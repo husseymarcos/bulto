@@ -48,8 +48,8 @@ registry:
 builder:
     arch: amd64
     cache:
-        type: registry
-        options: mode=max
+        type: <%= ENV["GITHUB_ACTIONS"] && "gha" || "registry" %>
+        options: <%= ENV["GITHUB_ACTIONS"] && "mode=max" || "mode=max,compression=zstd" %>
 
 # Worker and scheduler start together, once the web container is healthy (and
 # so has migrated).

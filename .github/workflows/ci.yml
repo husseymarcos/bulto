@@ -19,11 +19,26 @@ jobs:
         runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@v4
+              with:
+                  # The merge commit and its parents, for the diff below.
+                  fetch-depth: 2
+            # Decided inside the job, not with on.paths, so the check still
+            # reports. A manual redeploy has no pull request and runs everything.
+            - name: Can this pull request affect Go?
+              id: go
+              run: |
+                  affected=true
+                  if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+                    affected=$(.github/scripts/go-affected.sh HEAD^1 HEAD)
+                  fi
+                  echo "affected=$affected" | tee -a "$GITHUB_OUTPUT"
             - uses: actions/setup-go@v5
+              if: steps.go.outputs.affected == 'true'
               with:
                   go-version-file: go.mod
                   cache: false
             - uses: actions/cache@v4
+              if: steps.go.outputs.affected == 'true'
               with:
                   path: |
                       ~/go/pkg/mod
@@ -31,12 +46,14 @@ jobs:
                   key: go-lint-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
                   restore-keys: go-lint-${{ runner.os }}-
             - name: gofmt
+              if: steps.go.outputs.affected == 'true'
               run: |
                   unformatted=$(gofmt -l $(git ls-files '*.go'))
                   if [ -n "$unformatted" ]; then
                     echo "Run gofmt -w on:"; echo "$unformatted"; exit 1
                   fi
-            - run: go vet ./...
+            - if: steps.go.outputs.affected == 'true'
+              run: go vet ./...
 
     backend:
         name: Go test
@@ -46,12 +63,27 @@ jobs:
             BULTO_REQUIRE_NATIVE_WEBP: '1'
         steps:
             - uses: actions/checkout@v4
+              with:
+                  # The merge commit and its parents, for the diff below.
+                  fetch-depth: 2
+            # Decided inside the job, not with on.paths, so the check still
+            # reports. A manual redeploy has no pull request and runs everything.
+            - name: Can this pull request affect Go?
+              id: go
+              run: |
+                  affected=true
+                  if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+                    affected=$(.github/scripts/go-affected.sh HEAD^1 HEAD)
+                  fi
+                  echo "affected=$affected" | tee -a "$GITHUB_OUTPUT"
             - name: Cache native libwebp
+              if: steps.go.outputs.affected == 'true'
               uses: actions/cache@v4
               with:
                   path: /tmp/apt-libwebp
                   key: apt-libwebp-${{ runner.os }}-${{ runner.arch }}
             - name: Install native libwebp
+              if: steps.go.outputs.affected == 'true'
               run: |
                   if ls /tmp/apt-libwebp/*.deb >/dev/null 2>&1; then
                     sudo dpkg -i /tmp/apt-libwebp/*.deb || (sudo apt-get update && sudo apt-get install -f --no-install-recommends -y libwebp-dev)
@@ -69,13 +101,20 @@ jobs:
             # A cold build of modernc.org/sqlite takes minutes. restore-keys keeps
             # the last build cache when go.sum changes, so only new deps compile...
             - uses: actions/cache@v4
+              if: steps.go.outputs.affected == 'true'
               with:
                   path: |
                       ~/go/pkg/mod
                       ~/.cache/go-build
                   key: go-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
                   restore-keys: go-${{ runner.os }}-
-            - run: go test -vet=off ./...
+            - if: steps.go.outputs.affected == 'true'
+              run: go test -vet=off ./...
+            # These read resources/js and resources/css, so they always run.
+            # They only parse source: no SQLite to compile, no cache to restore.
+            - name: Architecture tests only
+              if: steps.go.outputs.affected != 'true'
+              run: go test -vet=off ./tests
 
     frontend:
         name: Frontend

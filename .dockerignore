@@ -16,4 +16,16 @@ storage/app/public/*
 .kamal/secrets
 Dockerfile
 .dockerignore
-docs/launch/*.mp4
+# Not in the image, and each one busts the Go build layer when it changes.
+.air.toml
+.claude
+.githooks
+*.md
+design
+diseño
+docs
+design-lock.spec.ts
+design-lock.spec.ts-snapshots
+lh.sh
+tests
+**/*_test.go

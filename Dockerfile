@@ -50,11 +50,13 @@ RUN CC=""; \
         go.laravel.com/inertia \
         go.laravel.com/mail/resend
 COPY . .
+# This layer changes on every commit: drop the compiler's cache so it is not uploaded.
 RUN CC=""; \
     if [ "$TARGETARCH" != "$BUILDARCH" ] && [ "$TARGETARCH" = "amd64" ]; then CC=x86_64-linux-gnu-gcc; \
     elif [ "$TARGETARCH" != "$BUILDARCH" ] && [ "$TARGETARCH" = "arm64" ]; then CC=aarch64-linux-gnu-gcc; fi; \
     CGO_ENABLED=1 CC="$CC" GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags="-s -w" -o /out/app .
+    go build -trimpath -ldflags="-s -w" -o /out/app . && \
+    rm -rf /root/.cache/go-build
 
 # --- Runtime -------------------------------------------------------------------
 # The binary embeds the Go views, but Laravel for Go still reads public/

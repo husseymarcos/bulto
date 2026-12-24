@@ -14,8 +14,32 @@ permissions:
     contents: read
 
 jobs:
+    go-lint:
+        name: Go lint (fmt, vet)
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-go@v5
+              with:
+                  go-version-file: go.mod
+                  cache: false
+            - uses: actions/cache@v4
+              with:
+                  path: |
+                      ~/go/pkg/mod
+                      ~/.cache/go-build
+                  key: go-lint-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+                  restore-keys: go-lint-${{ runner.os }}-
+            - name: gofmt
+              run: |
+                  unformatted=$(gofmt -l $(git ls-files '*.go'))
+                  if [ -n "$unformatted" ]; then
+                    echo "Run gofmt -w on:"; echo "$unformatted"; exit 1
+                  fi
+            - run: go vet ./...
+
     backend:
-        name: Go
+        name: Go test
         runs-on: ubuntu-latest
         env:
             DATABASE_URL: sqlite:storage/database.sqlite
@@ -37,13 +61,6 @@ jobs:
                       ~/.cache/go-build
                   key: go-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
                   restore-keys: go-${{ runner.os }}-
-            - name: gofmt
-              run: |
-                  unformatted=$(gofmt -l $(git ls-files '*.go'))
-                  if [ -n "$unformatted" ]; then
-                    echo "Run gofmt -w on:"; echo "$unformatted"; exit 1
-                  fi
-            - run: go vet ./...
             - run: go test -vet=off ./...
 
     frontend:

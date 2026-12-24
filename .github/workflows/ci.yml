@@ -46,8 +46,22 @@ jobs:
             BULTO_REQUIRE_NATIVE_WEBP: '1'
         steps:
             - uses: actions/checkout@v4
+            - name: Cache native libwebp
+              uses: actions/cache@v4
+              with:
+                  path: /tmp/apt-libwebp
+                  key: apt-libwebp-${{ runner.os }}-${{ runner.arch }}
             - name: Install native libwebp
-              run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebp-dev
+              run: |
+                  if ls /tmp/apt-libwebp/*.deb >/dev/null 2>&1; then
+                    sudo dpkg -i /tmp/apt-libwebp/*.deb || (sudo apt-get update && sudo apt-get install -f --no-install-recommends -y libwebp-dev)
+                  else
+                    sudo apt-get clean
+                    sudo apt-get update
+                    sudo apt-get install --no-install-recommends -y -o APT::Keep-Downloaded-Packages=true libwebp-dev
+                    mkdir -p /tmp/apt-libwebp
+                    cp /var/cache/apt/archives/*.deb /tmp/apt-libwebp/
+                  fi
             - uses: actions/setup-go@v5
               with:
                   go-version-file: go.mod

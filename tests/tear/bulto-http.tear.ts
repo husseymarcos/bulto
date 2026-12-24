@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assert, choice, expect, host, test, type Choice } from '@anomaly/tear/mbt';
@@ -92,7 +92,7 @@ function findBultoBinary(): string {
     const localBin = join(REPO_ROOT, 'app');
     if (existsSync(localBin)) return localBin;
     const hash = createHash('md5').update(REPO_ROOT).digest('hex').slice(0, 12);
-    const verifyBin = `/tmp/verify-bulto/bin/${hash}/bulto`;
+    const verifyBin = join(homedir(), `.cache/verify-bulto/bin/${hash}/bulto`);
     if (existsSync(verifyBin)) return verifyBin;
     throw new Error(`Missing Bulto binary at ${localBin} or ${verifyBin}. Build once with: go build -o app .`);
 }

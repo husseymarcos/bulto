@@ -5,7 +5,9 @@
 set -euo pipefail
 
 REPO=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
-ROOT=${VERIFY_ROOT:-/tmp/verify-bulto}
+CACHE=${XDG_CACHE_HOME:-$HOME/.cache}
+# On disk: /tmp is RAM on the dev box, with a quota that linking has run into.
+ROOT=${VERIFY_ROOT:-$CACHE/verify-bulto}
 RUN_ID=${RUN_ID:-}
 BIN_DIR="$ROOT/bin/$(printf '%s' "$REPO" | md5sum | cut -c1-12)"
 BIN="$BIN_DIR/bulto"
@@ -24,22 +26,42 @@ load() {
     source "$d/env"
 }
 
-heavy_wait() {
-    # The host has 7.7 GB RAM: never overlap Go or Vite builds with other agents'.
-    while pgrep -f 'go (build|test|run|vet)|vp build|vite build' >/dev/null; do
-        echo "verify: waiting for another Go/Vite build to finish..." >&2
-        sleep 5
-    done
+# Run a Go or Vite build without overlapping other agents' builds: the host has
+# 7.7 GB RAM. Waiting on a lock, not on process names, because a name also
+# matches the shell that called this script, which then waits for itself.
+heavy() {
+    local gate=$CACHE/bulto-heavy
+    if [ -n "$(find "/proc/$$/fd" -lname "$gate.*" 2>/dev/null)" ]; then
+        "$@" # the caller already runs under the gate and holds a slot
+    elif [ -x "$gate" ]; then
+        "$gate" "$@"
+    else
+        flock "$ROOT/build.lock" "$@"
+    fi
+}
+
+# Everything `npm run build` reads, tracked or not.
+frontend_state() {
+    git ls-files -co --exclude-standard -z -- resources public database/seeders/demoimages \
+        package-lock.json vite.config.ts tsconfig.json | sort -z | xargs -0 sha1sum 2>&1 | sha1sum
 }
 
 cmd_build() {
     cd "$REPO"
+    mkdir -p "$BIN_DIR" "$ROOT/tmp"
+    # The CGo linker ignores GOTMPDIR and writes to TMPDIR.
+    export TMPDIR="$ROOT/tmp"
     [ -d node_modules ] || npm ci --no-audit --no-fund
-    heavy_wait
-    npm run build >/dev/null
-    heavy_wait
-    mkdir -p "$BIN_DIR"
-    go build -o "$BIN" .
+    local state; state=$(frontend_state)
+    if [ -f public/build/.vite/manifest.json ] && [ "$(cat public/build/.verify-state 2>/dev/null)" = "$state" ]; then
+        echo "frontend unchanged, keeping public/build"
+    else
+        heavy npm run build >/dev/null
+        echo "$state" > public/build/.verify-state
+    fi
+    # Without -trimpath the cache key includes this checkout's path, and every
+    # new worktree compiles the whole app again.
+    heavy go build -trimpath -o "$BIN" .
     git rev-parse HEAD > "$BIN_DIR/rev"
     git status --porcelain --untracked-files=no | md5sum | cut -c1-12 > "$BIN_DIR/dirty"
     echo "built $BIN at $(cat "$BIN_DIR/rev")"
@@ -131,7 +153,7 @@ cmd_doctor() {
     else
         echo "WARN binary built from $built, tree is now $head (or edits since build): rerun build + up to test current code"
     fi
-    if [ "$(find "$REPO/resources/js" "$REPO/resources/css" -newer "$REPO/public/build/.vite/manifest.json" -type f | head -1)" ]; then
+    if [ "$(cat "$REPO/public/build/.verify-state" 2>/dev/null)" != "$(cd "$REPO" && frontend_state)" ]; then
         echo "WARN frontend sources changed after the last Vite build: rerun build"
     fi
     echo "db   $RUN_DIR/db.sqlite"

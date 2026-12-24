@@ -23,9 +23,9 @@ The feature map in [`features/README.md`](features/README.md) holds the recipes.
 
 ## Launch
 
-1. **Build once per code change.** Run `$V build`. It installs `node_modules` if missing and runs `npm run build`, which writes `public/build/.vite/manifest.json`. It then runs `go build` into `/tmp/verify-bulto/bin/<repo-hash>/bulto`. Before each heavy step it waits while another `go build/test/vet/run` or Vite build is running, because the host has 7.7 GB RAM and no swap. Keep `GOFLAGS=-p=2` from `go env`. A cold Go build takes about 1 minute; the Vite build takes a few seconds.
+1. **Build once per code change.** Run `$V build`. It installs `node_modules` if missing and runs `npm run build`, which writes `public/build/.vite/manifest.json`; when no frontend file changed since the last build it keeps the existing one. It then runs `go build` into `~/.cache/verify-bulto/bin/<repo-hash>/bulto`. Each heavy step takes a slot in the machine-wide gate `~/.cache/bulto-heavy`, or a lock where that gate is not installed, because the host has 7.7 GB RAM. Don't wrap `$V build` in the gate yourself. Keep `GOFLAGS=-p=2` from `go env`. A cold Go build takes about 1 minute; the Vite build takes a few seconds.
 2. **Start an instance.** Run `$V up` to pick a free port, or `$V up 8137` for a fixed one. Set `RUN_ID=<name>` beforehand to choose the id. The command:
-   - creates `/tmp/verify-bulto/runs/$RUN_ID/` with a fresh SQLite DB and an `env` file;
+   - creates `~/.cache/verify-bulto/runs/$RUN_ID/` with a fresh SQLite DB and an `env` file;
    - generates a throwaway `APP_KEY`;
    - runs `bulto migrate:fresh --seed -n`, which loads the `demo` seeder;
    - starts `bulto serve` in the background from the repo root, which it needs for `public/` and `resources/views`.
@@ -35,7 +35,7 @@ The feature map in [`features/README.md`](features/README.md) holds the recipes.
    ```
    RUN_ID=20261218-163801-1234
    BASE=http://127.0.0.1:41237
-   EVIDENCE=/tmp/verify-bulto/evidence/20261218-163801-1234
+   EVIDENCE=~/.cache/verify-bulto/evidence/20261218-163801-1234
    ```
 
    Export `RUN_ID` for every later `$V` call.
@@ -92,7 +92,7 @@ The HTTP path skips the React client, so it does not prove UI behavior. Use it t
 
 ## Evidence
 
-Write everything for a run to `$EVIDENCE` (`/tmp/verify-bulto/evidence/$RUN_ID/`). Override the root with `VERIFY_EVIDENCE=<dir>` before `up` when the proof must outlive a reboot. Name files `<feature-id>-<step>.<ext>`.
+Write everything for a run to `$EVIDENCE` (`~/.cache/verify-bulto/evidence/$RUN_ID/`). Override the root with `VERIFY_EVIDENCE=<dir>` before `up`. Name files `<feature-id>-<step>.<ext>`.
 
 - **Screenshots:** take them with `preview_snapshot` `save: true`, then copy the returned `screenshotPath` into `$EVIDENCE`. Take one for the action and one for the resulting state, not just the final screen.
 - **Recordings:** use `preview_recording_start` / `preview_recording_stop` for multi-step journeys, and copy the returned path into `$EVIDENCE`.
@@ -108,7 +108,7 @@ Proof standards:
 
 ## Cleanup
 
-Run `RUN_ID=… $V down`. It kills the pid recorded by `up`, never by process name. It copies `server.log` into `$EVIDENCE` and deletes `/tmp/verify-bulto/runs/$RUN_ID`, including the DB and cookies. Evidence is never deleted. Close any preview tab you opened with `t3_preview_close`. If a run created files under `storage/app/` (image uploads, imports), delete those files. The built binary in `/tmp/verify-bulto/bin/` is reused across runs. Delete it only to force a clean build.
+Run `RUN_ID=… $V down`. It kills the pid recorded by `up`, never by process name. It copies `server.log` into `$EVIDENCE` and deletes `~/.cache/verify-bulto/runs/$RUN_ID`, including the DB and cookies. Evidence is never deleted. Close any preview tab you opened with `t3_preview_close`. If a run created files under `storage/app/` (image uploads, imports), delete those files. The built binary in `~/.cache/verify-bulto/bin/` is reused across runs. Delete it only to force a clean build.
 
 `$V list` shows leftover runs. Take down only the ones your session started.
 

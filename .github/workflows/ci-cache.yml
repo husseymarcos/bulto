@@ -1,0 +1,25 @@
+name: CI cache
+
+# A pull request can read only its own caches and main's, and ci.yml never runs
+# on a merge. Without this, main has no cache for the current lockfiles, and
+# every pull request compiles SQLite and downloads its packages from scratch.
+on:
+    push:
+        branches: [main]
+        paths:
+            - go.mod
+            - go.sum
+            - package-lock.json
+            - .github/workflows/ci.yml
+            - .github/workflows/ci-cache.yml
+    # GitHub drops caches unused for 7 days: Actions > CI cache > Run workflow.
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+jobs:
+    # The same jobs as a pull request, so the cache keys always match.
+    warm:
+        name: Warm
+        uses: ./.github/workflows/ci.yml

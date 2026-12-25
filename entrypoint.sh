@@ -12,4 +12,11 @@ if [ "$#" -eq 1 ] && [ "$1" = "./app" ]; then
     ./app migrate --force
 fi
 
+# A new worker gives photos from before there were several thumbnail sizes the
+# ones they lack; with none left this queues nothing. It waits because during a
+# deploy the previous worker still takes jobs, and would run them the old way.
+if [ "${2:-}" = "queue:work" ]; then
+    (sleep 60 && ./app photos:resize) &
+fi
+
 exec "$@"

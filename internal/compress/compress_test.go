@@ -27,11 +27,16 @@ func gunzip(t *testing.T, data []byte) string {
 
 func TestGzipAroundReadsBackAsOneMember(t *testing.T) {
 	long := strings.Repeat("Yerba mate 500g · ", 9000)
+	large := strings.Repeat(`{"id":1,"name":"Yerba mate 500g","price":4500},`, 25000) // > 1 MB
 	for _, c := range [][3]string{
 		{"<html>", `[{"id":1}]`, "</html>"},
 		{"", "", ""},
 		{"", "x", ""},
+		{"prefix", "", "suffix"},
+		{"a", "b", "c"},
 		{long, long, long}, // repeats across the seams
+		{"<html><head></head><body>", large, "</body></html>"},
+		{"", large, ""},
 	} {
 		chunk, err := compress.NewChunk([]byte(c[1]))
 		if err != nil {
@@ -44,6 +49,22 @@ func TestGzipAroundReadsBackAsOneMember(t *testing.T) {
 		if want := c[0] + c[1] + c[2]; gunzip(t, got) != want {
 			t.Fatalf("body of %d bytes did not survive", len(want))
 		}
+	}
+}
+
+func TestGzipAroundLiteralChunkFallback(t *testing.T) {
+	chunk, err := compress.NewChunk([]byte(`[{"id":42}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Construct a Chunk without going through NewChunk (zero crc/hasCRC).
+	literal := compress.Chunk{Raw: chunk.Raw, Deflated: chunk.Deflated}
+	got, err := compress.GzipAround([]byte("before:"), literal, []byte(":after"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `before:[{"id":42}]:after`; gunzip(t, got) != want {
+		t.Fatalf("literal chunk body mismatch: got %q, want %q", gunzip(t, got), want)
 	}
 }
 
@@ -78,6 +99,24 @@ func BenchmarkGzipSmallPage(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		if _, err := compress.Gzip(page); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkGzipAround(b *testing.B) {
+	before := []byte(strings.Repeat(`<meta name="theme-color" content="#0a0a0a">`, 40))
+	raw := []byte(strings.Repeat(`{"id":1,"name":"Yerba mate 500g","price":4500,"sku":"YM-500"},`, 17000))
+	raw = raw[:1<<20]
+	after := []byte(`],"categories":[]}</div></body></html>`)
+	chunk, err := compress.NewChunk(raw)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		if _, err := compress.GzipAround(before, chunk, after); err != nil {
 			b.Fatal(err)
 		}
 	}

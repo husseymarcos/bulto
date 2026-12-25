@@ -62,7 +62,11 @@ func Index(r *web.Request) *web.Response {
 	}
 	scopedLinks := scopeLinks(links, f.LinkID)
 
-	report, err := intent.NewMetrics(access.Member, scopedLinks).Analytics(r, rng)
+	metrics := intent.NewMetrics(access.Member, scopedLinks)
+	if access.IsAdmin() && f.LinkID == 0 {
+		metrics = metrics.AllWorkspaceLinks()
+	}
+	report, err := metrics.Analytics(r, rng)
 	if err != nil {
 		return web.Fail(err)
 	}

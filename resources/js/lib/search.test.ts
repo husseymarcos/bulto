@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import examples from '../../../catalogsearch/testdata/examples.json';
-import { search, searchText, searchWords } from './search';
+import { indexSearch, search, searchIndexed, searchText, searchWords } from './search';
 
 const products = [
     { sku: 'CAB-01', name: 'Cable canon 3 m', category: 'Accesorios', description: 'Para consola DMX' },
@@ -29,4 +29,14 @@ test('a blank search matches everything', () => {
 test.each(examples.searches)('finds what the Go search finds: $query', ({ query, finds }) => {
     const found = search(examples.products, searchWords(query), (p) => searchText(p, p.category ?? ''));
     expect(found.map((p) => p.sku).sort()).toEqual([...finds].sort());
+});
+
+test('searchIndexed matches search results and returns the original array on blank queries', () => {
+    const indexed = indexSearch(products, (p) => searchText(p, p.category));
+    expect(searchIndexed(products, indexed, searchWords('  '))).toBe(products);
+    expect(searchIndexed(products, indexed, searchWords('dmx consola')).map((p) => p.sku)).toEqual([
+        'CON-192',
+        'CAB-01',
+    ]);
+    expect(searchIndexed(products, indexed, searchWords('ñandu')).map((p) => p.sku)).toEqual(['PAR-54']);
 });

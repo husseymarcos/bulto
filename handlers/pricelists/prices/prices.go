@@ -79,7 +79,7 @@ func Update(r *web.Request) *web.Response {
 		if err != nil {
 			return err
 		}
-		if err := form.store(r, pricelists.New(workspace.ID), list.ID, tier.ID); err != nil {
+		if err := form.store(r, pricelists.New(workspace.ID), list, tier); err != nil {
 			if errors.Is(err, pricelists.ErrListNotFound) || errors.Is(err, pricelists.ErrTierNotFound) {
 				return auth.DenyAsNotFound()
 			}
@@ -95,7 +95,7 @@ func Update(r *web.Request) *web.Response {
 
 // store saves whichever price was sent: per unit, or the closed one of a pack.
 // An empty one clears the price.
-func (f priceForm) store(ctx context.Context, lists pricelists.Service, listID, tierID int64) error {
+func (f priceForm) store(ctx context.Context, lists pricelists.Service, list models.PriceList, tier models.PackagingTier) error {
 	field, typed := "pack_price", f.PackPrice
 	if _, sent := typed.Get(); !sent {
 		field, typed = "unit_price", f.UnitPrice
@@ -105,16 +105,16 @@ func (f priceForm) store(ctx context.Context, lists pricelists.Service, listID, 
 		return httperr.Invalid("unit_price", "Ingresá un precio o dejá el campo vacío para quitarlo.")
 	}
 	if text == nil {
-		return lists.SetPrice(ctx, listID, tierID, nil)
+		return lists.SetPriceForTier(ctx, list, tier, nil)
 	}
 	cents, present, err := pricelists.ParsePrice(*text)
 	switch {
 	case err != nil:
 		return httperr.Invalid(field, "Ingresá un precio válido, por ejemplo 1.234,56.")
 	case !present:
-		return lists.SetPrice(ctx, listID, tierID, nil)
+		return lists.SetPriceForTier(ctx, list, tier, nil)
 	case field == "pack_price":
-		return lists.SetPackPrice(ctx, listID, tierID, cents)
+		return lists.SetPackPriceForTier(ctx, list, tier, cents)
 	}
-	return lists.SetPrice(ctx, listID, tierID, &cents)
+	return lists.SetPriceForTier(ctx, list, tier, &cents)
 }

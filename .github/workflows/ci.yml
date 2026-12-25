@@ -121,15 +121,34 @@ jobs:
         runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@v4
+              with:
+                  # The merge commit and its parents, for the diff below.
+                  fetch-depth: 2
+            # Decided inside the job, not with on.paths, so the check still
+            # reports. A manual redeploy has no pull request and runs everything.
+            - name: Can this pull request affect frontend?
+              id: frontend
+              run: |
+                  affected=true
+                  if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+                    affected=$(.github/scripts/frontend-affected.sh HEAD^1 HEAD)
+                  fi
+                  echo "affected=$affected" | tee -a "$GITHUB_OUTPUT"
             - uses: actions/setup-node@v4
+              if: steps.frontend.outputs.affected == 'true'
               with:
                   node-version: 24
                   cache: npm
-            - run: npm ci
-            - run: npm run types:check
-            - run: npm run check
-            - run: npm test
+            - if: steps.frontend.outputs.affected == 'true'
+              run: npm ci
+            - if: steps.frontend.outputs.affected == 'true'
+              run: npm run types:check
+            - if: steps.frontend.outputs.affected == 'true'
+              run: npm run check
+            - if: steps.frontend.outputs.affected == 'true'
+              run: npm test
               env:
                   # The tests load vite.config.ts, whose Laravel plugin takes them for a dev server.
                   LARAVEL_BYPASS_ENV_CHECK: 1
-            - run: npm run build
+            - if: steps.frontend.outputs.affected == 'true'
+              run: npm run build

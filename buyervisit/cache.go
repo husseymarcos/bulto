@@ -40,16 +40,21 @@ type CachedPage struct {
 	ProductsJSON jsontext.Value
 	// ProductsDeflated is ProductsJSON compressed, see [CachedPage.Products].
 	ProductsDeflated []byte
+	products         compress.Chunk
 	CategoriesJSON   jsontext.Value
 	CoverImage       string
 }
 
 // Products is the products prop, ready to go into a page.
 func (p CachedPage) Products() compress.Chunk {
+	if len(p.products.Deflated) > 0 {
+		return p.products
+	}
 	return compress.Chunk{Raw: p.ProductsJSON, Deflated: p.ProductsDeflated}
 }
 
-// pageCacheKey has linkID 0 for a price book page, which no link opens.
+// pageCacheKey has linkID 0 for full-catalog links and price book pages,
+// whose payload depends only on the workspace, price list, and catalog version.
 type pageCacheKey struct {
 	workspaceID    int64
 	linkID         int64
@@ -63,6 +68,7 @@ type pageCacheKey struct {
 type cachedPayload struct {
 	productsJSON     jsontext.Value
 	productsDeflated []byte
+	products         compress.Chunk
 	categoriesJSON   jsontext.Value
 	coverImage       string
 }
@@ -287,15 +293,20 @@ func (p cachedPayload) toCachedPage() CachedPage {
 	return CachedPage{
 		ProductsJSON:     p.productsJSON,
 		ProductsDeflated: p.productsDeflated,
+		products:         p.products,
 		CategoriesJSON:   p.categoriesJSON,
 		CoverImage:       p.coverImage,
 	}
 }
 
 func cacheKeyFor(v Visit) pageCacheKey {
+	linkID := v.Link.ID
+	if v.Link.Scope == models.ScopeFull {
+		linkID = 0
+	}
 	return pageCacheKey{
 		workspaceID:    v.Workspace.ID,
-		linkID:         v.Link.ID,
+		linkID:         linkID,
 		catalogVersion: v.Workspace.CatalogVersion,
 		priceListID:    v.Link.PriceListID,
 		scope:          v.Link.Scope,
@@ -324,6 +335,7 @@ func loadEncodedPage(ctx context.Context, v Visit) (cachedPayload, error) {
 	return cachedPayload{
 		productsJSON:     jsontext.Value(productsJSON),
 		productsDeflated: products.Deflated,
+		products:         products,
 		categoriesJSON:   jsontext.Value(categoriesJSON),
 		coverImage:       page.CoverImage,
 	}, nil

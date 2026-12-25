@@ -19,7 +19,13 @@ import { Button, buttonClass, Select, StatusText, TextInput, type Tone } from '.
 import { formatDate, formatDateTime, fromDateTimeInput, toDateTimeInput } from '../../lib/dates';
 
 type PriceList = { id: number; name: string; currency: string; show_prices: boolean };
-type Product = { id: number; name: string; sku: string };
+type Product = {
+    id: number;
+    name: string;
+    sku: string;
+    /** Picked before it was hidden. Buyers see it again once it is shown. */
+    hidden?: boolean;
+};
 type CatalogLink = {
     id: number;
     token: string;
@@ -202,10 +208,7 @@ function LinkForm({
     onClose: () => void;
 }) {
     const [scope, setScope] = useState<'full' | 'curated'>(link?.scope ?? 'full');
-    const [selected, setSelected] = useState<number[]>(() => {
-        const initial = linkProductIds ?? [];
-        return products ? initial.filter((id) => products.some((product) => product.id === id)) : initial;
-    });
+    const [selected, setSelected] = useState<number[]>(linkProductIds ?? []);
     const [loadingProducts, setLoadingProducts] = useState(false);
     const [productsError, setProductsError] = useState(false);
 
@@ -342,7 +345,10 @@ function LinkForm({
                                             checked={selected.includes(product.id)}
                                             onChange={(event) => toggle(product.id, event.target.checked)}
                                         />
-                                        {product.name} · {product.sku}
+                                        <span className={product.hidden ? 'text-neutral-500' : undefined}>
+                                            {product.name} · {product.sku}
+                                            {product.hidden && ' · oculto'}
+                                        </span>
                                     </label>
                                 ))
                             )}

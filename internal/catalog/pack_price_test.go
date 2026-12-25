@@ -6,14 +6,10 @@ import (
 )
 
 func TestClosedPackPriceIsChargedAsIs(t *testing.T) {
-	if unit, closed := ClosedPack(2000, 1); unit != 2000 || closed != nil {
-		t.Fatalf("ClosedPack of one unit = %d, %v; want a plain unit price", unit, closed)
-	}
-
 	tier := bulto
 	quote, err := NewQuote(PriceList{
 		Currency: USD, ShowPrices: true,
-		UnitCents: map[int64]int64{tier.ID: 2083}, PackCents: map[int64]int64{tier.ID: 100000},
+		Prices: map[int64]TierPrice{tier.ID: PerPack(100000, tier.UnitsPerPack)},
 	})
 	if err != nil {
 		t.Fatal(err)

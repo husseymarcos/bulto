@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import examples from '../../../catalogsearch/testdata/examples.json';
 import { search, searchText, searchWords } from './search';
 
 const products = [
@@ -23,4 +24,9 @@ test('ignores accents and looks at SKU and category', () => {
 
 test('a blank search matches everything', () => {
     expect(find('  ')).toHaveLength(3);
+});
+
+test.each(examples.searches)('finds what the Go search finds: $query', ({ query, finds }) => {
+    const found = search(examples.products, searchWords(query), (p) => searchText(p, p.category ?? ''));
+    expect(found.map((p) => p.sku).sort()).toEqual([...finds].sort());
 });

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"go.laravel.com/db"
 	"go.laravel.com/hash"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
@@ -588,5 +589,54 @@ func TestEnsureDefaultCreatesOnce(t *testing.T) {
 	fresh := sharelinks.New(s.client.Create(factories.Workspace).ID)
 	if _, err := fresh.EnsureDefault(s.ctx(), s.member.ID, foreignList.ID); !errors.Is(err, sharelinks.ErrPriceListNotFound) {
 		t.Fatalf("foreign list err = %v, want ErrPriceListNotFound", err)
+	}
+}
+
+func TestEditingKeepsPicksHiddenSince(t *testing.T) {
+	s := newLinkSetup(t)
+	products := s.products(t, 7)
+	ids := idsOf(products)
+	link, err := s.svc.Create(s.ctx(), s.curatedInput(ids[:5]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, i := range []int{0, 6} {
+		if err := model.Update(s.ctx(), &products[i], db.Values{"active": false}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	choices, err := s.svc.Choices(s.ctx(), &link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(choices) != 6 {
+		t.Fatalf("choices = %+v, want the five shown products and the hidden pick", choices)
+	}
+	for _, choice := range choices {
+		if choice.Hidden != (choice.ID == ids[0]) {
+			t.Fatalf("choice %+v: only the pick hidden since is hidden", choice)
+		}
+	}
+
+	in := s.curatedInput(ids[:5])
+	in.Title = "Otro título"
+	if _, err := s.svc.Update(s.ctx(), link, in); err != nil {
+		t.Fatalf("renaming a link with a hidden pick: %v", err)
+	}
+	assertIDs(t, s.picks(t, link.ID), ids[:5])
+
+	in.ProductIDs = append([]int64{ids[6]}, ids[:5]...)
+	if _, err := s.svc.Update(s.ctx(), link, in); !errors.Is(err, sharelinks.ErrPicksUnavailable) {
+		t.Fatalf("adding a hidden product: err = %v, want ErrPicksUnavailable", err)
+	}
+	// Taking the hidden pick out is the member's choice, and final.
+	in.ProductIDs = ids[1:6]
+	if _, err := s.svc.Update(s.ctx(), link, in); err != nil {
+		t.Fatal(err)
+	}
+	in.ProductIDs = ids[:5]
+	if _, err := s.svc.Update(s.ctx(), link, in); !errors.Is(err, sharelinks.ErrPicksUnavailable) {
+		t.Fatalf("picking it again while hidden: err = %v, want ErrPicksUnavailable", err)
 	}
 }

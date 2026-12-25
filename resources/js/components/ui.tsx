@@ -18,6 +18,7 @@ import {
     type TextareaHTMLAttributes,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { normalize } from '../lib/search';
 
 // Bulto's UI primitives: near-monochrome glossy surfaces (.gloss* in app.css), Geist type,
 // one emerald accent kept for what needs attention, red only for destructive actions.
@@ -257,10 +258,6 @@ function optionText(node: ReactNode): string {
 
 const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
-function fold(text: string) {
-    return text.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('es-AR');
-}
-
 export function Select({
     className = '',
     children,
@@ -343,13 +340,13 @@ export function Select({
     function type(text: string) {
         const state = typeahead.current;
         clearTimeout(state.timer);
-        state.buffer += fold(text);
+        state.buffer += normalize(text);
         state.timer = setTimeout(() => (state.buffer = ''), 500);
         const start = (open ? active : selectedIndex) + 1;
         for (let offset = 0; offset < options.length; offset++) {
             const index = (start + offset) % options.length;
             const option = options[index];
-            if (option && !option.disabled && fold(option.text).startsWith(state.buffer)) {
+            if (option && !option.disabled && normalize(option.text).startsWith(state.buffer)) {
                 if (open) setActive(index);
                 else choose(option.value);
                 return;

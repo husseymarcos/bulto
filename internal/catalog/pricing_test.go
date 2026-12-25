@@ -7,8 +7,8 @@ import (
 )
 
 func TestPriceListLookup(t *testing.T) {
-	mayorista := PriceList{Name: "Mayorista", Currency: USD, ShowPrices: true, UnitCents: map[int64]int64{1: 250, 2: 199, 3: 150}}
-	sinPrecios := PriceList{Name: "Sin precios", Currency: ARS, ShowPrices: false, UnitCents: map[int64]int64{1: 250}}
+	mayorista := PriceList{Name: "Mayorista", Currency: USD, ShowPrices: true, Prices: perUnit(map[int64]int64{1: 250, 2: 199, 3: 150})}
+	sinPrecios := PriceList{Name: "Sin precios", Currency: ARS, ShowPrices: false, Prices: perUnit(map[int64]int64{1: 250})}
 	tests := []struct {
 		name       string
 		pl         PriceList
@@ -24,7 +24,7 @@ func TestPriceListLookup(t *testing.T) {
 		{"hidden even with item", sinPrecios, 1, true, 0, "A cotizar", nil},
 		{"hidden for unpriced tier", sinPrecios, 9, true, 0, "A cotizar", nil},
 		{"bad currency", PriceList{Currency: "EUR", ShowPrices: true}, 1, false, 0, "", ErrUnknownCurrency},
-		{"negative price", PriceList{Currency: USD, ShowPrices: true, UnitCents: map[int64]int64{1: -1}}, 1, false, 0, "", ErrNoPrice},
+		{"negative price", PriceList{Currency: USD, ShowPrices: true, Prices: perUnit(map[int64]int64{1: -1})}, 1, false, 0, "", ErrNoPrice},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -64,7 +64,7 @@ func TestPriceStringMatchesMoney(t *testing.T) {
 // of lowercase/padded currencies and rejection of unknown ones.
 func TestPriceListLookupCurrencyForms(t *testing.T) {
 	for _, cur := range []Currency{"usd", " ars ", USD, ARS} {
-		pl := PriceList{Currency: cur, ShowPrices: true, UnitCents: map[int64]int64{1: 100}}
+		pl := PriceList{Currency: cur, ShowPrices: true, Prices: perUnit(map[int64]int64{1: 100})}
 		if _, err := pl.Lookup(1); err != nil {
 			t.Errorf("Lookup with currency %q: %v", cur, err)
 		}
@@ -72,7 +72,7 @@ func TestPriceListLookupCurrencyForms(t *testing.T) {
 			t.Errorf("NewQuote with currency %q: %v", cur, err)
 		}
 	}
-	pl := PriceList{Currency: "BRL", ShowPrices: true, UnitCents: map[int64]int64{1: 100}}
+	pl := PriceList{Currency: "BRL", ShowPrices: true, Prices: perUnit(map[int64]int64{1: 100})}
 	if _, err := pl.Lookup(1); !errors.Is(err, ErrUnknownCurrency) {
 		t.Errorf("Lookup with BRL err = %v, want ErrUnknownCurrency", err)
 	}

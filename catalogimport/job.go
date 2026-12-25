@@ -106,13 +106,14 @@ func arrange(ctx context.Context, imp models.CatalogImport, rows []spreadsheet.R
 				categories = append(categories, *row.Category)
 			}
 		}
-		if err := catalogwrite.New(imp.WorkspaceID).OrderCategories(tx, categories); err != nil {
+		writes := catalogwrite.New(imp.WorkspaceID)
+		if err := writes.OrderCategories(tx, categories); err != nil {
 			return err
 		}
 		if imp.HideProductIDs == nil {
 			return nil
 		}
-		return hide(tx, imp.WorkspaceID, imp.HideProductIDs.V)
+		return writes.HideProducts(tx, imp.HideProductIDs.V)
 	})
 }
 
@@ -183,29 +184,12 @@ func applyImportChunk(ctx context.Context, imp models.CatalogImport, importedBef
 		if err != nil {
 			return err
 		}
-		wrows := make([]catalogwrite.Row, 0, len(rows))
-		for _, row := range rows {
-			wrows = append(wrows, catalogwrite.Row{
-				Category: row.Category,
-				Patch: catalogwrite.ProductPatch{
-					SKU: row.SKU, Name: row.Name, Description: row.Description,
-					StockStatus: stockStatusPtr(row.StockStatus), Active: row.Active,
-				},
-				Tier: catalogwrite.TierInput{
-					Label: row.TierLabel, UnitsPerPack: row.UnitsPerPack, MinPacks: row.MinPacks,
-				},
-				PriceCents: row.PriceCents, PackPriceCents: row.PackPriceCents,
-			})
-		}
-		applied, rowErrs, err := batch.ApplyRows(tx, wrows)
+		applied, rowErrs, err := batch.ApplyRows(tx, writerRows(rows))
 		if err != nil {
 			return err
 		}
 		imported = int64(applied)
-		for _, rowErr := range rowErrs {
-			row := rows[rowErr.Index]
-			errs = append(errs, spreadsheet.RowError{Row: row.Row, SKU: row.SKU, Message: rowMessage(ctx, row, rowErr.Err)})
-		}
+		errs = rejections(ctx, rows, rowErrs)
 		_, err = model.Query[models.CatalogImport]().WhereEq("id", imp.ID).
 			Update(tx, db.Values{"imported_rows": db.Raw("max(imported_rows, ?)", importedBefore+imported)})
 		return err
@@ -217,6 +201,36 @@ func applyImportChunk(ctx context.Context, imp models.CatalogImport, importedBef
 		return 0, nil, err
 	}
 	return imported, errs, nil
+}
+
+// writerRows is what the catalog writer is asked to do with rows of a file,
+// both to review them and to import them.
+func writerRows(rows []spreadsheet.Row) []catalogwrite.Row {
+	out := make([]catalogwrite.Row, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, catalogwrite.Row{
+			Category: row.Category,
+			Patch: catalogwrite.ProductPatch{
+				SKU: row.SKU, Name: row.Name, Description: row.Description,
+				StockStatus: stockStatusPtr(row.StockStatus), Active: row.Active,
+			},
+			Tier: catalogwrite.TierInput{
+				Label: row.TierLabel, UnitsPerPack: row.UnitsPerPack, MinPacks: row.MinPacks,
+			},
+			PriceCents: row.PriceCents, PackPriceCents: row.PackPriceCents,
+		})
+	}
+	return out
+}
+
+// rejections words the rows the catalog writer refused.
+func rejections(ctx context.Context, rows []spreadsheet.Row, refused []catalogwrite.RowError) []spreadsheet.RowError {
+	var out []spreadsheet.RowError
+	for _, rowErr := range refused {
+		row := rows[rowErr.Index]
+		out = append(out, spreadsheet.RowError{Row: row.Row, SKU: row.SKU, Message: rowMessage(ctx, row, rowErr.Err)})
+	}
+	return out
 }
 
 func stockStatusPtr(status *string) *models.StockStatus {

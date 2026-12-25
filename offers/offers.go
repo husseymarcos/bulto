@@ -133,13 +133,13 @@ func (o Offer) Products(ctx context.Context) ([]Product, error) {
 		}
 		if o.priceList.ShowPrices {
 			price, priced := prices[tier.ID]
-			if !priced || price.unit < 0 {
+			if !priced || price.UnitCents < 0 {
 				continue
 			}
-			unitText := strconv.FormatInt(price.unit, 10)
+			unitText := strconv.FormatInt(price.UnitCents, 10)
 			row.UnitPriceCents = &unitText
-			if price.pack.Valid {
-				packText := strconv.FormatInt(price.pack.Int64, 10)
+			if price.PackCents != nil {
+				packText := strconv.FormatInt(*price.PackCents, 10)
 				row.PackPriceCents = &packText
 			}
 		}
@@ -280,13 +280,6 @@ type tierRow struct {
 	MinPacks     int64
 }
 
-// tierPrice is a tier's stored price: per unit, and for the whole pack when
-// that price is closed.
-type tierPrice struct {
-	unit int64
-	pack sql.NullInt64
-}
-
 // tierRows loads the offered products' tiers in tier order and, for a
 // shown list, their prices keyed by tier id (nil for a hidden list),
 // always in ONE joined statement so tiers and prices come from a
@@ -294,7 +287,7 @@ type tierPrice struct {
 // active product is offered, so the scan needs no product list — and
 // Products drops tiers of products it does not offer. A curated link
 // binds its few product ids instead.
-func (o Offer) tierRows(ctx context.Context, products []productRow) ([]tierRow, map[int64]tierPrice, error) {
+func (o Offer) tierRows(ctx context.Context, products []productRow) ([]tierRow, map[int64]pricing.TierPrice, error) {
 	if o.link.Scope != models.ScopeFull {
 		return o.pickedTierRows(ctx, products)
 	}
@@ -324,16 +317,16 @@ func (o Offer) tierRows(ctx context.Context, products []productRow) ([]tierRow, 
 // scanPricedTiers loads tiers in the order the given query returns
 // them, with each tier's price from the same statement (a NULL price
 // for hidden lists, whose queries skip the price join entirely).
-func (o Offer) scanPricedTiers(ctx context.Context, query string, args ...any) ([]tierRow, map[int64]tierPrice, error) {
+func (o Offer) scanPricedTiers(ctx context.Context, query string, args ...any) ([]tierRow, map[int64]pricing.TierPrice, error) {
 	rows, err := pageQuery(ctx, query, args...)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer rows.Close()
 	tiers := []tierRow{}
-	var prices map[int64]tierPrice
+	var prices map[int64]pricing.TierPrice
 	if o.priceList.ShowPrices {
-		prices = map[int64]tierPrice{}
+		prices = map[int64]pricing.TierPrice{}
 	}
 	var id, productID, units, min int64
 	var label string
@@ -344,7 +337,12 @@ func (o Offer) scanPricedTiers(ctx context.Context, query string, args ...any) (
 		}
 		tiers = append(tiers, tierRow{ID: id, ProductID: productID, Label: label, UnitsPerPack: units, MinPacks: min})
 		if prices != nil && cents.Valid {
-			prices[id] = tierPrice{unit: cents.Int64, pack: packCents}
+			price := pricing.PerUnit(cents.Int64)
+			if packCents.Valid {
+				pack := packCents.Int64
+				price.PackCents = &pack
+			}
+			prices[id] = price
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -356,7 +354,7 @@ func (o Offer) scanPricedTiers(ctx context.Context, query string, args ...any) (
 // pickedTierRows is tierRows for a curated link: the picked products'
 // tiers in one list-bound joined query (no price join for a hidden
 // list).
-func (o Offer) pickedTierRows(ctx context.Context, products []productRow) ([]tierRow, map[int64]tierPrice, error) {
+func (o Offer) pickedTierRows(ctx context.Context, products []productRow) ([]tierRow, map[int64]pricing.TierPrice, error) {
 	placeholders := make([]string, len(products))
 	args := []any{}
 	priceColumns := "null as unit_price_cents, null as pack_price_cents"

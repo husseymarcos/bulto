@@ -1,6 +1,7 @@
 // Package catalogsearch finds products the way people type them on a phone:
 // any word order, no accents, singular or plural, half a SKU. The buyer
-// catalog applies the same rules in the browser (resources/js/lib/search.ts).
+// catalog applies the same rules in the browser (resources/js/lib/search.ts),
+// and testdata/examples.json holds both to them.
 package catalogsearch
 
 import (
@@ -17,7 +18,10 @@ import (
 // MaxLength caps what a member may type.
 const MaxLength = 100
 
-func fold(text string) string { return strings.ToLower(str.ASCII(text)) }
+// superscripts are the ones str.ASCII would drop: cable is sold by the mm².
+var superscripts = strings.NewReplacer("²", "2", "³", "3")
+
+func fold(text string) string { return strings.ToLower(str.ASCII(superscripts.Replace(text))) }
 
 // terms are the words a product must contain, all of them. A final "s" is
 // dropped so a plural finds the singular.

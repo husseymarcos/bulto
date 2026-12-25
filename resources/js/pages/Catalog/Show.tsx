@@ -1,6 +1,6 @@
 import { Form } from '@inertiajs/react';
 import { Check, Plus, Search } from 'lucide-react';
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useDeferredValue, useMemo, useState } from 'react';
 import {
     BuyerProductCard,
     CloseButton,
@@ -26,14 +26,8 @@ import type { DemoOrder } from '../../demo/message';
 import { formatMoney } from '../../lib/money';
 import { search, searchText, searchWords, type SearchText } from '../../lib/search';
 import { bestPrice, countPrices, inStock, packCents, priced, savings, useBuyerCart } from './cart';
-import {
-    DEFAULT_GRID_GAP,
-    DEFAULT_ROW_HEIGHT,
-    DEFAULT_VIEWPORT_HEIGHT,
-    columnsForWidth,
-    computeGridWindow,
-    computeScrollRow,
-} from './virtualGrid';
+import { useBuyerIntent } from './buyerIntent';
+import { useVisibleRows } from './useVisibleRows';
 
 type Tier = {
     id: number;
@@ -59,22 +53,6 @@ type Product = {
 type Category = { id: number; name: string };
 
 type Receipt = { id: number; whatsapp_url: string | null; message: string };
-
-// track sends one buyer-intent beacon. The server deduplicates per buyer
-// session cookie, so firing generously is safe; failures are ignored
-// because analytics must never break the catalog.
-function track(token: string, eventType: string, extra?: { product_id?: number; query?: string }) {
-    const csrf = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') ?? '';
-    fetch(`/c/${token}/events`, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            ...(csrf ? { 'X-CSRF-TOKEN': csrf } : {}),
-        },
-        body: JSON.stringify({ event_type: eventType, ...extra }),
-        keepalive: true,
-    }).catch(() => undefined);
-}
 
 /** What a card shows of its product, computed once per catalog. */
 type CardSummary = {
@@ -293,12 +271,6 @@ export default function Show({
     onDemoOrder?: (order: DemoOrder) => void;
 }) {
     const demo = onDemoOrder !== undefined;
-    const report = useCallback(
-        (...event: [eventType: string, extra?: { product_id?: number; query?: string }]) => {
-            if (!demo) track(link.token, ...event);
-        },
-        [demo, link.token],
-    );
     const all = useMemo(() => products ?? [], [products]);
     const cats = useMemo(() => categories ?? [], [categories]);
     const [query, setQuery] = useState('');
@@ -314,6 +286,7 @@ export default function Show({
         setPacks,
         clear: clearCart,
     } = useBuyerCart<Tier, Product>(link.token, locked ? null : all);
+    const registerCard = useBuyerIntent({ token: demo ? null : link.token, locked, query, productPacks });
     const [selected, setSelected] = useState<Product | null>(null);
     const [productOpen, setProductOpen] = useState(false);
     const [cartOpen, setCartOpen] = useState(false);
@@ -350,96 +323,7 @@ export default function Show({
         window.scrollTo(0, 0);
     };
 
-    const listRef = useRef<HTMLUListElement>(null);
-    const listTopRef = useRef(0);
-    const [gridMetrics, setGridMetrics] = useState(() => ({
-        columns: typeof window === 'undefined' ? 4 : columnsForWidth(window.innerWidth),
-        rowHeight: DEFAULT_ROW_HEIGHT,
-        gap: DEFAULT_GRID_GAP,
-        viewportHeight: typeof window === 'undefined' ? DEFAULT_VIEWPORT_HEIGHT : window.innerHeight,
-    }));
-    const metricsRef = useRef(gridMetrics);
-    metricsRef.current = gridMetrics;
-    const [scrollRow, setScrollRow] = useState(0);
-
-    const hasVisibleProducts = !locked && visible.length > 0;
-
-    useEffect(() => {
-        if (!hasVisibleProducts) return;
-        const el = listRef.current;
-        if (!el) return;
-
-        let rafId = 0;
-
-        const updateScrollRow = () => {
-            rafId = 0;
-            const { rowHeight, gap } = metricsRef.current;
-            const nextRow = computeScrollRow(window.scrollY, listTopRef.current, rowHeight, gap);
-            setScrollRow((current) => (current === nextRow ? current : nextRow));
-        };
-
-        const measure = () => {
-            const node = listRef.current;
-            if (!node) return;
-            const style = window.getComputedStyle(node);
-            const trackCount = style.gridTemplateColumns.split(' ').filter(Boolean).length;
-            const columns = trackCount > 0 ? trackCount : columnsForWidth(window.innerWidth);
-            const parsedGap = Number.parseFloat(style.rowGap);
-            const gap = Number.isFinite(parsedGap) && parsedGap >= 0 ? parsedGap : DEFAULT_GRID_GAP;
-            const firstCard = node.firstElementChild as HTMLElement | null;
-            const measuredHeight = firstCard ? Math.round(firstCard.getBoundingClientRect().height) : 0;
-            const rowHeight = measuredHeight > 0 ? measuredHeight : metricsRef.current.rowHeight;
-            const viewportHeight = window.innerHeight || DEFAULT_VIEWPORT_HEIGHT;
-            listTopRef.current = node.getBoundingClientRect().top + window.scrollY;
-
-            setGridMetrics((current) =>
-                current.columns === columns &&
-                current.rowHeight === rowHeight &&
-                current.gap === gap &&
-                current.viewportHeight === viewportHeight
-                    ? current
-                    : { columns, rowHeight, gap, viewportHeight },
-            );
-            const nextRow = computeScrollRow(window.scrollY, listTopRef.current, rowHeight, gap);
-            setScrollRow((current) => (current === nextRow ? current : nextRow));
-        };
-
-        const onScroll = () => {
-            if (rafId !== 0) return;
-            rafId = window.requestAnimationFrame(updateScrollRow);
-        };
-
-        measure();
-        const resizeObserver = new ResizeObserver(measure);
-        resizeObserver.observe(el);
-        window.addEventListener('scroll', onScroll, { passive: true });
-        window.addEventListener('resize', measure);
-
-        return () => {
-            resizeObserver.disconnect();
-            window.removeEventListener('scroll', onScroll);
-            window.removeEventListener('resize', measure);
-            if (rafId !== 0) window.cancelAnimationFrame(rafId);
-        };
-    }, [hasVisibleProducts]);
-
-    const gridWindow = useMemo(
-        () =>
-            computeGridWindow({
-                totalItems: visible.length,
-                columns: gridMetrics.columns,
-                rowHeight: gridMetrics.rowHeight,
-                gap: gridMetrics.gap,
-                scrollRow,
-                viewportHeight: gridMetrics.viewportHeight,
-            }),
-        [visible.length, gridMetrics, scrollRow],
-    );
-
-    const windowedProducts = useMemo(
-        () => visible.slice(gridWindow.startIndex, gridWindow.endIndex),
-        [visible, gridWindow.startIndex, gridWindow.endIndex],
-    );
+    const { listRef, padding: gridPadding, items: windowedProducts } = useVisibleRows(visible, !locked);
 
     // Counts follow the search; categories without results leave the row.
     const categoryOptions = useMemo((): CategoryOption[] => {
@@ -465,85 +349,6 @@ export default function Show({
     const closeProduct = useCallback(() => setProductOpen(false), []);
     const closeCart = useCallback(() => setCartOpen(false), []);
     const closeCategories = useCallback(() => setCategoriesOpen(false), []);
-
-    const seenViews = useRef(new Set<number>());
-    const viewObserverRef = useRef<IntersectionObserver | null>(null);
-    const observedCardsRef = useRef<Map<number, HTMLLIElement>>(new Map());
-    // Packs per product before the last cart change, so the first add of
-    // a product fires one add_to_cart beacon (the server deduplicates
-    // per session and product on top of this).
-    const cartProductsRef = useRef<Map<number, number>>(new Map());
-
-    const registerCard = useCallback((productId: number, el: HTMLLIElement | null) => {
-        const observer = viewObserverRef.current;
-        if (el === null) {
-            const prev = observedCardsRef.current.get(productId);
-            if (prev) {
-                observer?.unobserve(prev);
-                observedCardsRef.current.delete(productId);
-            }
-            return;
-        }
-        if (seenViews.current.has(productId)) return;
-        const prev = observedCardsRef.current.get(productId);
-        if (prev === el) return;
-        if (prev) observer?.unobserve(prev);
-        observedCardsRef.current.set(productId, el);
-        observer?.observe(el);
-    }, []);
-
-    useEffect(() => {
-        report('link_open');
-    }, [report]);
-
-    useEffect(() => {
-        if (locked) return;
-        const observer = new IntersectionObserver(
-            (entries) => {
-                for (const entry of entries) {
-                    if (!entry.isIntersecting) continue;
-                    const id = Number((entry.target as HTMLElement).dataset.productId);
-                    if (!id || seenViews.current.has(id)) continue;
-                    seenViews.current.add(id);
-                    observer.unobserve(entry.target);
-                    observedCardsRef.current.delete(id);
-                    report('product_view', { product_id: id });
-                }
-            },
-            { threshold: 0.25 },
-        );
-        viewObserverRef.current = observer;
-        for (const [id, el] of observedCardsRef.current) {
-            if (seenViews.current.has(id)) {
-                observedCardsRef.current.delete(id);
-            } else {
-                observer.observe(el);
-            }
-        }
-        return () => {
-            observer.disconnect();
-            viewObserverRef.current = null;
-        };
-    }, [report, locked]);
-
-    useEffect(() => {
-        if (locked) return;
-        const term = query.trim();
-        if (term.length < 2) return;
-        const timer = setTimeout(() => report('search', { query: term }), 600);
-        return () => clearTimeout(timer);
-    }, [report, locked, query]);
-
-    useEffect(() => {
-        if (locked) return;
-        const previous = cartProductsRef.current;
-        for (const [productID, packs] of productPacks) {
-            if (packs > 0 && !((previous.get(productID) ?? 0) > 0)) {
-                report('add_to_cart', { product_id: productID });
-            }
-        }
-        cartProductsRef.current = productPacks;
-    }, [report, locked, productPacks]);
 
     return (
         <div className="min-h-dvh bg-neutral-950 pb-28 text-neutral-100" lang="es-AR">
@@ -683,14 +488,7 @@ export default function Show({
                                 ) : (
                                     <ul
                                         ref={listRef}
-                                        style={
-                                            gridWindow.paddingTop > 0 || gridWindow.paddingBottom > 0
-                                                ? {
-                                                      paddingTop: gridWindow.paddingTop,
-                                                      paddingBottom: gridWindow.paddingBottom,
-                                                  }
-                                                : undefined
-                                        }
+                                        style={gridPadding}
                                         className="grid grid-cols-2 gap-3 self-start sm:grid-cols-3 lg:grid-cols-4"
                                     >
                                         {windowedProducts.map((product) => (

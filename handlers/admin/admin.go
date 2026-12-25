@@ -73,15 +73,34 @@ type Access struct {
 	userID int64
 }
 
+// NewAccess wraps a workspace and active membership that were already
+// resolved together in a single query.
+func NewAccess(workspace models.Workspace, member models.WorkspaceMember) Access {
+	return Access{Workspace: workspace, Member: member, userID: member.UserID}
+}
+
 // Resolve loads the route workspace and the signed-in user's active
-// membership in it. Non-members and inactive members answer 404 so tenants
-// can't probe each other's IDs.
+// membership in it in one INNER JOIN query. Non-members and inactive
+// members answer 404 so tenants can't probe each other's IDs.
 func Resolve(r *web.Request) (Access, error) {
-	workspace, err := model.FromRoute[models.Workspace](r, "workspace")
+	user := models.CurrentUser(r)
+	if user == nil {
+		return Access{}, auth.Deny("Iniciá sesión para continuar.")
+	}
+	workspaceID, err := r.PathInt("workspace")
+	if err != nil {
+		return Access{}, auth.DenyAsNotFound()
+	}
+	workspace, member, err := models.ActiveWorkspaceMember(r, user.ID, workspaceID)
+	if db.IsNotFound(err) {
+		seedMemberCache(r, user.ID, workspaceID, models.WorkspaceMember{}, false)
+		return Access{}, auth.DenyAsNotFound()
+	}
 	if err != nil {
 		return Access{}, err
 	}
-	return For(r, workspace)
+	seedMemberCache(r, user.ID, workspaceID, member, true)
+	return Access{Workspace: workspace, Member: member, userID: user.ID}, nil
 }
 
 // For resolves the signed-in user's active membership in a workspace that
@@ -93,11 +112,13 @@ func For(r *web.Request, workspace models.Workspace) (Access, error) {
 	}
 	member, err := models.ActiveMember(r, user.ID, workspace.ID)
 	if db.IsNotFound(err) {
+		seedMemberCache(r, user.ID, workspace.ID, models.WorkspaceMember{}, false)
 		return Access{}, auth.DenyAsNotFound()
 	}
 	if err != nil {
 		return Access{}, err
 	}
+	seedMemberCache(r, user.ID, workspace.ID, member, true)
 	return Access{Workspace: workspace, Member: member, userID: user.ID}, nil
 }
 

@@ -15,6 +15,7 @@ import (
 	"app/database/migrations"
 	"app/database/schema"
 	"app/database/seeders"
+	"app/handlers/admin"
 	"app/internal/sqlite"
 	"app/jobs"
 	"app/listeners"
@@ -41,7 +42,7 @@ func Options() laravel.Options {
 
 			m.Global.Append(newGzipCompress(cfg), staticCacheHeaders{})
 
-			m.Web.Append(auth.Session[models.User]{})
+			m.Web.Append(auth.Session[models.User]{}, admin.MemberCacheMiddleware{})
 
 			m.Web.Append(inertia.Middleware{
 				Share:          share,
@@ -80,8 +81,8 @@ func share(r *web.Request) (inertia.Props, error) {
 			if err != nil {
 				return
 			}
-			m, err := models.ActiveMember(ctx, user.ID, workspaceID)
-			if err != nil {
+			m, ok := admin.CachedActiveMember(ctx, user.ID, workspaceID)
+			if !ok {
 				return
 			}
 			member = m

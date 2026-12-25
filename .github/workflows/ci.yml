@@ -37,14 +37,22 @@ jobs:
               with:
                   go-version-file: go.mod
                   cache: false
-            - uses: actions/cache@v4
+            - name: Restore Go module cache
               if: steps.go.outputs.affected == 'true'
+              uses: actions/cache/restore@v4
               with:
-                  path: |
-                      ~/go/pkg/mod
-                      ~/.cache/go-build
-                  key: go-lint-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
-                  restore-keys: go-lint-${{ runner.os }}-
+                  path: ~/go/pkg/mod
+                  key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+                  restore-keys: go-mod-${{ runner.os }}-
+            - name: Restore rolling Go build cache
+              if: steps.go.outputs.affected == 'true'
+              uses: actions/cache/restore@v4
+              with:
+                  path: ~/.cache/go-build
+                  key: go-build-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+                  restore-keys: |
+                      go-build-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-
+                      go-build-${{ runner.os }}-
             - name: gofmt
               if: steps.go.outputs.affected == 'true'
               run: |
@@ -53,7 +61,7 @@ jobs:
                     echo "Run gofmt -w on:"; echo "$unformatted"; exit 1
                   fi
             - if: steps.go.outputs.affected == 'true'
-              run: go vet ./...
+              run: go vet -trimpath ./...
 
     backend:
         name: Go test
@@ -98,23 +106,55 @@ jobs:
               with:
                   go-version-file: go.mod
                   cache: false
-            # A cold build of modernc.org/sqlite takes minutes. restore-keys keeps
-            # the last build cache when go.sum changes, so only new deps compile...
-            - uses: actions/cache@v4
+            # Static module cache: only changes when go.mod/go.sum change.
+            - name: Restore Go module cache
+              id: go_mod_cache
               if: steps.go.outputs.affected == 'true'
+              uses: actions/cache/restore@v4
               with:
-                  path: |
-                      ~/go/pkg/mod
-                      ~/.cache/go-build
-                  key: go-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
-                  restore-keys: go-${{ runner.os }}-
+                  path: ~/go/pkg/mod
+                  key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+                  restore-keys: go-mod-${{ runner.os }}-
+            # Rolling build + test cache warmed on main after every Go merge.
+            # PRs only restore so they never evict shared caches, and Go's
+            # content-addressed build + test cache skips unchanged packages.
+            - name: Restore rolling Go build cache
+              id: go_build_cache
+              if: steps.go.outputs.affected == 'true'
+              uses: actions/cache/restore@v4
+              with:
+                  path: ~/.cache/go-build
+                  key: go-build-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+                  restore-keys: |
+                      go-build-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-
+                      go-build-${{ runner.os }}-
             - if: steps.go.outputs.affected == 'true'
-              run: go test -vet=off ./...
+              run: go test -trimpath -vet=off ./...
+            - name: Save Go module cache (main only)
+              if: >-
+                  github.ref == 'refs/heads/main' &&
+                  github.event_name != 'pull_request' &&
+                  steps.go.outputs.affected == 'true' &&
+                  steps.go_mod_cache.outputs.cache-hit != 'true'
+              uses: actions/cache/save@v4
+              with:
+                  path: ~/go/pkg/mod
+                  key: ${{ steps.go_mod_cache.outputs.cache-primary-key }}
+            - name: Save rolling Go build cache (main only)
+              if: >-
+                  github.ref == 'refs/heads/main' &&
+                  github.event_name != 'pull_request' &&
+                  steps.go.outputs.affected == 'true' &&
+                  steps.go_build_cache.outputs.cache-hit != 'true'
+              uses: actions/cache/save@v4
+              with:
+                  path: ~/.cache/go-build
+                  key: ${{ steps.go_build_cache.outputs.cache-primary-key }}
             # These read resources/js and resources/css, so they always run.
             # They only parse source: no SQLite to compile, no cache to restore.
             - name: Architecture tests only
               if: steps.go.outputs.affected != 'true'
-              run: go test -vet=off ./tests
+              run: go test -trimpath -vet=off ./tests
 
     frontend:
         name: Frontend

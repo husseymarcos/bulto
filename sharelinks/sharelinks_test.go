@@ -565,6 +565,63 @@ func TestResolveAvailablePopulatesLinkRelations(t *testing.T) {
 	}
 }
 
+func TestResolveAvailableLink(t *testing.T) {
+	s := newLinkSetup(t)
+	ctx := s.ctx()
+
+	open, err := s.svc.Create(ctx, s.fullInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := sharelinks.ResolveAvailableLink(ctx, open.Token)
+	if err != nil || !ok {
+		t.Fatalf("open ResolveAvailableLink = ok %v, err %v, want available", ok, err)
+	}
+	if got.ID != open.ID || got.WorkspaceID != s.workspace.ID || got.PriceListID != s.list.ID ||
+		got.Token != open.Token || got.Scope != open.Scope || !got.Active {
+		t.Fatalf("got = %+v, want %+v", got, open)
+	}
+	if got.Workspace != nil || got.PriceList != nil {
+		t.Fatalf("ResolveAvailableLink should not preload relations, got workspace=%v priceList=%v", got.Workspace, got.PriceList)
+	}
+
+	exp := s.fullInput()
+	exp.ExpiresAt = strPtr(time.Now().Add(time.Hour).Format(time.RFC3339))
+	expiring, err := s.svc.Create(ctx, exp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := sharelinks.ResolveAvailableLink(ctx, expiring.Token); err != nil || !ok {
+		t.Fatalf("before expiry = ok %v, err %v, want available", ok, err)
+	}
+
+	past := time.Now().Add(-time.Hour)
+	expired := models.CatalogLink{
+		WorkspaceID: s.workspace.ID, CreatedByMemberID: s.member.ID, PriceListID: s.list.ID,
+		Token: "expired-resolve-link-token", Title: "Vencido", Scope: models.ScopeFull,
+		Active: true, ExpiresAt: &past,
+	}
+	if err := model.Create(ctx, &expired); err != nil {
+		t.Fatal(err)
+	}
+	inactive := s.fullInput()
+	inactive.Active = false
+	off, err := s.svc.Create(ctx, inactive)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, token := range []string{expired.Token, off.Token, "no-such-link-token"} {
+		link, ok, err := sharelinks.ResolveAvailableLink(ctx, token)
+		if err != nil || ok {
+			t.Fatalf("token %q ResolveAvailableLink = ok %v, err %v, want unavailable", token, ok, err)
+		}
+		if link.ID != 0 {
+			t.Fatalf("unavailable ResolveAvailableLink = %+v, want zero CatalogLink", link)
+		}
+	}
+}
+
 func TestEnsureDefaultCreatesOnce(t *testing.T) {
 	s := newLinkSetup(t)
 	first, err := s.svc.EnsureDefault(s.ctx(), s.member.ID, s.list.ID)

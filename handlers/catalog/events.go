@@ -32,7 +32,7 @@ func (f *eventForm) Rules() validation.Rules {
 // RecordEvent is the lightweight buyer-intent beacon for public catalog
 // links.
 func RecordEvent(r *web.Request) *web.Response {
-	visit, err := buyervisit.Resolve(r, r.PathValue("token"))
+	visit, err := buyervisit.ResolveLink(r, r.PathValue("token"))
 	if err != nil {
 		return buyervisit.Fail(err)
 	}

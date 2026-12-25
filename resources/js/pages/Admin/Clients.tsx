@@ -7,6 +7,7 @@ import { Button, SearchInput, Select, buttonClass } from '../../components/ui';
 import { ago } from '../../lib/dates';
 import { formatMoney } from '../../lib/money';
 import { normalize } from '../../lib/search';
+import { filterIndexedClients, indexClients, orderClients, type ClientOrder } from './clientSearch';
 
 type Client = {
     key: string;
@@ -18,8 +19,6 @@ type Client = {
     totals: { currency: string; cents: number }[];
     unpriced: number;
 };
-
-type Order = 'recent' | 'quiet' | 'frequent';
 
 const pageSize = 50;
 
@@ -63,21 +62,15 @@ function ClientRow({ client }: { client: Client }) {
 
 export default function Clients({ workspace, clients }: { workspace: Workspace; clients: Client[] }) {
     const [query, setQuery] = useState('');
-    const [order, setOrder] = useState<Order>('recent');
+    const [order, setOrder] = useState<ClientOrder>('recent');
     const [limit, setLimit] = useState(pageSize);
     const needle = normalize(useDeferredValue(query).trim());
-    const matches = useMemo(() => {
-        const digits = /^[\d\s+()-]+$/.test(needle) ? needle.replace(/\D/g, '') : '';
-        const found = clients.filter(
-            (client) =>
-                normalize(client.name).includes(needle) ||
-                (digits !== '' && client.phone_display.replace(/\D/g, '').includes(digits)),
-        );
-        // The server sends the most recent first.
-        if (order === 'quiet') return found.reverse();
-        if (order === 'frequent') return found.sort((a, b) => b.orders - a.orders);
-        return found;
-    }, [clients, needle, order]);
+    const indexedClients = useMemo(() => indexClients(clients), [clients]);
+    const filtered = useMemo(
+        () => filterIndexedClients(clients, indexedClients, needle),
+        [clients, indexedClients, needle],
+    );
+    const matches = useMemo(() => orderClients(filtered, order), [filtered, order]);
 
     return (
         <AdminShell workspace={workspace} section="clients" title="Clientes">
@@ -110,7 +103,7 @@ export default function Clients({ workspace, clients }: { workspace: Workspace; 
                             className="w-full sm:w-60"
                             aria-label="Ordenar clientes"
                             value={order}
-                            onChange={(event) => setOrder(event.target.value as Order)}
+                            onChange={(event) => setOrder(event.target.value as ClientOrder)}
                         >
                             <option value="recent">Pidieron hace poco</option>
                             <option value="quiet">Hace más que no piden</option>

@@ -46,6 +46,8 @@ export function searchWords(query: string): string[] {
 /** A product's text ready to search: what names it, and everything else about it. */
 export type SearchText = { title: string; rest: string };
 
+export type IndexedSearchItem<T> = { item: T; text: SearchText };
+
 export function searchText(
     product: { sku: string; name: string; description?: string | null },
     category = '',
@@ -54,6 +56,11 @@ export function searchText(
         title: normalize(`${product.sku} ${product.name}`),
         rest: normalize(`${category} ${product.description ?? ''}`),
     };
+}
+
+/** Precomputes normalized search text once per list so keystrokes only scan strings. */
+export function indexSearch<T>(items: T[], textOf: (item: T) => SearchText): IndexedSearchItem<T>[] {
+    return items.map((item) => ({ item, text: textOf(item) }));
 }
 
 /** The items that contain every word, those that match by name or SKU first. No words matches everything. */
@@ -65,6 +72,19 @@ export function search<T>(items: T[], words: string[], textOf: (item: T) => Sear
         const { title, rest } = textOf(item);
         if (words.every((word) => title.includes(word))) named.push(item);
         else if (words.every((word) => title.includes(word) || rest.includes(word))) related.push(item);
+    }
+    return [...named, ...related];
+}
+
+/** Like `search`, over a precomputed index from `indexSearch`. */
+export function searchIndexed<T>(items: T[], indexed: IndexedSearchItem<T>[], words: string[]): T[] {
+    if (words.length === 0) return items;
+    const named: T[] = [];
+    const related: T[] = [];
+    for (const entry of indexed) {
+        const { title, rest } = entry.text;
+        if (words.every((word) => title.includes(word))) named.push(entry.item);
+        else if (words.every((word) => title.includes(word) || rest.includes(word))) related.push(entry.item);
     }
     return [...named, ...related];
 }

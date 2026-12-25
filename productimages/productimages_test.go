@@ -1,14 +1,18 @@
 package productimages_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"os"
 	"path"
 	"strings"
 	"testing"
 
+	"github.com/gen2brain/webp"
 	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
@@ -96,13 +100,13 @@ func (s imageSetup) missing(t *testing.T, paths ...string) {
 
 func TestVariantPathsLiveNextToOriginal(t *testing.T) {
 	image := models.ProductImage{ID: 7, StoragePath: "products/3/abc.jpg"}
-	if got := productimages.ThumbPath(image); got != "products/3/7-thumb.webp" {
-		t.Fatalf("ThumbPath = %q, want products/3/7-thumb.webp", got)
+	if got := productimages.ThumbPath(image); got != "products/3/7-w800.webp" {
+		t.Fatalf("ThumbPath = %q, want products/3/7-w800.webp", got)
 	}
 	// A path without a directory keeps the historical "./{id}-..." shape.
 	bare := models.ProductImage{ID: 7, StoragePath: "abc.jpg"}
-	if got := productimages.ThumbPath(bare); got != "./7-thumb.webp" {
-		t.Fatalf("ThumbPath(bare) = %q, want ./7-thumb.webp", got)
+	if got := productimages.ThumbPath(bare); got != "./7-w800.webp" {
+		t.Fatalf("ThumbPath(bare) = %q, want ./7-w800.webp", got)
 	}
 }
 
@@ -281,7 +285,12 @@ func TestRemoveDeletesRowAndEveryFileAfterCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	image.ThumbPath = &thumb
-	s.put(t, image.StoragePath, thumb)
+	files := []string{
+		image.StoragePath, thumb,
+		strings.Replace(thumb, "-w800", "-w160", 1), strings.Replace(thumb, "-w800", "-w400", 1),
+		strings.Replace(thumb, "-w800", "-thumb", 1),
+	}
+	s.put(t, files...)
 
 	err := db.Transaction(ctx, func(tx context.Context) error {
 		return s.svc.Remove(tx, image)
@@ -292,7 +301,7 @@ func TestRemoveDeletesRowAndEveryFileAfterCommit(t *testing.T) {
 	if _, err := model.Find[models.ProductImage](ctx, image.ID); !db.IsNotFound(err) {
 		t.Fatalf("row after Remove err = %v, want not found", err)
 	}
-	s.missing(t, image.StoragePath, thumb)
+	s.missing(t, files...)
 }
 
 func TestRemoveInRolledBackTransactionKeepsRowAndFiles(t *testing.T) {
@@ -463,5 +472,62 @@ func TestViewsListInOrderWithThumbFallback(t *testing.T) {
 	// An empty recorded thumbnail falls back to the original too.
 	if views[2].ID != rows[2].ID || !strings.Contains(views[2].ThumbURL, "products/c.jpg") {
 		t.Fatalf("third view = %+v, want c.jpg thumb falling back past the empty thumb_path", views[2])
+	}
+}
+
+func TestOptimizeStoresEveryWidth(t *testing.T) {
+	s := newImageSetup(t)
+	ctx := s.client.Context()
+	var photo bytes.Buffer
+	if err := jpeg.Encode(&photo, image.NewYCbCr(image.Rect(0, 0, 1600, 1200), image.YCbCrSubsampleRatio420), nil); err != nil {
+		t.Fatal(err)
+	}
+	row := s.client.Create(factories.ProductImage.Recycle(s.workspace).For("product", s.product))
+	if err := storage.Use("public").Put(ctx, row.StoragePath, photo.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	s.client.Attempt(productimages.OptimizeProductImage{
+		WorkspaceID: s.workspace.ID, ProductImageID: row.ID,
+	}).AssertSucceeded()
+
+	got, err := model.Find[models.ProductImage](ctx, row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ThumbPath == nil || *got.ThumbPath != productimages.ThumbPath(row) {
+		t.Fatalf("thumb_path = %v, want %s", got.ThumbPath, productimages.ThumbPath(row))
+	}
+	for _, width := range []int{160, 400, 800} {
+		file := strings.Replace(*got.ThumbPath, "-w800", fmt.Sprintf("-w%d", width), 1)
+		data, err := storage.Use("public").Get(ctx, file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		size, err := webp.DecodeConfig(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if size.Width != width || size.Height != width*3/4 {
+			t.Errorf("%s is %dx%d, want %dx%d", file, size.Width, size.Height, width, width*3/4)
+		}
+	}
+}
+
+func TestResizeCommandQueuesOnlyPhotosWithASingleThumbnail(t *testing.T) {
+	s := newImageSetup(t)
+	withThumb := func(thumb *string) models.ProductImage {
+		return s.client.Create(factories.ProductImage.Recycle(s.workspace).For("product", s.product),
+			func(i *models.ProductImage) { i.ThumbPath = thumb })
+	}
+	single, resized := "products/1-thumb.webp", "products/2-w800.webp"
+	old := withThumb(&single)
+	withThumb(&resized)
+	withThumb(nil)
+
+	s.client.Command("photos:resize").AssertSuccessful()
+
+	pushed := s.queued.Pushed[productimages.OptimizeProductImage]()
+	if len(pushed) != 1 || pushed[0].Job.ProductImageID != old.ID || pushed[0].Job.WorkspaceID != s.workspace.ID {
+		t.Fatalf("pushed = %+v, want only photo %d", pushed, old.ID)
 	}
 }

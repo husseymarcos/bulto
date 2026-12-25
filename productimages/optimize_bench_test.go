@@ -61,7 +61,7 @@ func BenchmarkOptimizeProductImage(b *testing.B) {
 			b.SetBytes(int64(len(tc.data)))
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				out, err := optimizeImage(tc.data)
+				out, err := optimizeImage(tc.data, thumbWidth)
 				if err != nil {
 					b.Fatal(err)
 				}

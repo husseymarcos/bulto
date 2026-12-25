@@ -680,6 +680,7 @@ export default function Show({
                                                 <ProductImage
                                                     src={product.thumb_url}
                                                     className="size-11 shrink-0 rounded-lg"
+                                                    sizes="2.75rem"
                                                 />
                                                 <div className="min-w-0 flex-1">
                                                     <p className="truncate text-sm font-medium text-white">

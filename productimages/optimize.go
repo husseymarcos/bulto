@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/draw"
 	"log/slog"
 	"sync"
 
@@ -20,16 +21,22 @@ import (
 	"app/models"
 )
 
-// OptimizeProductImage generates the 800px WebP thumbnail for one
-// uploaded product photo on the public disk, recorded as the photo's
-// thumb_path. The original stays untouched, so re-running the job is
-// safe and idempotent.
+// OptimizeProductImage generates the WebP thumbnails for one uploaded
+// product photo on the public disk, at thumbWidth and each of smallWidths,
+// and records the largest as the photo's thumb_path. The original stays
+// untouched, so re-running the job is safe and idempotent.
 type OptimizeProductImage struct {
 	WorkspaceID    int64
 	ProductImageID int64
 }
 
 func (OptimizeProductImage) JobName() string { return "optimize-product-image" }
+
+// smallWidths are the thumbnails below thumbWidth: 160 for the photos in
+// rows, 400 for the cards on a phone. A browser picks one by the names
+// thumbPath gives them; resources/js/lib/productPhoto.ts lists the same
+// widths.
+var smallWidths = []int{160, 400}
 
 const (
 	thumbWidth  = 800
@@ -74,7 +81,7 @@ func (j OptimizeProductImage) Handle(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("read original: %w", err)
 	}
-	thumbBytes, err := optimizeImage(data)
+	thumbBytes, err := optimizeImage(data, thumbWidth)
 	if err != nil {
 		if errors.Is(err, errDecodeOriginal) {
 			// Bytes no decoder can read will never decode on a retry, so
@@ -83,26 +90,39 @@ func (j OptimizeProductImage) Handle(ctx context.Context) error {
 		}
 		return err
 	}
-	thumbPath := ThumbPath(row)
-	if err := storage.Use("public").Put(ctx, thumbPath, thumbBytes); err != nil {
-		return fmt.Errorf("store %s: %w", thumbPath, err)
+	// The small ones go first: a recorded thumb_path promises all of them.
+	for _, width := range smallWidths {
+		small, err := optimizeImage(thumbBytes, width)
+		if err != nil {
+			return fmt.Errorf("shrink thumbnail to %d: %w", width, err)
+		}
+		if err := storage.Use("public").Put(ctx, thumbPath(row, width), small); err != nil {
+			return fmt.Errorf("store %s: %w", thumbPath(row, width), err)
+		}
+	}
+	largest := ThumbPath(row)
+	if err := storage.Use("public").Put(ctx, largest, thumbBytes); err != nil {
+		return fmt.Errorf("store %s: %w", largest, err)
 	}
 	updated, err := model.Query[models.ProductImage]().WhereEq("id", row.ID).
-		Update(ctx, db.Values{"thumb_path": thumbPath})
+		Update(ctx, db.Values{"thumb_path": largest})
 	if err != nil {
 		return err
 	}
 	if updated == 0 {
-		_ = storage.Use("public").Delete(ctx, thumbPath)
+		for _, path := range thumbPaths(row) {
+			_ = storage.Use("public").Delete(ctx, path)
+		}
 	}
 	return nil
 }
 
-func optimizeImage(data []byte) ([]byte, error) {
-	if canPassthroughWebP(data, thumbWidth) {
+// optimizeImage returns data as a WebP at most width pixels wide.
+func optimizeImage(data []byte, width int) ([]byte, error) {
+	if canPassthroughWebP(data, width) {
 		return data, nil
 	}
-	img, err := imaging.Read(data, imaging.Limits{Pixels: maxPixels, Width: thumbWidth})
+	img, err := imaging.Read(data, imaging.Limits{Pixels: maxPixels, Width: width})
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errDecodeOriginal, err)
 	}
@@ -192,61 +212,18 @@ func canPassthroughWebP(data []byte, maxWidth int) bool {
 	return true
 }
 
-const maxCachedOpaqueAlpha = thumbWidth * thumbWidth
-
-var (
-	cachedOpaqueAlphaOnce sync.Once
-	cachedOpaqueAlpha     []byte
-)
-
-// opaqueAlpha returns a read-only slice of n bytes all set to 0xff.
-// Sizes up to thumbWidth*thumbWidth share a single lazily initialized
-// buffer so unresized YCbCr420 encodes avoid allocating an alpha plane.
-func opaqueAlpha(n int) []byte {
-	if n <= maxCachedOpaqueAlpha {
-		cachedOpaqueAlphaOnce.Do(func() {
-			cachedOpaqueAlpha = bytes.Repeat([]byte{0xff}, maxCachedOpaqueAlpha)
-		})
-		return cachedOpaqueAlpha[:n:n]
-	}
-	return bytes.Repeat([]byte{0xff}, n)
-}
-
-// wrapYCbCr420ForWebP wraps an origin-bounded 4:2:0 YCbCr image as an
-// opaque *image.NYCbCrA so gen2brain/webp takes its direct YUV420A
-// encoding path without converting YCbCr -> RGBA -> YUV420.
-func wrapYCbCr420ForWebP(yc *image.YCbCr) *image.NYCbCrA {
-	if yc.SubsampleRatio != image.YCbCrSubsampleRatio420 || yc.Rect.Min != (image.Point{}) {
-		return nil
-	}
-	w, h := yc.Rect.Dx(), yc.Rect.Dy()
-	if w <= 0 || h <= 0 {
-		return nil
-	}
-	cw, ch := (w+1)/2, (h+1)/2
-	if yc.YStride < w || len(yc.Y) < (h-1)*yc.YStride+w {
-		return nil
-	}
-	if yc.CStride < cw || len(yc.Cb) < (ch-1)*yc.CStride+cw || len(yc.Cr) < (ch-1)*yc.CStride+cw {
-		return nil
-	}
-	return &image.NYCbCrA{
-		YCbCr:   *yc,
-		A:       opaqueAlpha(w * h),
-		AStride: w,
-	}
-}
-
 func encodeVariant(img image.Image) ([]byte, error) {
-	if yc, ok := img.(*image.YCbCr); ok {
-		if ny := wrapYCbCr420ForWebP(yc); ny != nil {
-			img = ny
-		} else {
-			// Non-420 YCbCr (e.g. 444, 422) or subimage: convert in
-			// parallel row strips rather than letting the encoder
-			// convert serially.
-			img = imaging.ToRGBA(img)
-		}
+	switch src := img.(type) {
+	case *image.YCbCr:
+		// In parallel row strips, which the encoder would not do.
+		img = imaging.ToRGBA(src)
+	case *image.NYCbCrA:
+		// The encoder would copy these planes as they are, but WebP keeps
+		// brightness in 16-235 and Go in 0-255: the photo would come out
+		// lighter. It converts from RGB itself.
+		straight := image.NewNRGBA(src.Bounds())
+		draw.Draw(straight, straight.Bounds(), src, src.Bounds().Min, draw.Src)
+		img = straight
 	}
 	var buf bytes.Buffer
 	if err := webp.Encode(&buf, img, webp.Options{Quality: webpQuality}); err != nil {

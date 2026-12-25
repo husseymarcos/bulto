@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/mattn/go-sqlite3"
@@ -32,6 +33,14 @@ func (sqliteDriver) Schemes() []string {
 // transactions don't deadlock upgrading their locks. Times are handled in
 // UTC, since SQLite compares them as text. Any _pragma=... query parameters
 // from DATABASE_URL are preserved and applied on every new connection.
+//
+// _max_conns=N caps this pool alone, unlike DB_MAX_CONNECTIONS, which also
+// caps the read pool. Give the writer _max_conns=1 when DB_READ_HOSTS serves
+// the reads: SQLite takes one write at a time, and a second connection waits
+// for it by sleeping up to 100ms between tries, with no queue, until it fails
+// after five seconds. Waiting for the pool's one connection is first come,
+// first served. A write inside a transaction must then use the transaction's
+// context, or it waits for itself; the tests run on one connection too.
 func (sqliteDriver) Open(cfg db.Config) (*sql.DB, db.Dialect, error) {
 	rest := strings.TrimPrefix(cfg.URL[len("sqlite:"):], "//")
 	path, query, _ := strings.Cut(rest, "?")
@@ -46,6 +55,15 @@ func (sqliteDriver) Open(cfg db.Config) (*sql.DB, db.Dialect, error) {
 	params.Del("_time_format")
 	params.Del("_timezone")
 	params.Del("_dqs")
+
+	maxConns := 0
+	if value := params.Get("_max_conns"); value != "" {
+		maxConns, err = strconv.Atoi(value)
+		if err != nil || maxConns < 1 {
+			return nil, 0, fmt.Errorf("sqlite: _max_conns must be a positive number, not %q", value)
+		}
+	}
+	params.Del("_max_conns")
 
 	params.Set("_loc", "UTC")
 	params.Set("_txlock", "immediate")
@@ -74,6 +92,9 @@ func (sqliteDriver) Open(cfg db.Config) (*sql.DB, db.Dialect, error) {
 	}
 
 	pool := sql.OpenDB(cfg.WrapConnector(conn))
+	if maxConns > 0 {
+		cfg.MaxConnections = maxConns
+	}
 	cfg.Apply(pool)
 	if memory {
 		// Each connection to :memory: is a database of its own, so the pool

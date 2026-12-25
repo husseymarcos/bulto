@@ -4,6 +4,17 @@ name: CD
 on:
     push:
         branches: [main]
+        paths-ignore:
+            - 'docs/**'
+            - 'design/**'
+            - 'diseño/**'
+            - '.agents/**'
+            - '.claude/**'
+            - '*.md'
+            - 'tests/tear/**'
+            - '.github/workflows/ci.yml'
+            - '.github/workflows/ci-cache.yml'
+            - '.github/scripts/**'
     # Redeploy main without a new commit: Actions > CD > Run workflow.
     workflow_dispatch:
 

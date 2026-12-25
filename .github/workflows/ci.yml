@@ -37,6 +37,14 @@ jobs:
               with:
                   go-version-file: go.mod
                   cache: false
+            # Fail fast on formatting before restoring the Go caches.
+            - name: gofmt
+              if: steps.go.outputs.affected == 'true'
+              run: |
+                  unformatted=$(gofmt -l $(git ls-files '*.go'))
+                  if [ -n "$unformatted" ]; then
+                    echo "Run gofmt -w on:"; echo "$unformatted"; exit 1
+                  fi
             - name: Restore Go module cache
               if: steps.go.outputs.affected == 'true'
               uses: actions/cache/restore@v4
@@ -49,23 +57,21 @@ jobs:
               uses: actions/cache/restore@v4
               with:
                   path: ~/.cache/go-build
-                  key: go-build-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+                  key: go-build-feature-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
                   restore-keys: |
+                      go-build-feature-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-
                       go-build-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-
-                      go-build-${{ runner.os }}-
-            - name: gofmt
-              if: steps.go.outputs.affected == 'true'
-              run: |
-                  unformatted=$(gofmt -l $(git ls-files '*.go'))
-                  if [ -n "$unformatted" ]; then
-                    echo "Run gofmt -w on:"; echo "$unformatted"; exit 1
-                  fi
+                      go-build-
             - if: steps.go.outputs.affected == 'true'
               run: go vet -trimpath ./...
 
     backend:
-        name: Go test
+        name: Go test (${{ matrix.shard }})
         runs-on: ubuntu-latest
+        strategy:
+            fail-fast: false
+            matrix:
+                shard: [feature, unit-1, unit-2]
         env:
             DATABASE_URL: sqlite:storage/database.sqlite
             BULTO_REQUIRE_NATIVE_WEBP: '1'
@@ -90,19 +96,25 @@ jobs:
               with:
                   path: /tmp/apt-libwebp
                   key: apt-libwebp-${{ runner.os }}-${{ runner.arch }}
-            - name: Install native libwebp
+            # Overlap dpkg/apt with setup-go and Go cache restore (like pingdotgg/t3code).
+            - name: Start installing native libwebp
               if: steps.go.outputs.affected == 'true'
               run: |
-                  if ls /tmp/apt-libwebp/*.deb >/dev/null 2>&1; then
-                    sudo dpkg -i /tmp/apt-libwebp/*.deb || (sudo apt-get update && sudo apt-get install -f --no-install-recommends -y libwebp-dev)
-                  else
-                    sudo apt-get clean
-                    sudo apt-get update
-                    sudo apt-get install --no-install-recommends -y -o APT::Keep-Downloaded-Packages=true libwebp-dev
-                    mkdir -p /tmp/apt-libwebp
-                    cp /var/cache/apt/archives/*.deb /tmp/apt-libwebp/
-                  fi
+                  (
+                    set +e
+                    if ls /tmp/apt-libwebp/*.deb >/dev/null 2>&1; then
+                      sudo dpkg -i /tmp/apt-libwebp/*.deb || (sudo apt-get update && sudo apt-get install -f --no-install-recommends -y libwebp-dev)
+                    else
+                      sudo apt-get clean &&
+                        sudo apt-get update &&
+                        sudo apt-get install --no-install-recommends -y -o APT::Keep-Downloaded-Packages=true libwebp-dev &&
+                        mkdir -p /tmp/apt-libwebp &&
+                        cp /var/cache/apt/archives/*.deb /tmp/apt-libwebp/
+                    fi
+                    echo "$?" > "$RUNNER_TEMP/libwebp-status"
+                  ) > "$RUNNER_TEMP/libwebp.log" 2>&1 < /dev/null &
             - uses: actions/setup-go@v5
+              if: steps.go.outputs.affected == 'true' || matrix.shard == 'feature'
               with:
                   go-version-file: go.mod
                   cache: false
@@ -115,7 +127,7 @@ jobs:
                   path: ~/go/pkg/mod
                   key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
                   restore-keys: go-mod-${{ runner.os }}-
-            # Rolling build + test cache warmed on main after every Go merge.
+            # Rolling per-shard build + test cache warmed on main after every Go merge.
             # PRs only restore so they never evict shared caches, and Go's
             # content-addressed build + test cache skips unchanged packages.
             - name: Restore rolling Go build cache
@@ -124,16 +136,41 @@ jobs:
               uses: actions/cache/restore@v4
               with:
                   path: ~/.cache/go-build
-                  key: go-build-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+                  key: go-build-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
                   restore-keys: |
+                      go-build-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-
                       go-build-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-
-                      go-build-${{ runner.os }}-
-            - if: steps.go.outputs.affected == 'true'
-              run: go test -trimpath -vet=off ./...
+                      go-build-
+            - name: Finish installing native libwebp
+              if: steps.go.outputs.affected == 'true'
+              timeout-minutes: 3
+              run: |
+                  for _ in $(seq 160); do test -s "$RUNNER_TEMP/libwebp-status" && break; sleep 1; done
+                  cat "$RUNNER_TEMP/libwebp.log"
+                  test -s "$RUNNER_TEMP/libwebp-status" || { echo "::error::libwebp install timed out"; exit 1; }
+                  exit "$(cat "$RUNNER_TEMP/libwebp-status")"
+            - name: Run Go test shard
+              if: steps.go.outputs.affected == 'true'
+              run: |
+                  case "${{ matrix.shard }}" in
+                    feature)
+                      pkgs="./tests/feature"
+                      ;;
+                    unit-1)
+                      pkgs=$(go list ./... | grep -v '^app/tests/feature$' | awk 'NR % 2 == 1')
+                      ;;
+                    unit-2)
+                      pkgs=$(go list ./... | grep -v '^app/tests/feature$' | awk 'NR % 2 == 0')
+                      ;;
+                  esac
+                  echo "Shard ${{ matrix.shard }} packages:"
+                  echo "$pkgs"
+                  go test -trimpath -ldflags="-w" -vet=off $pkgs
             - name: Save Go module cache (main only)
               if: >-
                   github.ref == 'refs/heads/main' &&
                   github.event_name != 'pull_request' &&
+                  matrix.shard == 'feature' &&
                   steps.go.outputs.affected == 'true' &&
                   steps.go_mod_cache.outputs.cache-hit != 'true'
               uses: actions/cache/save@v4
@@ -150,10 +187,10 @@ jobs:
               with:
                   path: ~/.cache/go-build
                   key: ${{ steps.go_build_cache.outputs.cache-primary-key }}
-            # These read resources/js and resources/css, so they always run.
+            # These read resources/js and resources/css, so they always run once.
             # They only parse source: no SQLite to compile, no cache to restore.
             - name: Architecture tests only
-              if: steps.go.outputs.affected != 'true'
+              if: steps.go.outputs.affected != 'true' && matrix.shard == 'feature'
               run: go test -trimpath -vet=off ./tests
 
     frontend:

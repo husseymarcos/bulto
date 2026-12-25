@@ -54,22 +54,30 @@ func (i Inbox) Unanswered(ctx context.Context) (int, error) {
 }
 
 func (i Inbox) Counts(ctx context.Context) (Counts, error) {
-	var counts Counts
-	for _, tally := range []struct {
-		status models.QuoteStatus
-		into   *int
-	}{
-		{models.QuoteNew, &counts.New},
-		{models.QuoteContacted, &counts.Contacted},
-		{models.QuoteClosed, &counts.Closed},
-	} {
-		n, err := i.visible().WhereEq("status", tally.status).Count(ctx)
-		if err != nil {
-			return Counts{}, err
-		}
-		*tally.into = n
-		counts.All += n
+	type statusRow struct {
+		Status models.QuoteStatus `db:"status"`
+		Total  int                `db:"total"`
 	}
+	rows, err := i.visible().
+		Select("status").
+		SelectRaw("COUNT(*) AS total").
+		GroupBy("status").
+		Get[statusRow](ctx)
+	if err != nil {
+		return Counts{}, err
+	}
+	var counts Counts
+	for _, row := range rows {
+		switch row.Status {
+		case models.QuoteNew:
+			counts.New = row.Total
+		case models.QuoteContacted:
+			counts.Contacted = row.Total
+		case models.QuoteClosed:
+			counts.Closed = row.Total
+		}
+	}
+	counts.All = counts.New + counts.Contacted + counts.Closed
 	return counts, nil
 }
 

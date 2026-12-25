@@ -29,7 +29,7 @@ Los mayoristas todavía venden con **listas de precios en PDF y Excel de 40MB po
 | **Backend + BD** | [Laravel for Go](https://laravel.com/go) (SQLite) | Un único binario de Go: ORM, migraciones, autenticación, colas, aislamiento por espacio de trabajo, roles admin vs. vendedor |
 | **Frontend** | **Inertia.js** (React/TS) + Tailwind CSS | Panel de administración, centro de vendedores y catálogo público para compradores pensado primero para móvil (`/c/{token}`) con etiquetas OG renderizadas en el servidor |
 | **Núcleo de dominio** | Go puro (`internal/catalog/`) | Cálculos de niveles de empaque, ajuste a MOQ, resolución de listas de precios y formato de cotizaciones para WhatsApp, todo en unidades menores enteras |
-| **Deploy** | Kamal en un VPS | Roles web + worker + schedule, archivo SQLite y uploads en un volumen persistente (`bulto_storage`) |
+| **Deploy** | Kamal en un VPS | Roles web + worker, archivo SQLite y uploads en un volumen persistente (`bulto_storage`) |
 
 ## Documentación
 

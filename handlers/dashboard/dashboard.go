@@ -26,12 +26,20 @@ func Show(r *web.Request) *web.Response {
 	}
 	workspace := access.Workspace
 
-	links, err := access.Links().With("created_by_member.user").Get(r)
+	linksQuery := access.Links()
+	if access.IsAdmin() {
+		linksQuery = linksQuery.With("created_by_member.user")
+	}
+	links, err := linksQuery.Get(r)
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	dash, err := intent.NewMetrics(access.Member, links).Dashboard(r, time.Now(), workspace.DefaultCurrency)
+	metrics := intent.NewMetrics(access.Member, links)
+	if access.IsAdmin() {
+		metrics = metrics.AllWorkspaceLinks()
+	}
+	dash, err := metrics.Dashboard(r, time.Now(), workspace.DefaultCurrency)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -107,20 +115,21 @@ func sellingFor(r *web.Request, access admin.Access, links []models.CatalogLink)
 		})
 	}
 
-	quotes, err := quoteinbox.For(access.Member).LatestUnanswered(r, shortcuts)
+	quotes, err := quoteinbox.For(access.Member).LatestUnansweredForLinks(r, shortcuts, links)
 	if err != nil {
 		return selling{}, err
 	}
+	linkTitles := make(map[int64]string, len(links))
+	for _, link := range links {
+		linkTitles[link.ID] = link.Title
+	}
 	for _, quote := range quotes {
-		row := newQuote{
+		out.NewQuotes = append(out.NewQuotes, newQuote{
 			ID: quote.ID, BuyerLabel: quote.BuyerLabel, BuyerWhatsAppURL: quote.BuyerWhatsAppURL,
-			Currency: quote.Currency, TotalCents: quote.TotalCents, Priced: quote.Priced,
+			LinkTitle: linkTitles[quote.CatalogLinkID],
+			Currency:  quote.Currency, TotalCents: quote.TotalCents, Priced: quote.Priced,
 			CreatedAt: quote.CreatedAt,
-		}
-		if quote.CatalogLink != nil {
-			row.LinkTitle = quote.CatalogLink.Title
-		}
-		out.NewQuotes = append(out.NewQuotes, row)
+		})
 	}
 	return out, nil
 }

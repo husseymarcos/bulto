@@ -104,9 +104,10 @@ func ParseRange(from, to string, now time.Time) (Range, error) {
 // Counts come from the daily rollup tables, which database triggers keep
 // in step with catalog_events and quote_requests.
 type Metrics struct {
-	member  models.WorkspaceMember
-	links   []models.CatalogLink
-	linkIDs []int64
+	member            models.WorkspaceMember
+	links             []models.CatalogLink
+	linkIDs           []int64
+	allWorkspaceLinks bool
 }
 
 func NewMetrics(member models.WorkspaceMember, links []models.CatalogLink) Metrics {
@@ -117,12 +118,27 @@ func NewMetrics(member models.WorkspaceMember, links []models.CatalogLink) Metri
 	return Metrics{member: member, links: links, linkIDs: linkIDs}
 }
 
+// AllWorkspaceLinks tells Metrics that links already contains every catalog
+// link in the workspace (an unfiltered admin read), so workspace-scoped
+// queries may omit the redundant catalog_link_id IN (...) predicate while
+// still short-circuiting when len(links) == 0. Callers must only opt in when
+// links came from an unfiltered admin query; non-admins are ignored.
+func (m Metrics) AllWorkspaceLinks() Metrics {
+	if m.member.IsAdmin() {
+		m.allWorkspaceLinks = true
+	}
+	return m
+}
+
 // daily reads one rollup table over the scoped links and rng's days.
 func (m Metrics) daily(table string, rng Range) *db.Query {
 	loc := Location()
-	return db.Table(table).
-		WhereEq("workspace_id", m.member.WorkspaceID).
-		WhereIn("catalog_link_id", m.linkIDs).
+	q := db.Table(table).
+		WhereEq("workspace_id", m.member.WorkspaceID)
+	if !m.allWorkspaceLinks {
+		q = q.WhereIn("catalog_link_id", m.linkIDs)
+	}
+	return q.
 		WhereGe("local_day", rng.Start.In(loc).Format(time.DateOnly)).
 		WhereLt("local_day", rng.End.In(loc).Format(time.DateOnly))
 }
@@ -137,9 +153,12 @@ func (m Metrics) dailyQuotes(table string, rng Range) *db.Query {
 }
 
 func (m Metrics) events(rng Range) *model.Builder[models.CatalogEvent] {
-	return model.Query[models.CatalogEvent]().
-		WhereEq("workspace_id", m.member.WorkspaceID).
-		WhereIn("catalog_link_id", m.linkIDs).
+	q := model.Query[models.CatalogEvent]().
+		WhereEq("workspace_id", m.member.WorkspaceID)
+	if !m.allWorkspaceLinks {
+		q = q.WhereIn("catalog_link_id", m.linkIDs)
+	}
+	return q.
 		WhereGe("occurred_at", rng.Start).
 		WhereLt("occurred_at", rng.End)
 }
@@ -295,19 +314,78 @@ type ProductActivity struct {
 	Quotes      int64  `json:"quotes"`
 }
 
-func (m Metrics) productActivity(ctx context.Context, views, productQuotes map[int64]int64) ([]ProductActivity, error) {
-	ids := make([]int64, 0, len(views)+len(productQuotes))
-	seen := map[int64]bool{}
-	for id := range views {
-		seen[id] = true
-		ids = append(ids, id)
+type productViewRank struct {
+	id    int64
+	views int64
+}
+
+func topProductIDsWithTies(items []productViewRank, limit int) []int64 {
+	if len(items) == 0 {
+		return nil
 	}
-	for id := range productQuotes {
+	if len(items) <= limit {
+		ids := make([]int64, len(items))
+		for i, item := range items {
+			ids[i] = item.id
+		}
+		return ids
+	}
+	sort.Slice(items, func(i, j int) bool {
+		return items[i].views > items[j].views
+	})
+	cutoff := items[limit-1].views
+	ids := make([]int64, 0, limit)
+	for _, item := range items {
+		if item.views < cutoff {
+			break
+		}
+		ids = append(ids, item.id)
+	}
+	return ids
+}
+
+// selectProductActivityIDs returns the union of candidate product IDs that can
+// appear in TopProducts (top 10 by views + ties) or ZeroQuoteProducts (top 10
+// by views with Views >= zeroQuoteMinViews && Quotes == 0 + ties). Products
+// with zero views can never appear in either list and are dropped before
+// querying products.
+func selectProductActivityIDs(views, productQuotes map[int64]int64) []int64 {
+	viewed := make([]productViewRank, 0, len(views))
+	zeroQuoted := make([]productViewRank, 0, len(views))
+	for id, v := range views {
+		if v <= 0 {
+			continue
+		}
+		rank := productViewRank{id: id, views: v}
+		viewed = append(viewed, rank)
+		if v >= zeroQuoteMinViews && productQuotes[id] == 0 {
+			zeroQuoted = append(zeroQuoted, rank)
+		}
+	}
+	if len(viewed) == 0 {
+		return nil
+	}
+	topIDs := topProductIDsWithTies(viewed, topProductsLimit)
+	zeroIDs := topProductIDsWithTies(zeroQuoted, topProductsLimit)
+	seen := make(map[int64]bool, len(topIDs)+len(zeroIDs))
+	ids := make([]int64, 0, len(topIDs)+len(zeroIDs))
+	for _, id := range topIDs {
 		if !seen[id] {
 			seen[id] = true
 			ids = append(ids, id)
 		}
 	}
+	for _, id := range zeroIDs {
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+func (m Metrics) productActivity(ctx context.Context, views, productQuotes map[int64]int64) ([]ProductActivity, error) {
+	ids := selectProductActivityIDs(views, productQuotes)
 	if len(ids) == 0 {
 		return []ProductActivity{}, nil
 	}
@@ -412,14 +490,86 @@ func (m Metrics) quoteTallies(ctx context.Context, rng Range, includeProducts bo
 	return stats, nil
 }
 
-func (m Metrics) recent(ctx context.Context, rng Range, limit int) ([]models.CatalogEvent, error) {
-	return m.events(rng).
+func (m Metrics) recent(ctx context.Context, rng Range, limit int) ([]RecentEvent, error) {
+	if len(m.linkIDs) == 0 {
+		return []RecentEvent{}, nil
+	}
+	type recentEventRow struct {
+		EventType     models.EventType
+		OccurredAt    time.Time
+		CatalogLinkID int64
+		ProductID     *int64
+	}
+	rows, err := m.events(rng).
+		Select("event_type", "occurred_at", "catalog_link_id", "product_id").
 		WhereIn("event_type", []string{
 			string(models.EventLinkOpen), string(models.EventProductView),
 		}).
-		With("catalog_link", "product").
 		OrderByDesc("occurred_at").OrderByDesc("id").
-		Limit(limit).Get(ctx)
+		Limit(limit).Get[recentEventRow](ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return []RecentEvent{}, nil
+	}
+
+	linksByID := make(map[int64]models.CatalogLink, len(m.links))
+	for _, link := range m.links {
+		linksByID[link.ID] = link
+	}
+
+	seenProducts := make(map[int64]bool, len(rows))
+	productIDs := make([]int64, 0, len(rows))
+	for _, row := range rows {
+		if row.ProductID != nil && !seenProducts[*row.ProductID] {
+			seenProducts[*row.ProductID] = true
+			productIDs = append(productIDs, *row.ProductID)
+		}
+	}
+
+	type recentProduct struct {
+		ID   int64
+		SKU  string
+		Name string
+	}
+	productsByID := make(map[int64]recentProduct, len(productIDs))
+	if len(productIDs) > 0 {
+		products, err := model.Query[models.Product]().
+			WhereEq("workspace_id", m.member.WorkspaceID).
+			WhereIn("id", productIDs).
+			Select("id", "sku", "name").
+			Get[recentProduct](ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range products {
+			productsByID[p.ID] = p
+		}
+	}
+
+	recent := make([]RecentEvent, 0, len(rows))
+	for _, row := range rows {
+		item := RecentEvent{
+			EventType:  string(row.EventType),
+			OccurredAt: row.OccurredAt,
+			LinkID:     row.CatalogLinkID,
+		}
+		if link, ok := linksByID[row.CatalogLinkID]; ok {
+			item.LinkTitle = link.Title
+			item.ClientLabel = link.ClientLabel
+		}
+		if row.ProductID != nil {
+			if p, ok := productsByID[*row.ProductID]; ok {
+				id, sku, name := p.ID, p.SKU, p.Name
+				item.ProductID = &id
+				item.ProductSKU = &sku
+				item.ProductName = &name
+			}
+		}
+		recent = append(recent, item)
+	}
+	return recent, nil
 }
 
 type weekActivity struct {
@@ -606,7 +756,7 @@ func (m Metrics) Analytics(ctx context.Context, rng Range) (AnalyticsReport, err
 	var sessionsErr error
 	var tallies quoteStats
 	var quotesErr error
-	var recentRows []models.CatalogEvent
+	var recentRows []RecentEvent
 	var recentErr error
 	var views map[int64]int64
 	var viewsErr error
@@ -615,11 +765,14 @@ func (m Metrics) Analytics(ctx context.Context, rng Range) (AnalyticsReport, err
 	quotesDone := make(chan struct{})
 	viewsDone := make(chan struct{})
 
-	wg.Add(5)
-	go func() {
-		defer wg.Done()
-		members, membersErr = m.members(ctx)
-	}()
+	wg.Add(4)
+	if admin {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			members, membersErr = m.members(ctx)
+		}()
+	}
 	go func() {
 		defer wg.Done()
 		rows, err := m.eventGroups(ctx, rng)
@@ -685,12 +838,23 @@ func (m Metrics) Analytics(ctx context.Context, rng Range) (AnalyticsReport, err
 	}
 
 	memberNames := map[int64]string{}
-	for _, member := range members {
-		name := ""
-		if member.User != nil {
-			name = member.User.Name
+	if admin {
+		for _, member := range members {
+			name := ""
+			if member.User != nil {
+				name = member.User.Name
+			}
+			memberNames[member.ID] = name
 		}
-		memberNames[member.ID] = name
+	} else {
+		if m.member.User != nil {
+			memberNames[m.member.ID] = m.member.User.Name
+		}
+		for _, link := range m.links {
+			if link.CreatedByMember != nil && link.CreatedByMember.User != nil {
+				memberNames[link.CreatedByMemberID] = link.CreatedByMember.User.Name
+			}
+		}
 	}
 
 	byLink := make([]LinkStat, 0, len(m.links))
@@ -726,7 +890,7 @@ func (m Metrics) Analytics(ctx context.Context, rng Range) (AnalyticsReport, err
 		},
 		Series: series,
 		ByLink: byLink,
-		Recent: mapRecentEvents(recentRows),
+		Recent: recentRows,
 	}
 	if admin {
 		report.ByRep = repActivity(opensByRep, tallies.ByRep, memberNames)
@@ -782,28 +946,6 @@ func topAndZeroQuoteProducts(activity []ProductActivity) (top, zeroQuote []Produ
 		}
 	}
 	return top, zeroQuote
-}
-
-func mapRecentEvents(rows []models.CatalogEvent) []RecentEvent {
-	recent := make([]RecentEvent, 0, len(rows))
-	for _, row := range rows {
-		item := RecentEvent{
-			EventType:  string(row.EventType),
-			OccurredAt: row.OccurredAt,
-			LinkID:     row.CatalogLinkID,
-		}
-		if row.CatalogLink != nil {
-			item.LinkTitle = row.CatalogLink.Title
-			item.ClientLabel = row.CatalogLink.ClientLabel
-		}
-		if row.Product != nil {
-			item.ProductID = &row.Product.ID
-			item.ProductSKU = &row.Product.SKU
-			item.ProductName = &row.Product.Name
-		}
-		recent = append(recent, item)
-	}
-	return recent
 }
 
 const (
@@ -912,40 +1054,57 @@ func (m Metrics) dashboardQuotes(ctx context.Context, rng Range) ([]dailyQuoteRo
 		Get[dailyQuoteRow](ctx)
 }
 
+// dashboardSessions counts distinct buyer session hashes for the current
+// 7-day window [weekAgo, tomorrow) and previous 7-day window
+// [twoWeeksAgo, weekAgo) in a single 14-day scan of daily_sessions.
+func (m Metrics) dashboardSessions(ctx context.Context, twoWeeksAgo, weekAgo, tomorrow time.Time) (int64, int64, error) {
+	if len(m.linkIDs) == 0 {
+		return 0, 0, nil
+	}
+	weekAgoDay := weekAgo.In(Location()).Format(time.DateOnly)
+	type sessionSplit struct {
+		Current  int64 `db:"current"`
+		Previous int64 `db:"previous"`
+	}
+	row, err := m.daily("daily_sessions", Range{Start: twoWeeksAgo, End: tomorrow}).
+		WhereGt("event_count", 0).
+		SelectRaw("COUNT(DISTINCT CASE WHEN local_day >= ? THEN session_hash END) AS current", weekAgoDay).
+		SelectRaw("COUNT(DISTINCT CASE WHEN local_day < ? THEN session_hash END) AS previous", weekAgoDay).
+		First[sessionSplit](ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	return row.Current, row.Previous, nil
+}
+
 // Dashboard computes the home rollup as of now in currency. The
 // links' titles and creators name the breakdown rows, so load them with
-// created_by_member.user.
-// The four underlying reads are independent, so they run concurrently
-// with fixed error precedence (quotes, current sessions, previous
-// sessions, weekly events).
+// created_by_member.user for admins.
+// The three underlying reads are independent, so they run concurrently
+// with fixed error precedence (quotes, sessions, weekly events).
 func (m Metrics) Dashboard(ctx context.Context, now time.Time, currency models.Currency) (Dashboard, error) {
 	windows := dashboardWindowsFor(now)
 	quoteStart := earliestTime(windows.previousSeriesStart, windows.activityStart)
 
 	var (
-		wg                sync.WaitGroup
-		quotes            []dailyQuoteRow
-		quotesErr         error
-		sessionsNow       int64
-		sessionsNowErr    error
-		sessionsBefore    int64
-		sessionsBeforeErr error
-		weekEvents        []weekActivity
-		weekEventsErr     error
+		wg             sync.WaitGroup
+		quotes         []dailyQuoteRow
+		quotesErr      error
+		sessionsNow    int64
+		sessionsBefore int64
+		sessionsErr    error
+		weekEvents     []weekActivity
+		weekEventsErr  error
 	)
 
-	wg.Add(4)
+	wg.Add(3)
 	go func() {
 		defer wg.Done()
 		quotes, quotesErr = m.dashboardQuotes(db.Concurrent(ctx), Range{Start: quoteStart, End: windows.tomorrow})
 	}()
 	go func() {
 		defer wg.Done()
-		sessionsNow, sessionsNowErr = m.sessions(db.Concurrent(ctx), Range{Start: windows.weekAgo, End: windows.tomorrow})
-	}()
-	go func() {
-		defer wg.Done()
-		sessionsBefore, sessionsBeforeErr = m.sessions(db.Concurrent(ctx), Range{Start: windows.twoWeeksAgo, End: windows.weekAgo})
+		sessionsNow, sessionsBefore, sessionsErr = m.dashboardSessions(db.Concurrent(ctx), windows.twoWeeksAgo, windows.weekAgo, windows.tomorrow)
 	}()
 	go func() {
 		defer wg.Done()
@@ -953,7 +1112,7 @@ func (m Metrics) Dashboard(ctx context.Context, now time.Time, currency models.C
 	}()
 	wg.Wait()
 
-	for _, err := range []error{quotesErr, sessionsNowErr, sessionsBeforeErr, weekEventsErr} {
+	for _, err := range []error{quotesErr, sessionsErr, weekEventsErr} {
 		if err != nil {
 			return Dashboard{}, err
 		}

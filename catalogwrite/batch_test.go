@@ -24,7 +24,7 @@ func TestBatchApplyRowsIsolatesBadRow(t *testing.T) {
 			Category:   &category,
 			Patch:      patch,
 			Tier:       catalogwrite.TierInput{Label: label, UnitsPerPack: units, MinPacks: 1},
-			PriceCents: cents(price),
+			PriceCents: new(price),
 		}
 	}
 
@@ -100,7 +100,7 @@ func TestBatchUnchangedRowWritesNothing(t *testing.T) {
 			Category:   &cat,
 			Patch:      p,
 			Tier:       catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1},
-			PriceCents: cents(price),
+			PriceCents: new(price),
 		}})
 		if err != nil {
 			t.Fatal(err)
@@ -230,7 +230,7 @@ func TestBatchApplyRowsMixedValidAndInvalidRows(t *testing.T) {
 		t.Helper()
 		if _, errs := s.apply(t, catalogwrite.Row{
 			Category: category, Patch: catalogwrite.ProductPatch{SKU: sku, Name: name},
-			Tier: catalogwrite.TierInput{Label: label, UnitsPerPack: units, MinPacks: 1}, PriceCents: cents(price),
+			Tier: catalogwrite.TierInput{Label: label, UnitsPerPack: units, MinPacks: 1}, PriceCents: new(price),
 		}); len(errs) > 0 {
 			t.Fatal(errs)
 		}
@@ -254,20 +254,20 @@ func TestBatchApplyRowsMixedValidAndInvalidRows(t *testing.T) {
 	rows := []catalogwrite.Row{
 		// 0: unusable category name.
 		{Category: strptr("!!!"), Patch: catalogwrite.ProductPatch{SKU: "BADCAT-1", Name: "Mala"},
-			Tier: catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, PriceCents: cents(10)},
+			Tier: catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, PriceCents: new(int64(10))},
 		// 1: invalid stock status (its category spelling must not leak:
 		// the stored name comes from row 7, the first successful row).
 		{Category: strptr("COCINANUEVA"), Patch: catalogwrite.ProductPatch{SKU: "BADSTOCK-1", Name: "Mala", StockStatus: &badStock},
-			Tier: catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, PriceCents: cents(10)},
+			Tier: catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, PriceCents: new(int64(10))},
 		// 2: create without a SKU.
 		{Patch: catalogwrite.ProductPatch{Name: "Sin SKU"},
 			Tier: catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}},
 		// 3: invalid tier.
 		{Category: strptr("CocinaNueva"), Patch: catalogwrite.ProductPatch{SKU: "BADTIER-1", Name: "Mala"},
-			Tier: catalogwrite.TierInput{Label: "Rota", UnitsPerPack: 0, MinPacks: 1}, PriceCents: cents(10)},
+			Tier: catalogwrite.TierInput{Label: "Rota", UnitsPerPack: 0, MinPacks: 1}, PriceCents: new(int64(10))},
 		// 4: negative price.
 		{Patch: catalogwrite.ProductPatch{SKU: "BADPRICE-1", Name: "Mala"},
-			Tier: catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, PriceCents: cents(-5)},
+			Tier: catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, PriceCents: new(int64(-5))},
 		// 5: tier ID that is not on the product.
 		{Patch: catalogwrite.ProductPatch{SKU: "EXIST-1", Name: "Existente"},
 			Tier: catalogwrite.TierInput{ID: 999999, Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}},
@@ -277,27 +277,27 @@ func TestBatchApplyRowsMixedValidAndInvalidRows(t *testing.T) {
 		// 7: create NEW-1 in the category row 1 failed to create; the
 		// stored category name comes from this first successful row.
 		{Category: strptr("Cocinanueva"), Patch: catalogwrite.ProductPatch{SKU: "NEW-1", Name: "Nueva uno"},
-			Tier: catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, PriceCents: cents(100)},
+			Tier: catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, PriceCents: new(int64(100))},
 		// 8: second tier for the product row 7 created in this batch.
 		{Patch: catalogwrite.ProductPatch{SKU: "NEW-1", Name: "Nueva uno"},
-			Tier: catalogwrite.TierInput{Label: "Caja x12", UnitsPerPack: 12, MinPacks: 2}, PriceCents: cents(200)},
+			Tier: catalogwrite.TierInput{Label: "Caja x12", UnitsPerPack: 12, MinPacks: 2}, PriceCents: new(int64(200))},
 		// 9: update the preloaded product in place (same IDs, new price).
 		{Patch: catalogwrite.ProductPatch{SKU: "EXIST-1", Name: "Existente grande"},
-			Tier: catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, PriceCents: cents(750)},
+			Tier: catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, PriceCents: new(int64(750))},
 		// 10+11: accent-variant categories land on one category.
 		{Category: strptr("Lámpara LED"), Patch: catalogwrite.ProductPatch{SKU: "NEW-2", Name: "Lámpara", Description: strptr("LED 9W")},
-			Tier: catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, PriceCents: cents(300)},
+			Tier: catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, PriceCents: new(int64(300))},
 		{Category: strptr("Lampara LED"), Patch: catalogwrite.ProductPatch{SKU: "NEW-3", Name: "Lámpara chica"},
-			Tier: catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, PriceCents: cents(150)},
+			Tier: catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, PriceCents: new(int64(150))},
 		// 12: category missing from the preload reuses the stored row.
 		{Category: strptr("Taller"), Patch: catalogwrite.ProductPatch{SKU: "NEW-4", Name: "Torno"},
-			Tier: catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, PriceCents: cents(400)},
+			Tier: catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, PriceCents: new(int64(400))},
 		// 13+14: a product created and then changed within the batch
 		// lands once, with the later row's values.
 		{Patch: catalogwrite.ProductPatch{SKU: "NEW-5", Name: "Cinco"},
-			Tier: catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, PriceCents: cents(500)},
+			Tier: catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 1}, PriceCents: new(int64(500))},
 		{Patch: catalogwrite.ProductPatch{SKU: "NEW-5", Name: "Cinco grande"},
-			Tier: catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 3, MinPacks: 1}, PriceCents: cents(550)},
+			Tier: catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 3, MinPacks: 1}, PriceCents: new(int64(550))},
 	}
 
 	applied, errs, err := batch.ApplyRows(ctx, rows)
@@ -466,22 +466,22 @@ func TestBatchStoresTheSameCatalogRowByRow(t *testing.T) {
 			Category: category, Patch: catalogwrite.ProductPatch{SKU: sku, Name: name}, Tier: tier, PriceCents: price,
 		}
 	}
-	detailed := row(strptr("Bazar"), "A", "Taza azul", unit, cents(150))
+	detailed := row(strptr("Bazar"), "A", "Taza azul", unit, new(int64(150)))
 	detailed.Patch.Description, detailed.Patch.StockStatus, detailed.Patch.Active = strptr("Loza"), &low, &off
 	first := []catalogwrite.Row{
-		row(strptr("Bazar"), "A", "Taza", unit, cents(100)),
+		row(strptr("Bazar"), "A", "Taza", unit, new(int64(100))),
 		row(nil, "B", "Plato", unit, nil),
 	}
 	second := []catalogwrite.Row{
 		row(strptr("Cocina"), "BAD", "Mala", catalogwrite.TierInput{Label: "Rota"}, nil),
 		detailed,
-		row(nil, "A", "", box, cents(1500)),
-		row(strptr("Lámpara LED"), "C", "Lámpara", unit, cents(300)),
-		row(strptr("Lampara LED"), "D", "Lámpara chica", unit, cents(-1)),
-		row(nil, "C", "Lámpara 9W", catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 3}, cents(350)),
-		row(strptr("Cocina"), "B", "Plato", unit, cents(80)),
+		row(nil, "A", "", box, new(int64(1500))),
+		row(strptr("Lámpara LED"), "C", "Lámpara", unit, new(int64(300))),
+		row(strptr("Lampara LED"), "D", "Lámpara chica", unit, new(int64(-1))),
+		row(nil, "C", "Lámpara 9W", catalogwrite.TierInput{Label: "Unidad", UnitsPerPack: 1, MinPacks: 3}, new(int64(350))),
+		row(strptr("Cocina"), "B", "Plato", unit, new(int64(80))),
 	}
-	refused := row(strptr("Solo de la fila rechazada"), "REFUSED", "Rechazada", unit, cents(1))
+	refused := row(strptr("Solo de la fila rechazada"), "REFUSED", "Rechazada", unit, new(int64(1)))
 
 	together, apart := newWriteSetup(t), newWriteSetup(t)
 	if _, err := db.Exec(apart.client.Context(), `CREATE TRIGGER refuse BEFORE INSERT ON products

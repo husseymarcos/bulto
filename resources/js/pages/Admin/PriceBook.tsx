@@ -16,7 +16,6 @@ type Tier = {
     min_packs: number;
     unit_price_cents: string | null;
     pack_price_cents?: string | null;
-    hidden: boolean;
 };
 type Product = {
     id: number;

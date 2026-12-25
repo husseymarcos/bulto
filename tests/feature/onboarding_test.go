@@ -15,7 +15,7 @@ import (
 )
 
 func TestNewAdminsSetUpTheirCatalogInTheWizard(t *testing.T) {
-	client, workspace := onboardingSetup(t)
+	client, workspace := wizardImportSetup(t)
 	ctx := client.Context()
 	dashboard := fmt.Sprintf("/admin/%d", workspace.ID)
 
@@ -79,7 +79,7 @@ func TestNewAdminsSetUpTheirCatalogInTheWizard(t *testing.T) {
 }
 
 func TestGoingBackInTheWizardEditsWhatItMade(t *testing.T) {
-	client, workspace := onboardingSetup(t)
+	client, workspace := wizardImportSetup(t)
 	ctx := client.Context()
 
 	client.PostJSON("/bienvenida/producto", map[string]any{
@@ -138,7 +138,7 @@ func TestGoingBackInTheWizardEditsWhatItMade(t *testing.T) {
 // parser: grouping and decimal rules that differ between locales must land
 // on the Go side, never on a JavaScript re-parse.
 func TestWizardParsesTypedPricesWithParsePriceText(t *testing.T) {
-	client, workspace := onboardingSetup(t)
+	client, workspace := wizardImportSetup(t)
 	ctx := client.Context()
 
 	invalid := []struct {
@@ -190,7 +190,7 @@ func TestWizardParsesTypedPricesWithParsePriceText(t *testing.T) {
 }
 
 func TestAdminsCanLeaveTheWizardEarly(t *testing.T) {
-	client, workspace := onboardingSetup(t)
+	client, workspace := wizardImportSetup(t)
 
 	client.PostJSON("/bienvenida/listo", map[string]any{"next": "imports"}).
 		AssertRedirect(fmt.Sprintf("/admin/%d/imports", workspace.ID))
@@ -210,14 +210,6 @@ func TestRepsNeverSeeTheWizard(t *testing.T) {
 		"name": "Mate", "sku": "MT-1", "unit_price": "1",
 	}).AssertRedirect("/admin")
 	client.AssertDatabaseCount("products", 0)
-}
-
-func onboardingSetup(t *testing.T) (*laraveltest.Client, models.Workspace) {
-	t.Helper()
-	client := tests.New(t)
-	workspace := client.Create(factories.Workspace.State(factories.Onboarding))
-	admin := client.Create(factories.WorkspaceMember.Recycle(workspace).State(factories.Admin))
-	return client.ActingAs(admin.User), workspace
 }
 
 func wizardPrices(t *testing.T, client *laraveltest.Client, productID, listID int64) map[string]int64 {

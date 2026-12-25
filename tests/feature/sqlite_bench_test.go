@@ -35,7 +35,6 @@ func BenchmarkSQLiteAnalyticsRollups(b *testing.B) {
 	}
 
 	links := make([]models.CatalogLink, 5)
-	linkIDs := make([]int64, len(links))
 	for i := range links {
 		rep := rep1
 		if i%2 == 1 {
@@ -46,7 +45,6 @@ func BenchmarkSQLiteAnalyticsRollups(b *testing.B) {
 			l.Token = fmt.Sprintf("an-link-%d", i)
 			l.Title = fmt.Sprintf("Enlace %d", i)
 		})
-		linkIDs[i] = links[i].ID
 	}
 
 	now := time.Now().UTC()

@@ -5,12 +5,11 @@ import { useState, type ReactNode } from 'react';
 import {
     Badge,
     Button,
-    Chip,
     Count,
     IconButton,
     Kbd,
     Panel,
-    QuoteStatusBadge,
+    QuoteStatusText,
     SearchInput,
     SegmentedControl,
     Select,
@@ -51,10 +50,8 @@ export default function DesignSystem() {
             <Row name="Badge, StatusDot">
                 <Badges />
             </Row>
-            <Row name="Chip, Count, Kbd">
+            <Row name="Count, Kbd">
                 <div className="flex flex-wrap items-center gap-2">
-                    <Chip>Caja x12</Chip>
-                    <Chip>Bulto x48</Chip>
                     <Count value={3} />
                     <Count value={16} />
                     <Count value={240} />
@@ -199,9 +196,9 @@ function Badges() {
     return (
         <div className="grid gap-3">
             <div className="flex flex-wrap gap-2">
-                <QuoteStatusBadge status="new" />
-                <QuoteStatusBadge status="contacted" />
-                <QuoteStatusBadge status="closed" />
+                <Badge tone="accent">Nuevo</Badge>
+                <Badge tone="neutral">Contactado</Badge>
+                <Badge tone="muted">Cerrado</Badge>
                 <Badge tone="danger">Sin stock</Badge>
                 <Badge>Sin precios</Badge>
             </div>
@@ -318,7 +315,7 @@ function Table() {
                                 <td className="text-neutral-400">{link}</td>
                                 <td className="text-right tabular-nums">{total}</td>
                                 <td>
-                                    <QuoteStatusBadge status={status} />
+                                    <QuoteStatusText status={status} />
                                 </td>
                             </tr>
                         ))}

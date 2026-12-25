@@ -171,16 +171,18 @@ function RevenueCard({ revenue }: { revenue: Revenue }) {
         points.map((p, i) => [x(i), y(p.total_cents)]),
         height,
     );
-    const area = `${line}L${width},${height}L0,${height}Z`;
+    const area = line ? `${line}L${width},${height}L0,${height}Z` : '';
     const ticks = [0, 1, 2, 3, 4].map((n) => n * step);
     const labels = points
         .map((p, i) => ({ i, date: p.date }))
         .filter(({ i }) => i % 6 === 0 || i === points.length - 1);
-    const shown = active ?? null;
+    const activePoint = active !== null ? points[active] : undefined;
     const revenueHint = `Suma de pedidos en ${revenue.currency}, últimos 30 días`;
 
     const track = (event: PointerEvent<SVGSVGElement>) => {
+        if (points.length === 0) return;
         const box = event.currentTarget.getBoundingClientRect();
+        if (box.width <= 0) return;
         const ratio = (event.clientX - box.left) / box.width;
         setActive(Math.max(0, Math.min(points.length - 1, Math.round(ratio * (points.length - 1)))));
     };
@@ -253,10 +255,10 @@ function RevenueCard({ revenue }: { revenue: Revenue }) {
                                 strokeWidth="1.5"
                                 vectorEffect="non-scaling-stroke"
                             />
-                            {shown !== null && (
+                            {active !== null && activePoint && (
                                 <line
-                                    x1={x(shown)}
-                                    x2={x(shown)}
+                                    x1={x(active)}
+                                    x2={x(active)}
                                     y1="0"
                                     y2={height}
                                     stroke="var(--color-white)"
@@ -265,29 +267,29 @@ function RevenueCard({ revenue }: { revenue: Revenue }) {
                                 />
                             )}
                         </svg>
-                        {shown !== null && (
+                        {active !== null && activePoint && (
                             <>
                                 <span
                                     className="pointer-events-none absolute size-2.5 -translate-1/2 rounded-full border-2 border-neutral-900 bg-white"
                                     style={{
-                                        left: `${(x(shown) / width) * 100}%`,
-                                        top: `${(y(points[shown].total_cents) / height) * 100}%`,
+                                        left: `${(x(active) / width) * 100}%`,
+                                        top: `${(y(activePoint.total_cents) / height) * 100}%`,
                                     }}
                                 />
                                 <div
                                     className="gloss-raised pointer-events-none absolute top-2 z-10 rounded-lg px-3 py-2 text-xs"
                                     style={
-                                        shown > points.length / 2
-                                            ? { right: `${100 - (x(shown) / width) * 100}%`, marginRight: 12 }
-                                            : { left: `${(x(shown) / width) * 100}%`, marginLeft: 12 }
+                                        active > points.length / 2
+                                            ? { right: `${100 - (x(active) / width) * 100}%`, marginRight: 12 }
+                                            : { left: `${(x(active) / width) * 100}%`, marginLeft: 12 }
                                     }
                                 >
-                                    <p className="text-neutral-400 capitalize">{formatLongDay(points[shown].date)}</p>
+                                    <p className="text-neutral-400 capitalize">{formatLongDay(activePoint.date)}</p>
                                     <p className="mt-1 flex items-center gap-2 whitespace-nowrap text-neutral-200">
                                         <span className="size-2 rounded-full bg-neutral-200" />
                                         Cotizado
                                         <strong className="font-semibold text-white tabular-nums">
-                                            {formatMoney(points[shown].total_cents, revenue.currency)}
+                                            {formatMoney(activePoint.total_cents, revenue.currency)}
                                         </strong>
                                     </p>
                                 </div>
@@ -298,7 +300,7 @@ function RevenueCard({ revenue }: { revenue: Revenue }) {
                         {labels.map(({ i, date }) => (
                             <span
                                 key={date}
-                                className={`absolute -translate-x-1/2 whitespace-nowrap ${i === shown ? 'rounded-full bg-white px-2 py-0.5 font-medium text-neutral-900' : ''} ${i % 12 !== 0 && i !== points.length - 1 ? 'max-sm:hidden' : ''}`}
+                                className={`absolute -translate-x-1/2 whitespace-nowrap ${i === active ? 'rounded-full bg-white px-2 py-0.5 font-medium text-neutral-900' : ''} ${i % 12 !== 0 && i !== points.length - 1 ? 'max-sm:hidden' : ''}`}
                                 style={{ left: `${(x(i) / width) * 100}%` }}
                             >
                                 {formatDay(date)}

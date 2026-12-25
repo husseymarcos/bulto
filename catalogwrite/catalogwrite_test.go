@@ -33,8 +33,6 @@ func newWriteSetup(t *testing.T) writeSetup {
 	}
 }
 
-func cents(value int64) *int64 { return &value }
-
 func (s writeSetup) price(t *testing.T, tierID int64) *int64 {
 	t.Helper()
 	item, err := model.Query[models.PriceListItem]().
@@ -111,7 +109,7 @@ func TestReimportPreservesCuratedLinkPicks(t *testing.T) {
 	if applied, errs := s.apply(t, catalogwrite.Row{
 		Category: &category,
 		Patch:    catalogwrite.ProductPatch{SKU: "TAZA-12", Name: "Taza", Description: &description},
-		Tier:     unit, PriceCents: cents(1000),
+		Tier:     unit, PriceCents: new(int64(1000)),
 	}); applied != 1 {
 		t.Fatalf("first import errors = %+v", errs)
 	}
@@ -139,7 +137,7 @@ func TestReimportPreservesCuratedLinkPicks(t *testing.T) {
 	unit.UnitsPerPack = 2
 	if applied, errs := s.apply(t, catalogwrite.Row{
 		Patch: catalogwrite.ProductPatch{SKU: "TAZA-12", Name: "Taza grande"},
-		Tier:  unit, PriceCents: cents(2000),
+		Tier:  unit, PriceCents: new(int64(2000)),
 	}); applied != 1 {
 		t.Fatalf("second import errors = %+v", errs)
 	}

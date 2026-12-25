@@ -402,6 +402,20 @@ func TestRemoveProductDeletesRowsAndFilesAfterCommit(t *testing.T) {
 	s.missing(t, paths...)
 }
 
+func TestRemoveProductRejectsForeignWorkspace(t *testing.T) {
+	s := newImageSetup(t)
+	ctx := s.client.Context()
+	otherWorkspace := s.client.Create(factories.Workspace)
+	otherSvc := productimages.New(otherWorkspace.ID)
+
+	if err := otherSvc.RemoveProduct(ctx, s.product); err == nil {
+		t.Fatal("RemoveProduct across workspaces succeeded, want error")
+	}
+	if _, err := model.Find[models.Product](ctx, s.product.ID); err != nil {
+		t.Fatalf("product should remain untouched, got err = %v", err)
+	}
+}
+
 func TestFirstThumbsPrefersThumbnailFallsBackAndOrders(t *testing.T) {
 	s := newImageSetup(t)
 	ctx := s.client.Context()

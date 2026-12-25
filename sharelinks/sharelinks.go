@@ -60,22 +60,14 @@ type Input struct {
 // is not usable; build one with New.
 type Service struct {
 	workspaceID int64
-	now         func() time.Time
 }
 
 func New(workspaceID int64) Service {
-	return Service{workspaceID: workspaceID, now: time.Now}
+	return Service{workspaceID: workspaceID}
 }
 
 func (s Service) scoped() *model.Builder[models.CatalogLink] {
 	return model.Query[models.CatalogLink]().WhereEq("workspace_id", s.workspaceID)
-}
-
-func (s Service) nowTime() time.Time {
-	if s.now != nil {
-		return s.now()
-	}
-	return time.Now()
 }
 
 // Create stores a new link under a fresh random token (retrying on the
@@ -320,7 +312,7 @@ func (s Service) parseExpiry(raw *string, current *time.Time) (*time.Time, error
 	}
 	for _, layout := range []string{time.RFC3339, "2006-01-02T15:04:05", "2006-01-02T15:04"} {
 		if parsed, err := time.Parse(layout, *raw); err == nil {
-			if parsed.After(s.nowTime()) {
+			if parsed.After(time.Now()) {
 				return &parsed, nil
 			}
 			if current != nil && parsed.Truncate(time.Minute).Equal(current.Truncate(time.Minute)) {

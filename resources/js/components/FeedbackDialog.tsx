@@ -3,11 +3,11 @@ import { Bug, Check, CircleHelp, Sparkles, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from 'react';
 import { Button, Textarea } from './ui';
 import type { Shared, Workspace } from './Admin';
+import { focusRing } from '../lib/focus';
 
 type Category = 'improvement' | 'question' | 'bug';
 
 const MIN_LENGTH = 3;
-const focusRing = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400';
 
 const categories: {
     id: Category;

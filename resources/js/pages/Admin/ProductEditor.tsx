@@ -360,8 +360,10 @@ export default function ProductEditor({
                                 const invalid = (field: keyof Omit<TierInput, 'key'>) =>
                                     errors[`tiers.${index}.${field}`] ? true : undefined;
                                 const rowErrors = (['label', 'units_per_pack', 'min_packs', 'id'] as const)
-                                    .map((field) => errors[`tiers.${index}.${field}`])
-                                    .filter(Boolean);
+                                    .map((field) => [field, errors[`tiers.${index}.${field}`]] as const)
+                                    .filter((entry): entry is readonly [(typeof entry)[0], string] =>
+                                        Boolean(entry[1]),
+                                    );
                                 const adding = tier.key === focusTier;
                                 return (
                                     <fieldset
@@ -424,8 +426,8 @@ export default function ProductEditor({
                                                 />
                                             </label>
                                         )}
-                                        {rowErrors.map((message) => (
-                                            <p key={message} className="admin-error col-span-full" role="alert">
+                                        {rowErrors.map(([field, message]) => (
+                                            <p key={field} className="admin-error col-span-full" role="alert">
                                                 {message}
                                             </p>
                                         ))}

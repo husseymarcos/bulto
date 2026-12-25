@@ -2,6 +2,7 @@ package productimages
 
 import (
 	"bytes"
+	"encoding/binary"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -77,7 +78,7 @@ func solidImage(w, h int, c color.RGBA) *image.RGBA {
 	return img
 }
 
-// storeVariant converts an unresized YCbCr source to RGBA before
+// encodeVariant converts a non-420 YCbCr source to RGBA before
 // encoding; the encoded WebP bytes must be unchanged by that
 // conversion (YCbCr is opaque, so both paths hand the encoder the
 // same pixels).
@@ -191,6 +192,42 @@ func TestOptimizeImageWebPPassthrough(t *testing.T) {
 		}
 		if canPassthroughWebP(buf.Bytes(), thumbWidth) {
 			t.Fatalf("canPassthroughWebP returned true for animated WebP")
+		}
+	})
+
+	t.Run("malformed EXIF does not pass through", func(t *testing.T) {
+		var raw bytes.Buffer
+		if err := webp.Encode(&raw, patternedRGBA(64, 64), webp.Options{Quality: webpQuality}); err != nil {
+			t.Fatal(err)
+		}
+		// Wrap the VP8 chunk in a VP8X container with a malformed EXIF chunk.
+		vp8Chunk := raw.Bytes()[12:]
+		vp8xPayload := make([]byte, 10)
+		vp8xPayload[0] = 0x08 // EXIF flag
+		vp8xPayload[4] = 63   // width - 1
+		vp8xPayload[7] = 63   // height - 1
+		exifPayload := []byte("not-valid-exif")
+
+		var body bytes.Buffer
+		body.WriteString("WEBP")
+		body.WriteString("VP8X")
+		_ = binary.Write(&body, binary.LittleEndian, uint32(len(vp8xPayload)))
+		body.Write(vp8xPayload)
+		body.Write(vp8Chunk)
+		if len(vp8Chunk)%2 == 1 {
+			body.WriteByte(0)
+		}
+		body.WriteString("EXIF")
+		_ = binary.Write(&body, binary.LittleEndian, uint32(len(exifPayload)))
+		body.Write(exifPayload)
+
+		var out bytes.Buffer
+		out.WriteString("RIFF")
+		_ = binary.Write(&out, binary.LittleEndian, uint32(body.Len()))
+		out.Write(body.Bytes())
+
+		if canPassthroughWebP(out.Bytes(), thumbWidth) {
+			t.Fatalf("canPassthroughWebP returned true for WebP with malformed EXIF")
 		}
 	})
 }

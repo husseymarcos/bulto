@@ -251,11 +251,17 @@ func (s Service) Remove(ctx context.Context, image models.ProductImage) error {
 // RemoveProduct deletes a product inside the caller's transaction and
 // purges its photos' files once that transaction commits.
 func (s Service) RemoveProduct(ctx context.Context, product models.Product) error {
+	if product.WorkspaceID != s.workspaceID {
+		return fmt.Errorf("product %d does not belong to workspace %d", product.ID, s.workspaceID)
+	}
 	images, err := s.Images(ctx, product.ID)
 	if err != nil {
 		return err
 	}
-	if err := model.Delete(ctx, &product); err != nil {
+	if _, err := model.Query[models.Product]().
+		WhereEq("workspace_id", s.workspaceID).
+		WhereEq("id", product.ID).
+		Delete(ctx); err != nil {
 		return err
 	}
 	return db.AfterCommit(ctx, func(ctx context.Context) error {

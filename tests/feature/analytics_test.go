@@ -8,6 +8,7 @@ import (
 	"go.laravel.com/model"
 
 	"app/database/factories"
+	"app/intent"
 	"app/models"
 )
 
@@ -192,7 +193,7 @@ func TestAnalyticsHonorsDateRanges(t *testing.T) {
 	s := newAnalyticsSetup(t)
 	admin := s.client.ActingAs(s.admin.User)
 	// The handler reads dates in Buenos Aires time (UTC-3), so "today" must too.
-	now := time.Now().In(time.FixedZone("ART", -3*60*60))
+	now := time.Now().In(intent.Location())
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 
 	wide := fmt.Sprintf("?from=%s&to=%s",
@@ -220,10 +221,7 @@ func TestAnalyticsHonorsDateRanges(t *testing.T) {
 // day boundary would place it today.
 func TestAnalyticsRangesUseArgentinaDates(t *testing.T) {
 	s := newAnalyticsSetup(t)
-	loc, err := time.LoadLocation("America/Argentina/Buenos_Aires")
-	if err != nil {
-		loc = time.FixedZone("America/Argentina/Buenos_Aires", -3*60*60)
-	}
+	loc := intent.Location()
 	arNow := s.now.In(loc)
 	yesterday := arNow.AddDate(0, 0, -1)
 	lateYesterday := time.Date(yesterday.Year(), yesterday.Month(), yesterday.Day(), 23, 30, 0, 0, loc)
@@ -276,30 +274,14 @@ func TestAnalyticsRejectsNonMembers(t *testing.T) {
 // admins see every link, reps only their own.
 func TestAnalyticsSeriesPropAndAddToCartTotal(t *testing.T) {
 	s := newAnalyticsSetup(t)
-	loc, err := time.LoadLocation("America/Argentina/Buenos_Aires")
-	if err != nil {
-		loc = time.FixedZone("America/Argentina/Buenos_Aires", -3*60*60)
-	}
+	loc := intent.Location()
 	arNow := s.now.In(loc)
 	today := time.Date(arNow.Year(), arNow.Month(), arNow.Day(), 12, 0, 0, 0, loc)
 	twoDaysAgo := today.AddDate(0, 0, -2)
 
-	seed := func(link models.CatalogLink, product *models.Product, eventType models.EventType, session string, at time.Time) {
-		event := models.CatalogEvent{
-			WorkspaceID: s.workspace.ID, CatalogLinkID: link.ID,
-			EventType: eventType, SessionHash: session, OccurredAt: at,
-		}
-		if product != nil {
-			event.ProductID = &product.ID
-		}
-		event.Metadata.V = map[string]string{}
-		if err := model.Create(s.client.Context(), &event); err != nil {
-			t.Fatal(err)
-		}
-	}
-	seed(s.repLink, &s.products[0], models.EventAddToCart, "cart-rep", today)
-	seed(s.otherLink, &s.products[2], models.EventAddToCart, "cart-other", today)
-	seed(s.repLink, nil, models.EventLinkOpen, "two-days-ago", twoDaysAgo)
+	seedIntentEvent(t, s.linksSetup, s.repLink, &s.products[0], models.EventAddToCart, "cart-rep", today)
+	seedIntentEvent(t, s.linksSetup, s.otherLink, &s.products[2], models.EventAddToCart, "cart-other", today)
+	seedIntentEvent(t, s.linksSetup, s.repLink, nil, models.EventLinkOpen, "two-days-ago", twoDaysAgo)
 
 	admin := s.client.ActingAs(s.admin.User)
 	admin.Get(s.url).AssertOK().

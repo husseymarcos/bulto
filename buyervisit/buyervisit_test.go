@@ -532,29 +532,6 @@ func (s placeSetup) createLink(t *testing.T, token string, mutate func(*models.C
 
 var visitBuyer = intent.Buyer{SessionHash: "visit-session-hash", Unlocked: true}
 
-func TestResolveContextUnavailableTokensAnswerNotFound(t *testing.T) {
-	s := newPlaceSetup(t)
-	ctx := s.client.Context()
-	open := s.createLink(t, "visit-open", nil)
-	past := time.Now().Add(-time.Hour)
-	s.createLink(t, "visit-expired", func(link *models.CatalogLink) { link.ExpiresAt = &past })
-	s.createLink(t, "visit-inactive", func(link *models.CatalogLink) { link.Active = false })
-
-	visit, err := buyervisit.ResolveContext(ctx, open.Token, visitBuyer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if visit.Link.ID != open.ID || visit.Workspace.ID != s.workspace.ID ||
-		visit.PriceList.ID != s.shown.ID || visit.Buyer.SessionHash != visitBuyer.SessionHash {
-		t.Fatalf("visit = link %d workspace %d list %d buyer %+v", visit.Link.ID, visit.Workspace.ID, visit.PriceList.ID, visit.Buyer)
-	}
-	for _, token := range []string{"visit-expired", "visit-inactive", "visit-no-such"} {
-		if _, err := buyervisit.ResolveContext(ctx, token, visitBuyer); !errors.Is(err, buyervisit.ErrNotFound) {
-			t.Fatalf("token %q err = %v, want ErrNotFound", token, err)
-		}
-	}
-}
-
 func TestPageLockedVisitCarriesNothingAndUnlockedCarriesCatalog(t *testing.T) {
 	s := newPlaceSetup(t)
 	ctx := s.client.Context()

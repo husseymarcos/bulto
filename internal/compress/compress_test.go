@@ -94,6 +94,43 @@ func TestPooledWritersDoNotMixConcurrentBodies(t *testing.T) {
 	wg.Wait()
 }
 
+func TestAcceptsGzip(t *testing.T) {
+	tests := []struct {
+		header string
+		want   bool
+	}{
+		{"", false},
+		{"deflate, br", false},
+		{"gzip", true},
+		{"GZIP", true},
+		{"deflate, gzip, br", true},
+		{"gzip;q=1", true},
+		{"gzip;q=1.0", true},
+		{"gzip;q=1.000", true},
+		{"gzip;q=0.5", true},
+		{"gzip;q=0.8", true},
+		{"gzip;q=0.9", true},
+		{"gzip;q=0.001", true},
+		{"br, gzip; q=0.5, deflate; q=0.1", true},
+		{"gzip; foo=bar; q=0.5", true},
+		{"gzip; foo=bar", true},
+		{"gzip;Q=0.5", true},
+		{"gzip;q=0", false},
+		{"gzip;q=0.0", false},
+		{"gzip;q=0.00", false},
+		{"gzip;q=0.000", false},
+		{"br, gzip; q = 0.000", false},
+		{"gzip;Q=0", false},
+		{"gzip;q=invalid", false},
+		{"gzip;q=-0.5", false},
+	}
+	for _, tt := range tests {
+		if got := compress.AcceptsGzip(tt.header); got != tt.want {
+			t.Errorf("AcceptsGzip(%q) = %v, want %v", tt.header, got, tt.want)
+		}
+	}
+}
+
 func BenchmarkGzipSmallPage(b *testing.B) {
 	page := []byte(strings.Repeat(`<meta name="theme-color" content="#0a0a0a">`, 200))
 	b.ReportAllocs()

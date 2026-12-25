@@ -13,7 +13,7 @@ import {
 import { WhatsAppIcon } from '../../components/Catalog';
 import { formatDateTime } from '../../lib/dates';
 import { formatMoney } from '../../lib/money';
-import { Count, QuoteStatusText, Select, buttonClass } from '../../components/ui';
+import { Count, QuoteStatusText, Select, buttonClass, quoteStatuses } from '../../components/ui';
 
 type QuoteItem = {
     product_id: number;
@@ -46,12 +46,6 @@ type Quote = {
 };
 
 type StatusCounts = { all: number; new: number; contacted: number; closed: number };
-
-const statusLabels: Record<Quote['status'], string> = {
-    new: 'Nuevo',
-    contacted: 'Contactado',
-    closed: 'Cerrado',
-};
 
 const filters: { value: '' | Quote['status']; label: string; count: keyof StatusCounts }[] = [
     { value: '', label: 'Todos', count: 'all' },
@@ -157,7 +151,7 @@ function QuoteRow({ quote, url, showRep }: { quote: Quote; url: string; showRep:
                                 disabled={form.processing}
                                 onChange={(event) => changeStatus(event.target.value as Quote['status'])}
                             >
-                                {Object.entries(statusLabels).map(([value, label]) => (
+                                {Object.entries(quoteStatuses).map(([value, { label }]) => (
                                     <option key={value} value={value}>
                                         {label}
                                     </option>

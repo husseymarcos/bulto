@@ -246,6 +246,9 @@ func Summarize(ctx context.Context, review models.ImportReview) (Summary, error)
 
 func permille(from, to int64) int64 {
 	if from == 0 {
+		if to == 0 {
+			return 0
+		}
 		return 1000
 	}
 	return (to - from) * 1000 / from

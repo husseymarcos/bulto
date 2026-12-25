@@ -2,8 +2,11 @@ package spreadsheet
 
 import (
 	"archive/zip"
+	"bufio"
 	"bytes"
+	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/xuri/excelize/v2"
@@ -17,7 +20,7 @@ func parseXLSXViaExcelize(data []byte) ([]Row, []RowError, error) {
 	defer f.Close()
 	sheets := f.GetSheetList()
 	if len(sheets) == 0 {
-		return nil, nil, err
+		return nil, nil, errors.New("workbook has no sheets")
 	}
 	raw, err := f.GetRows(sheets[0])
 	if err != nil {
@@ -182,5 +185,140 @@ func TestParseXLSXStreamMatchesExcelize(t *testing.T) {
 	}
 	if _, _, err := Read("empty.xlsx", emptyBuf.Bytes()); err == nil || err.Error() != "El archivo está vacío." {
 		t.Fatalf("empty xlsx err = %v, want 'El archivo está vacío.'", err)
+	}
+}
+
+func buildRawXLSX(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, content := range files {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestXLSXSkipUntilBoundariesAndComments(t *testing.T) {
+	t.Run("closing delimiter split across ErrBufferFull boundary", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			body string
+			end  string
+		}{
+			{"comment split before >", strings.Repeat("x", xmlBufSize-2) + "--", "-->"},
+			{"comment split before ->", strings.Repeat("x", xmlBufSize-1) + "-", "-->"},
+			{"cdata split before >", strings.Repeat("x", xmlBufSize-2) + "]]", "]]>"},
+			{"pi split before >", strings.Repeat("x", xmlBufSize-1) + "?", "?>"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				stream := tc.body + tc.end[len(tc.end)-1:] + "AFTER"
+				if tc.name == "comment split before ->" {
+					stream = tc.body + "->" + "AFTER"
+				}
+				br := bufio.NewReaderSize(strings.NewReader(stream), xmlBufSize)
+				if err := skipUntil(br, nil, tc.end); err != nil {
+					t.Fatalf("skipUntil err = %v", err)
+				}
+				rest, err := br.ReadString('\n')
+				if err != nil && rest != "AFTER" {
+					t.Fatalf("rest = %q, err = %v, want AFTER", rest, err)
+				}
+				if rest != "AFTER" {
+					t.Fatalf("rest = %q, want AFTER", rest)
+				}
+			})
+		}
+	})
+
+	t.Run("comment opening <!--> does not false-match -->", func(t *testing.T) {
+		sheet := `<worksheet><sheetData>` +
+			`<!--> <row r="99"><c r="A99" t="inlineStr"><is><t>HIDDEN</t></is></c></row> -->` +
+			`<row r="1"><c r="A1" t="inlineStr"><is><t>sku</t></is></c><c r="B1" t="inlineStr"><is><t>nombre</t></is></c></row>` +
+			`<row r="2"><c r="A2" t="inlineStr"><is><t>SKU-1</t></is></c><c r="B2" t="inlineStr"><is><t>Taza</t></is></c></row>` +
+			`</sheetData></worksheet>`
+		data := buildRawXLSX(t, map[string]string{
+			"xl/workbook.xml":          `<workbook><sheets><sheet name="Lista" sheetId="1"/></sheets></workbook>`,
+			"xl/worksheets/sheet1.xml": sheet,
+		})
+		rows, errs, err := Read("comment.xlsx", data)
+		if err != nil || len(errs) != 0 || len(rows) != 1 || rows[0].SKU != "SKU-1" {
+			t.Fatalf("rows=%+v errs=%+v err=%v", rows, errs, err)
+		}
+	})
+}
+
+func TestXLSXXMLEntityAcrossChunkBoundary(t *testing.T) {
+	// Place "&amp;" so it straddles the 64 KiB bufio.Reader chunk boundary in
+	// both inline strings and shared strings.
+	prefix := strings.Repeat("a", xmlBufSize-3)
+	rawName := prefix + "&amp;fin"
+	wantName := prefix + "&fin"
+
+	t.Run("inlineStr", func(t *testing.T) {
+		sheet := `<worksheet><sheetData>` +
+			`<row r="1"><c r="A1" t="inlineStr"><is><t>sku</t></is></c><c r="B1" t="inlineStr"><is><t>nombre</t></is></c></row>` +
+			`<row r="2"><c r="A2" t="inlineStr"><is><t>S-1</t></is></c><c r="B2" t="inlineStr"><is><t>` + rawName + `</t></is></c></row>` +
+			`</sheetData></worksheet>`
+		data := buildRawXLSX(t, map[string]string{
+			"xl/workbook.xml":          `<workbook><sheets><sheet name="Lista" sheetId="1"/></sheets></workbook>`,
+			"xl/worksheets/sheet1.xml": sheet,
+		})
+		rows, errs, err := Read("inline.xlsx", data)
+		if err != nil || len(errs) != 0 || len(rows) != 1 {
+			t.Fatalf("rows=%d errs=%+v err=%v", len(rows), errs, err)
+		}
+		if rows[0].Name != wantName {
+			t.Fatalf("name tail = %q, want %q", rows[0].Name[len(rows[0].Name)-10:], wantName[len(wantName)-10:])
+		}
+	})
+
+	t.Run("sharedStrings", func(t *testing.T) {
+		sst := `<sst count="4" uniqueCount="4"><si><t>sku</t></si><si><t>nombre</t></si><si><t>S-1</t></si><si><t>` + rawName + `</t></si></sst>`
+		sheet := `<worksheet><sheetData>` +
+			`<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>` +
+			`<row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2" t="s"><v>3</v></c></row>` +
+			`</sheetData></worksheet>`
+		data := buildRawXLSX(t, map[string]string{
+			"xl/workbook.xml":          `<workbook><sheets><sheet name="Lista" sheetId="1"/></sheets></workbook>`,
+			"xl/sharedStrings.xml":     sst,
+			"xl/worksheets/sheet1.xml": sheet,
+		})
+		rows, errs, err := Read("shared.xlsx", data)
+		if err != nil || len(errs) != 0 || len(rows) != 1 {
+			t.Fatalf("rows=%d errs=%+v err=%v", len(rows), errs, err)
+		}
+		if rows[0].Name != wantName {
+			t.Fatalf("name tail = %q, want %q", rows[0].Name[len(rows[0].Name)-10:], wantName[len(wantName)-10:])
+		}
+	})
+}
+
+func TestXLSXSheetlessWorkbookReturnsError(t *testing.T) {
+	data := buildRawXLSX(t, map[string]string{
+		"[Content_Types].xml": `<?xml version="1.0" encoding="UTF-8"?>` +
+			`<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+			`<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>` +
+			`</Types>`,
+		"_rels/.rels": `<?xml version="1.0" encoding="UTF-8"?>` +
+			`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+			`<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>` +
+			`</Relationships>`,
+		"xl/workbook.xml": `<?xml version="1.0" encoding="UTF-8"?>` +
+			`<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheets/></workbook>`,
+	})
+	if _, _, err := Read("nosheets.xlsx", data); err == nil {
+		t.Fatal("Read(sheetless) = nil, want error")
+	}
+	if _, _, err := parseXLSXViaExcelize(data); err == nil {
+		t.Fatal("parseXLSXViaExcelize(sheetless) = nil, want error")
 	}
 }

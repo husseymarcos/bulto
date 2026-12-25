@@ -10,6 +10,7 @@ import (
 	"hash/crc32"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -163,13 +164,25 @@ func deflate(buf *bytes.Buffer, raw []byte, last bool) error {
 	return w.Flush()
 }
 
-// AcceptsGzip reads an Accept-Encoding header.
+// AcceptsGzip reads an Accept-Encoding header per RFC 9110.
 func AcceptsGzip(header string) bool {
 	for part := range strings.SplitSeq(header, ",") {
-		encoding := strings.TrimSpace(strings.Split(part, ";")[0])
-		if strings.EqualFold(encoding, "gzip") {
-			return !strings.Contains(strings.ToLower(part), "q=0")
+		coding, params, hasParams := strings.Cut(part, ";")
+		if !strings.EqualFold(strings.TrimSpace(coding), "gzip") {
+			continue
 		}
+		if !hasParams {
+			return true
+		}
+		for param := range strings.SplitSeq(params, ";") {
+			key, val, ok := strings.Cut(param, "=")
+			if !ok || !strings.EqualFold(strings.TrimSpace(key), "q") {
+				continue
+			}
+			q, err := strconv.ParseFloat(strings.TrimSpace(val), 64)
+			return err == nil && q > 0 && q <= 1
+		}
+		return true
 	}
 	return false
 }

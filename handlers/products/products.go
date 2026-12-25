@@ -138,7 +138,7 @@ func Edit(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	product.PackagingTiers, err = tiersFor(access, product).OrderBy("sort_order").OrderBy("id").Get(r)
+	product.PackagingTiers, err = admin.Scoped[models.PackagingTier](access).WhereEq("product_id", product.ID).OrderBy("sort_order").OrderBy("id").Get(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -266,8 +266,4 @@ func saveProduct(ctx context.Context, access admin.Access, product models.Produc
 		return models.Product{}, err
 	}
 	return saved, nil
-}
-
-func tiersFor(access admin.Access, product models.Product) *model.Builder[models.PackagingTier] {
-	return admin.Scoped[models.PackagingTier](access).WhereEq("product_id", product.ID)
 }

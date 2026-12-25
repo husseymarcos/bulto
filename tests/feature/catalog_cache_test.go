@@ -57,7 +57,7 @@ func TestPublicCatalogCachedResponseIsByteIdentical(t *testing.T) {
 	}
 	if err := model.Create(ctx, &models.ProductImage{
 		WorkspaceID: s.workspace.ID, ProductID: s.products[0].ID,
-		StoragePath: "products/p0/orig.jpg", ThumbPath: strPtr("products/p0/thumb.webp"),
+		StoragePath: "products/p0/orig.jpg", ThumbPath: new("products/p0/thumb.webp"),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -348,5 +348,3 @@ func writeTestPNGUpload(t *testing.T) testFileUpload {
 	}
 	return testFileUpload{path: p, ext: "png"}
 }
-
-func strPtr(s string) *string { return &s }

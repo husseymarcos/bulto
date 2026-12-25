@@ -49,7 +49,8 @@ func (p CachedPage) Products() compress.Chunk {
 	return compress.Chunk{Raw: p.ProductsJSON, Deflated: p.ProductsDeflated}
 }
 
-// pageCacheKey has linkID 0 for a price book page, which no link opens.
+// pageCacheKey has linkID 0 for full-catalog links and price book pages,
+// whose payload depends only on the workspace, price list, and catalog version.
 type pageCacheKey struct {
 	workspaceID    int64
 	linkID         int64
@@ -293,9 +294,13 @@ func (p cachedPayload) toCachedPage() CachedPage {
 }
 
 func cacheKeyFor(v Visit) pageCacheKey {
+	linkID := v.Link.ID
+	if v.Link.Scope == models.ScopeFull {
+		linkID = 0
+	}
 	return pageCacheKey{
 		workspaceID:    v.Workspace.ID,
-		linkID:         v.Link.ID,
+		linkID:         linkID,
 		catalogVersion: v.Workspace.CatalogVersion,
 		priceListID:    v.Link.PriceListID,
 		scope:          v.Link.Scope,

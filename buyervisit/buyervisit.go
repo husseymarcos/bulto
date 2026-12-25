@@ -72,6 +72,22 @@ func ResolveContext(ctx context.Context, token string, buyer intent.Buyer) (Visi
 	return New(resolved.Link, resolved.Workspace, resolved.PriceList, buyer), nil
 }
 
+// ResolveLink loads a lightweight visit for a route token using only the
+// catalog_links row (no workspace or price list join), for callers like
+// the buyer-intent beacon that never read Workspace or PriceList. An
+// unavailable token answers ErrNotFound.
+func ResolveLink(r *web.Request, token string) (Visit, error) {
+	link, ok, err := sharelinks.ResolveAvailableLink(r, token)
+	if err != nil {
+		return Visit{}, err
+	}
+	if !ok {
+		return Visit{}, ErrNotFound
+	}
+	return New(link, models.Workspace{}, models.PriceList{},
+		intent.BuyerFromRequest(r, link)), nil
+}
+
 // Locked reports whether this buyer still has to prove the link's PIN
 // before seeing products and prices.
 func (v Visit) Locked() bool {

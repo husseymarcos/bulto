@@ -747,7 +747,7 @@ func (m Metrics) Analytics(ctx context.Context, rng Range) (AnalyticsReport, err
 	series, seriesIndex := dailySkeleton(rng)
 
 	var wg sync.WaitGroup
-	var members []models.WorkspaceMember
+	var memberNames map[int64]string
 	var membersErr error
 	var tallied counts
 	var opensByLink map[int64]int64
@@ -770,7 +770,7 @@ func (m Metrics) Analytics(ctx context.Context, rng Range) (AnalyticsReport, err
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			members, membersErr = m.members(ctx)
+			memberNames, membersErr = m.members(ctx)
 		}()
 	}
 	go func() {
@@ -837,16 +837,8 @@ func (m Metrics) Analytics(ctx context.Context, rng Range) (AnalyticsReport, err
 		}
 	}
 
-	memberNames := map[int64]string{}
-	if admin {
-		for _, member := range members {
-			name := ""
-			if member.User != nil {
-				name = member.User.Name
-			}
-			memberNames[member.ID] = name
-		}
-	} else {
+	if !admin {
+		memberNames = map[int64]string{}
 		if m.member.User != nil {
 			memberNames[m.member.ID] = m.member.User.Name
 		}
@@ -899,9 +891,28 @@ func (m Metrics) Analytics(ctx context.Context, rng Range) (AnalyticsReport, err
 	return report, nil
 }
 
-func (m Metrics) members(ctx context.Context) ([]models.WorkspaceMember, error) {
-	return model.Query[models.WorkspaceMember]().
-		WhereEq("workspace_id", m.member.WorkspaceID).With("user").Get(ctx)
+func (m Metrics) members(ctx context.Context) (map[int64]string, error) {
+	type memberNameRow struct {
+		ID   int64   `db:"id"`
+		Name *string `db:"name"`
+	}
+	rows, err := db.Table("workspace_members").
+		LeftJoin("users", "users.id", "=", "workspace_members.user_id").
+		Select("workspace_members.id", "users.name").
+		WhereEq("workspace_members.workspace_id", m.member.WorkspaceID).
+		Get[memberNameRow](ctx)
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[int64]string, len(rows))
+	for _, row := range rows {
+		name := ""
+		if row.Name != nil {
+			name = *row.Name
+		}
+		names[row.ID] = name
+	}
+	return names, nil
 }
 
 func repActivity(opensByRep, quotesByRep map[int64]int64, memberNames map[int64]string) []RepStat {

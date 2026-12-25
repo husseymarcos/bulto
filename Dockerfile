@@ -42,7 +42,6 @@ RUN CC=""; \
     go build -trimpath \
         github.com/mattn/go-sqlite3 \
         github.com/gen2brain/webp \
-        github.com/xuri/excelize/v2 \
         go.laravel.com \
         go.laravel.com/web \
         go.laravel.com/console \

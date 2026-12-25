@@ -11,6 +11,7 @@ import (
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
+	"math"
 
 	"github.com/gen2brain/webp"
 )
@@ -47,6 +48,9 @@ func Read(data []byte, limits Limits) (image.Image, error) {
 	orientation := 1
 	if IsWebP(data) {
 		img, err = webp.Decode(bytes.NewReader(data), webp.Options{AutoRotate: true})
+		if planes, ok := img.(*image.NYCbCrA); ok && err == nil {
+			toFullRange(planes)
+		}
 	} else {
 		img, _, err = image.Decode(bytes.NewReader(data))
 		orientation = jpegOrientation(data)
@@ -64,6 +68,27 @@ func Read(data []byte, limits Limits) (image.Image, error) {
 		width = max(1, w*fitted/h)
 	}
 	return turn(resizeToWidth(img, width), orientation), nil
+}
+
+// toFullRange stretches the planes of a decoded WebP, which keeps brightness
+// in 16-235 and color in 16-240, to the 0-255 that Go's image types mean by
+// the same numbers. Without it every WebP comes out washed: whites turn gray
+// and blacks turn dark gray.
+func toFullRange(img *image.NYCbCrA) {
+	var luma, chroma [256]uint8
+	for i := range 256 {
+		luma[i] = uint8(min(255, max(0, math.Round(float64(i-16)*255/219))))
+		chroma[i] = uint8(min(255, max(0, math.Round(float64(i-128)*255/224)+128)))
+	}
+	for i, v := range img.Y {
+		img.Y[i] = luma[v]
+	}
+	for i, v := range img.Cb {
+		img.Cb[i] = chroma[v]
+	}
+	for i, v := range img.Cr {
+		img.Cr[i] = chroma[v]
+	}
 }
 
 // fittingWidth is the width at which a w by h image fits the limits.

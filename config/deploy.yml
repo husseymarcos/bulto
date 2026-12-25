@@ -70,7 +70,9 @@ env:
         SERVER_HOST: 0.0.0.0
         SERVER_PORT: '8000'
         SERVER_SHUTDOWN_TIMEOUT: '25'
-        DATABASE_URL: sqlite:/app/storage/database.sqlite?_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-64000)&_pragma=mmap_size(268435456)
+        # One write connection: writes queue in Go instead of racing for
+        # SQLite's single write lock. DB_READ_HOSTS keeps its own pool.
+        DATABASE_URL: sqlite:/app/storage/database.sqlite?_max_conns=1&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-64000)&_pragma=mmap_size(268435456)
         DB_READ_HOSTS: sqlite:///app/storage/database.sqlite?_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-64000)&_pragma=mmap_size(268435456)&_pragma=query_only(1)
         DB_STICKY: 'false'
         SESSION_DRIVER: cookie

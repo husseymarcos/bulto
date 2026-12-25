@@ -190,3 +190,56 @@ func TestDriverFailureClassification(t *testing.T) {
 		}
 	}
 }
+
+func TestDriverMaxConnsCapsOnlyItsOwnPool(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "app.sqlite")
+	for url, want := range map[string]int{
+		"sqlite:" + file + "?_max_conns=1&_pragma=synchronous(NORMAL)": 1,
+		"sqlite:" + file + "?_pragma=query_only(1)":                    8,
+	} {
+		pool, _, err := sqlite.Driver.Open(db.Config{URL: url, MaxConnections: 8})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := pool.Stats().MaxOpenConnections; got != want {
+			t.Errorf("%s: max open connections = %d, want %d", url, got, want)
+		}
+		pool.Close()
+	}
+	for _, value := range []string{"0", "-1", "one"} {
+		if _, _, err := sqlite.Driver.Open(db.Config{URL: "sqlite:" + file + "?_max_conns=" + value}); err == nil {
+			t.Errorf("_max_conns=%s opened, want an error", value)
+		}
+	}
+}
+
+// Every write waits its turn, though they hold the lock for longer in total
+// than any of them would keep retrying.
+func TestDriverSingleWriterQueuesWrites(t *testing.T) {
+	url := "sqlite:" + filepath.Join(t.TempDir(), "app.sqlite") + "?_max_conns=1&_pragma=busy_timeout(1)"
+	conn, err := db.Open(db.Config{URL: url}, sqlite.Driver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	ctx := conn.Context(context.Background())
+	if _, err := conn.Exec(ctx, "CREATE TABLE events (id INTEGER PRIMARY KEY)"); err != nil {
+		t.Fatal(err)
+	}
+	const writers = 20
+	errs := make(chan error, writers)
+	for range writers {
+		go func() {
+			errs <- db.Transaction(ctx, func(tx context.Context) error {
+				_, err := db.Exec(tx, "INSERT INTO events DEFAULT VALUES")
+				time.Sleep(5 * time.Millisecond)
+				return err
+			})
+		}()
+	}
+	for range writers {
+		if err := <-errs; err != nil {
+			t.Errorf("write failed instead of waiting: %v", err)
+		}
+	}
+}

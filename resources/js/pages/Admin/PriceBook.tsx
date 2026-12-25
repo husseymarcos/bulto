@@ -113,6 +113,7 @@ export default function PriceBook({
                                             src={product.thumb_url}
                                             surface="inset"
                                             className="size-12 shrink-0 rounded-lg"
+                                            sizes="3rem"
                                         />
                                         <div className="min-w-0">
                                             <strong>{product.name}</strong>

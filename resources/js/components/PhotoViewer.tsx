@@ -14,7 +14,7 @@ export function ZoomablePhoto({ src, name, className }: { src: string | null; na
                 onClick={() => viewer.current?.showModal()}
                 className={`relative shrink-0 cursor-zoom-in rounded-xl ${focus}`}
             >
-                <ProductImage src={src} className={className} />
+                <ProductImage src={src} className={className} sizes="7rem" />
                 <span className="absolute right-1.5 bottom-1.5 grid size-6 place-items-center rounded-md bg-neutral-950/80 text-white">
                     <Maximize2 className="size-3.5" aria-hidden />
                 </span>

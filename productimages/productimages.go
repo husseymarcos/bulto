@@ -1,5 +1,5 @@
 // Package productimages owns the whole product photo lifecycle: storing
-// an upload and recording it on a product, generating its WebP thumbnail
+// an upload and recording it on a product, generating its WebP thumbnails
 // (see OptimizeProductImage), removing rows and files, and resolving the
 // public URLs buyers and editors see. Everything is scoped to one
 // workspace.
@@ -27,7 +27,6 @@ import (
 	"io"
 	"os"
 	"path"
-	"strconv"
 
 	"go.laravel.com/db"
 	"go.laravel.com/model"
@@ -64,10 +63,49 @@ func (s Service) scoped() *model.Builder[models.ProductImage] {
 	return model.Query[models.ProductImage]().WhereEq("workspace_id", s.workspaceID)
 }
 
-// ThumbPath is where the optimize job stores the 800px WebP variant
-// of image, next to its original.
+// ThumbPath is where the optimize job stores the largest WebP thumbnail
+// of image, next to its original. A thumb_path ending this way has its
+// smaller siblings too.
 func ThumbPath(image models.ProductImage) string {
-	return path.Dir(image.StoragePath) + "/" + strconv.FormatInt(image.ID, 10) + "-thumb.webp"
+	return thumbPath(image, thumbWidth)
+}
+
+func thumbPath(image models.ProductImage, width int) string {
+	return fmt.Sprintf("%s/%d-w%d.webp", path.Dir(image.StoragePath), image.ID, width)
+}
+
+// thumbPaths is every thumbnail image may have, including the single
+// "-thumb.webp" that photos got before there were several widths.
+func thumbPaths(image models.ProductImage) []string {
+	paths := []string{
+		ThumbPath(image),
+		fmt.Sprintf("%s/%d%s", path.Dir(image.StoragePath), image.ID, singleThumbSuffix),
+	}
+	for _, width := range smallWidths {
+		paths = append(paths, thumbPath(image, width))
+	}
+	return paths
+}
+
+const singleThumbSuffix = "-thumb.webp"
+
+// ResizeOld queues the optimize job for every photo, in any workspace, that
+// still has only the single thumbnail, and returns how many. A photo stops
+// matching once its job runs, so calling it again is safe.
+func ResizeOld(ctx context.Context) (int, error) {
+	rows, err := model.Query[models.ProductImage]().
+		WhereLike("thumb_path", "%"+singleThumbSuffix, false).OrderBy("id").Get(ctx)
+	if err != nil {
+		return 0, err
+	}
+	for queued, row := range rows {
+		if _, err := queue.Dispatch(ctx, OptimizeProductImage{
+			WorkspaceID: row.WorkspaceID, ProductImageID: row.ID,
+		}); err != nil {
+			return queued, fmt.Errorf("dispatch optimize product image %d: %w", row.ID, err)
+		}
+	}
+	return len(rows), nil
 }
 
 // Attach records one uploaded photo on a product, after its current
@@ -241,7 +279,9 @@ func (s Service) deleteFiles(ctx context.Context, images []models.ProductImage) 
 			continue
 		}
 		remove(image.StoragePath)
-		remove(ThumbPath(image))
+		for _, p := range thumbPaths(image) {
+			remove(p)
+		}
 	}
 }
 

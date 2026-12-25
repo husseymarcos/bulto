@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image"
 	"image/color"
+	"image/jpeg"
 	"os"
 	"testing"
 
@@ -120,7 +121,7 @@ func TestOptimizeImageWebPPassthrough(t *testing.T) {
 			t.Fatal(err)
 		}
 		orig := buf.Bytes()
-		got, err := optimizeImage(orig)
+		got, err := optimizeImage(orig, thumbWidth)
 		if err != nil {
 			t.Fatalf("optimizeImage: %v", err)
 		}
@@ -135,7 +136,7 @@ func TestOptimizeImageWebPPassthrough(t *testing.T) {
 			t.Fatal(err)
 		}
 		orig := buf.Bytes()
-		got, err := optimizeImage(orig)
+		got, err := optimizeImage(orig, thumbWidth)
 		if err != nil {
 			t.Fatalf("optimizeImage: %v", err)
 		}
@@ -149,7 +150,7 @@ func TestOptimizeImageWebPPassthrough(t *testing.T) {
 		if err := webp.Encode(&buf, patternedRGBA(1000, 600), webp.Options{Quality: webpQuality}); err != nil {
 			t.Fatal(err)
 		}
-		got, err := optimizeImage(buf.Bytes())
+		got, err := optimizeImage(buf.Bytes(), thumbWidth)
 		if err != nil {
 			t.Fatalf("optimizeImage: %v", err)
 		}
@@ -171,7 +172,7 @@ func TestOptimizeImageWebPPassthrough(t *testing.T) {
 		if canPassthroughWebP(truncated, thumbWidth) {
 			t.Fatalf("canPassthroughWebP returned true for truncated WebP")
 		}
-		if _, err := optimizeImage(truncated); err == nil {
+		if _, err := optimizeImage(truncated, thumbWidth); err == nil {
 			t.Fatalf("optimizeImage succeeded on truncated WebP, want error")
 		}
 	})
@@ -194,7 +195,7 @@ func TestOptimizeImageWebPPassthrough(t *testing.T) {
 	})
 }
 
-func TestEncodeVariantYCbCr420ZeroCopy(t *testing.T) {
+func TestEncodeVariantYCbCr420(t *testing.T) {
 	cases := []struct {
 		name string
 		w, h int
@@ -203,7 +204,7 @@ func TestEncodeVariantYCbCr420ZeroCopy(t *testing.T) {
 		{"even", 120, 90, 0},
 		{"odd", 121, 91, 0},
 		{"padded strides", 101, 67, 5},
-		{"tall beyond cache", 80, 900, 0},
+		{"tall", 80, 900, 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -222,12 +223,9 @@ func TestEncodeVariantYCbCr420ZeroCopy(t *testing.T) {
 		})
 	}
 
-	t.Run("non-origin subimage falls back safely", func(t *testing.T) {
+	t.Run("non-origin subimage", func(t *testing.T) {
 		full := patternedYCbCr(100, 80, image.YCbCrSubsampleRatio420, 0)
 		sub := full.SubImage(image.Rect(10, 10, 90, 70)).(*image.YCbCr)
-		if wrapYCbCr420ForWebP(sub) != nil {
-			t.Fatalf("wrapYCbCr420ForWebP should reject non-origin subimage")
-		}
 		got, err := encodeVariant(sub)
 		if err != nil {
 			t.Fatalf("encodeVariant(sub): %v", err)
@@ -240,4 +238,63 @@ func TestEncodeVariantYCbCr420ZeroCopy(t *testing.T) {
 			t.Fatalf("decoded bounds = %v, want 80x60", decoded.Bounds())
 		}
 	})
+}
+
+// Every size of a photo keeps its colors, whichever format it came in and
+// whether or not it had to shrink.
+func TestThumbnailsKeepColors(t *testing.T) {
+	for _, want := range []color.RGBA{
+		{R: 250, G: 250, B: 250, A: 255}, {R: 192, G: 192, B: 192, A: 255},
+		{R: 10, G: 10, B: 10, A: 255}, {R: 200, G: 60, B: 40, A: 255},
+	} {
+		for _, wide := range []int{600, 1600} {
+			src := solidImage(wide, 64, want)
+			var asJPEG, asWebP bytes.Buffer
+			if err := jpeg.Encode(&asJPEG, src, nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := webp.Encode(&asWebP, src, webp.Options{Quality: webpQuality}); err != nil {
+				t.Fatal(err)
+			}
+			for format, original := range map[string][]byte{"jpeg": asJPEG.Bytes(), "webp": asWebP.Bytes()} {
+				largest, err := optimizeImage(original, thumbWidth)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, width := range append([]int{thumbWidth}, smallWidths...) {
+					thumb, err := optimizeImage(largest, width)
+					if err != nil {
+						t.Fatal(err)
+					}
+					// Not imaging.Read: the test must not share its conversion.
+					if got := webPColor(t, thumb); !near(got, want, 4) {
+						t.Errorf("%s of %dpx at %d = %v, want about %v", format, wide, width, got, want)
+					}
+				}
+			}
+		}
+	}
+}
+
+// webPColor is the color a browser shows in the middle of a WebP.
+func webPColor(t *testing.T, data []byte) color.RGBA {
+	t.Helper()
+	img, err := webp.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	planes := img.(*image.NYCbCrA)
+	x, y := planes.Rect.Dx()/2, planes.Rect.Dy()/2
+	luma := 1.164 * (float64(planes.Y[planes.YOffset(x, y)]) - 16)
+	cb := float64(planes.Cb[planes.COffset(x, y)]) - 128
+	cr := float64(planes.Cr[planes.COffset(x, y)]) - 128
+	channel := func(v float64) uint8 { return uint8(min(255, max(0, v))) }
+	return color.RGBA{
+		R: channel(luma + 1.596*cr), G: channel(luma - 0.392*cb - 0.813*cr), B: channel(luma + 2.017*cb), A: 255,
+	}
+}
+
+func near(a, b color.RGBA, by int) bool {
+	apart := func(x, y uint8) bool { return max(x, y)-min(x, y) > uint8(by) }
+	return !apart(a.R, b.R) && !apart(a.G, b.G) && !apart(a.B, b.B)
 }

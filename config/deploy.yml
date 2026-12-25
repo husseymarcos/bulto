@@ -18,10 +18,6 @@ servers:
         # of 3 made imports wait far longer than they take to run.
         cmd: '/app/app queue:work --sleep 1'
         stop_timeout: 30
-    schedule:
-        hosts:
-            - bulbasaur
-        cmd: '/app/app schedule:work'
 
 proxy:
     ssl: true
@@ -51,8 +47,7 @@ builder:
         type: <%= ENV["GITHUB_ACTIONS"] && "gha" || "registry" %>
         options: <%= ENV["GITHUB_ACTIONS"] && "mode=max" || "mode=max,compression=zstd" %>
 
-# Worker and scheduler start together, once the web container is healthy (and
-# so has migrated).
+# Worker starts once the web container is healthy (and so has migrated).
 boot:
     parallel_roles: true
 

@@ -1,12 +1,14 @@
 name: CI cache
 
 # A pull request can read only its own caches and main's, and ci.yml never runs
-# on a merge. Without this, main has no cache for the current lockfiles, and
-# every pull request compiles SQLite and downloads its packages from scratch.
+# on a merge. Warming the rolling Go build + test cache on main keeps compiled
+# app/* packages and test results fresh for every PR, instead of freezing the
+# cache whenever go.mod last changed.
 on:
     push:
         branches: [main]
         paths:
+            - '**.go'
             - go.mod
             - go.sum
             - package-lock.json
@@ -14,6 +16,10 @@ on:
             - .github/workflows/ci-cache.yml
     # GitHub drops caches unused for 7 days: Actions > CI cache > Run workflow.
     workflow_dispatch:
+
+concurrency:
+    group: ci-cache-${{ github.ref }}
+    cancel-in-progress: true
 
 permissions:
     contents: read

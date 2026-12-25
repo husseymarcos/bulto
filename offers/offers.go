@@ -387,18 +387,20 @@ func (o Offer) pickedTierRows(ctx context.Context, products []productRow) ([]tie
 // Offers reports whether buyers of this link can see the product: an
 // active product of the workspace, picked for curated links.
 func (o Offer) Offers(ctx context.Context, productID int64) (bool, error) {
-	found, err := model.Query[models.Product]().
+	if o.link.Scope != models.ScopeFull {
+		return db.Table("catalog_link_products").
+			Join("products", "products.id", "=", "catalog_link_products.product_id").
+			WhereEq("catalog_link_products.workspace_id", o.link.WorkspaceID).
+			WhereEq("catalog_link_products.catalog_link_id", o.link.ID).
+			WhereEq("catalog_link_products.product_id", productID).
+			WhereEq("products.workspace_id", o.link.WorkspaceID).
+			WhereEq("products.active", true).
+			Exists(ctx)
+	}
+	return model.Query[models.Product]().
 		WhereEq("workspace_id", o.link.WorkspaceID).
 		WhereEq("id", productID).
 		WhereEq("active", true).
-		Exists(ctx)
-	if err != nil || !found || o.link.Scope == models.ScopeFull {
-		return found, err
-	}
-	return model.Query[models.CatalogLinkProduct]().
-		WhereEq("workspace_id", o.link.WorkspaceID).
-		WhereEq("catalog_link_id", o.link.ID).
-		WhereEq("product_id", productID).
 		Exists(ctx)
 }
 

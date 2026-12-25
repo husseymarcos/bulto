@@ -44,6 +44,7 @@ type Total struct {
 // currency. Buyers repeat themselves, so there are far fewer than quotes.
 type quoteGroup struct {
 	CatalogLinkID int64           `db:"catalog_link_id"`
+	ClientLabel   *string         `db:"client_label"`
 	BuyerName     string          `db:"buyer_name"`
 	BuyerPhone    string          `db:"buyer_phone"`
 	Currency      models.Currency `db:"currency"`
@@ -53,32 +54,35 @@ type quoteGroup struct {
 	LastOrderAt   time.Time       `db:"last_order_at"`
 }
 
-type linkRow struct {
-	ID          int64   `db:"id"`
-	ClientLabel *string `db:"client_label"`
-}
-
 // List returns every client of a workspace, the most recent order first.
 func List(ctx context.Context, workspaceID int64) ([]Client, error) {
-	links, err := db.Table("catalog_links").Select("id", "client_label").
-		WhereEq("workspace_id", workspaceID).WhereNotNull("client_label").Get[linkRow](ctx)
-	if err != nil {
-		return nil, err
-	}
-	labels := make(map[int64]*string, len(links))
-	for _, link := range links {
-		labels[link.ID] = link.ClientLabel
-	}
 	groups, err := db.Table("quote_requests").
-		Select("catalog_link_id", "buyer_name", "buyer_phone", "currency").
+		LeftJoinOn("catalog_links", func(q *db.Query) *db.Query {
+			return q.WhereColumn("catalog_links.id", "=", "quote_requests.catalog_link_id").
+				WhereColumn("catalog_links.workspace_id", "=", "quote_requests.workspace_id")
+		}).
+		Select(
+			"quote_requests.catalog_link_id",
+			"catalog_links.client_label",
+			"quote_requests.buyer_name",
+			"quote_requests.buyer_phone",
+			"quote_requests.currency",
+		).
 		SelectRaw("count(*) as orders").
 		// Unpriced as [models.QuotePriced] defines it.
-		SelectRaw("sum(case when total_cents = 0 then 1 else 0 end) as unpriced").
-		SelectRaw("sum(total_cents) as total_cents").
-		SelectRaw("max(created_at) as last_order_at").
-		WhereEq("workspace_id", workspaceID).
-		GroupBy("catalog_link_id", "buyer_name", "buyer_phone", "currency").
-		OrderByRaw("max(created_at) desc, max(id) desc").Get[quoteGroup](ctx)
+		SelectRaw("sum(case when quote_requests.total_cents = 0 then 1 else 0 end) as unpriced").
+		SelectRaw("sum(quote_requests.total_cents) as total_cents").
+		SelectRaw("max(quote_requests.created_at) as last_order_at").
+		WhereEq("quote_requests.workspace_id", workspaceID).
+		GroupBy(
+			"quote_requests.catalog_link_id",
+			"catalog_links.client_label",
+			"quote_requests.buyer_name",
+			"quote_requests.buyer_phone",
+			"quote_requests.currency",
+		).
+		OrderByRaw("max(quote_requests.created_at) desc, max(quote_requests.id) desc").
+		Get[quoteGroup](ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +91,7 @@ func List(ctx context.Context, workspaceID int64) ([]Client, error) {
 	out := []Client{}
 	index := map[string]int{}
 	for _, group := range groups {
-		name := models.BuyerName(group.BuyerName, labels[group.CatalogLinkID])
+		name := models.BuyerName(group.BuyerName, group.ClientLabel)
 		key := identity(group.BuyerPhone, name)
 		if key == "" {
 			continue

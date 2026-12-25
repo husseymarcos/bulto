@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Run one heavy command (a Go or Vite build, a whole-app test run) without
+# running the machine out of memory: scripts/heavy go build -o ~/.cache/x/bulto .
+#
+# It waits for a slot in the machine-wide gate, or for a lock where that gate is
+# not installed, and keeps linker scratch files on disk instead of in /tmp.
+set -euo pipefail
+
+[ $# -gt 0 ] || { sed -n '2,6s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+cache=${XDG_CACHE_HOME:-$HOME/.cache}
+gate=$cache/bulto-heavy
+
+# The CGo linker ignores GOTMPDIR and writes to TMPDIR.
+case ${TMPDIR:-/tmp} in
+    /tmp | /tmp/*) export TMPDIR=$cache/bulto-tmp ;;
+esac
+mkdir -p "$TMPDIR"
+
+if [ -n "$(find "/proc/$$/fd" -lname "$gate.*" 2>/dev/null)" ]; then
+    exec "$@" # the caller already runs under the gate and holds a slot
+elif [ -x "$gate" ]; then
+    exec "$gate" "$@"
+elif command -v flock >/dev/null; then
+    exec flock "$cache/bulto-build.lock" "$@"
+else
+    exec "$@"
+fi

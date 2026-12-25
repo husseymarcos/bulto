@@ -5,7 +5,7 @@ import { AdminShell, EmptyState, adminUrl, type Workspace } from '../../componen
 import { ProductImage, stockLabels, type StockStatus } from '../../components/Catalog';
 import { Button, SearchInput, Select, StatusText } from '../../components/ui';
 import { formatMoney } from '../../lib/money';
-import { search, searchText, searchWords } from '../../lib/search';
+import { indexSearch, searchIndexed, searchText, searchWords } from '../../lib/search';
 import { packCents } from '../Catalog/cart';
 
 type PriceList = { id: number; name: string; currency: string; show_prices: boolean };
@@ -63,9 +63,10 @@ export default function PriceBook({
     const [query, setQuery] = useState('');
     const [limit, setLimit] = useState(pageSize);
     const deferredQuery = useDeferredValue(query);
+    const indexedProducts = useMemo(() => indexSearch(products, (product) => searchText(product)), [products]);
     const matches = useMemo(
-        () => search(products, searchWords(deferredQuery), (product) => searchText(product)),
-        [products, deferredQuery],
+        () => searchIndexed(products, indexedProducts, searchWords(deferredQuery)),
+        [products, indexedProducts, deferredQuery],
     );
 
     return (

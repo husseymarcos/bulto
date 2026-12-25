@@ -395,44 +395,173 @@ type Resolved struct {
 	PriceList models.PriceList
 }
 
-// ResolveAvailable loads the link for a public token and reports whether
-// buyers may open it right now: the link exists, is active and unexpired
-// at the moment the check runs (sampled after the loads, so a lookup that
-// spans the expiry cannot slip through), and its workspace and price
-// list are still there. Tokens are globally unique, so resolution is not
-// workspace-scoped. An unavailable token answers (Resolved{}, false,
-// nil); callers turn that into a 404.
+type resolvedRow struct {
+	LinkID                int64            `db:"link_id"`
+	LinkWorkspaceID       int64            `db:"link_workspace_id"`
+	LinkCreatedByMemberID int64            `db:"link_created_by_member_id"`
+	LinkPriceListID       int64            `db:"link_price_list_id"`
+	LinkToken             string           `db:"link_token"`
+	LinkTitle             string           `db:"link_title"`
+	LinkClientLabel       *string          `db:"link_client_label"`
+	LinkPinHash           *string          `db:"link_pin_hash"`
+	LinkScope             models.LinkScope `db:"link_scope"`
+	LinkExpiresAt         *time.Time       `db:"link_expires_at"`
+	LinkActive            bool             `db:"link_active"`
+	LinkCreatedAt         time.Time        `db:"link_created_at"`
+	LinkUpdatedAt         time.Time        `db:"link_updated_at"`
+
+	WSID                    int64           `db:"ws_id"`
+	WSName                  string          `db:"ws_name"`
+	WSSlug                  string          `db:"ws_slug"`
+	WSDefaultCurrency       models.Currency `db:"ws_default_currency"`
+	WSWhatsappDefault       *string         `db:"ws_whatsapp_default"`
+	WSLogoPath              *string         `db:"ws_logo_path"`
+	WSLogoWidth             *int64          `db:"ws_logo_width"`
+	WSLogoHeight            *int64          `db:"ws_logo_height"`
+	WSBrandColor            *string         `db:"ws_brand_color"`
+	WSOnboardedAt           *time.Time      `db:"ws_onboarded_at"`
+	WSCatalogVersion        int64           `db:"ws_catalog_version"`
+	WSReferredByWorkspaceID *int64          `db:"ws_referred_by_workspace_id"`
+	WSSignupSource          *string         `db:"ws_signup_source"`
+	WSSignupPlacement       *string         `db:"ws_signup_placement"`
+	WSCreatedAt             time.Time       `db:"ws_created_at"`
+	WSUpdatedAt             time.Time       `db:"ws_updated_at"`
+
+	PLID          int64           `db:"pl_id"`
+	PLWorkspaceID int64           `db:"pl_workspace_id"`
+	PLName        string          `db:"pl_name"`
+	PLCurrency    models.Currency `db:"pl_currency"`
+	PLShowPrices  bool            `db:"pl_show_prices"`
+	PLIsDefault   bool            `db:"pl_is_default"`
+	PLCreatedAt   time.Time       `db:"pl_created_at"`
+	PLUpdatedAt   time.Time       `db:"pl_updated_at"`
+}
+
+const resolveAvailableSQL = `select
+	catalog_links.id as link_id,
+	catalog_links.workspace_id as link_workspace_id,
+	catalog_links.created_by_member_id as link_created_by_member_id,
+	catalog_links.price_list_id as link_price_list_id,
+	catalog_links.token as link_token,
+	catalog_links.title as link_title,
+	catalog_links.client_label as link_client_label,
+	catalog_links.pin_hash as link_pin_hash,
+	catalog_links.scope as link_scope,
+	catalog_links.expires_at as link_expires_at,
+	catalog_links.active as link_active,
+	catalog_links.created_at as link_created_at,
+	catalog_links.updated_at as link_updated_at,
+	workspaces.id as ws_id,
+	workspaces.name as ws_name,
+	workspaces.slug as ws_slug,
+	workspaces.default_currency as ws_default_currency,
+	workspaces.whatsapp_default as ws_whatsapp_default,
+	workspaces.logo_path as ws_logo_path,
+	workspaces.logo_width as ws_logo_width,
+	workspaces.logo_height as ws_logo_height,
+	workspaces.brand_color as ws_brand_color,
+	workspaces.onboarded_at as ws_onboarded_at,
+	workspaces.catalog_version as ws_catalog_version,
+	workspaces.referred_by_workspace_id as ws_referred_by_workspace_id,
+	workspaces.signup_source as ws_signup_source,
+	workspaces.signup_placement as ws_signup_placement,
+	workspaces.created_at as ws_created_at,
+	workspaces.updated_at as ws_updated_at,
+	price_lists.id as pl_id,
+	price_lists.workspace_id as pl_workspace_id,
+	price_lists.name as pl_name,
+	price_lists.currency as pl_currency,
+	price_lists.show_prices as pl_show_prices,
+	price_lists.is_default as pl_is_default,
+	price_lists.created_at as pl_created_at,
+	price_lists.updated_at as pl_updated_at
+from catalog_links
+inner join workspaces on workspaces.id = catalog_links.workspace_id
+inner join price_lists on price_lists.id = catalog_links.price_list_id
+where catalog_links.token = ?
+limit 1`
+
+// ResolveAvailable loads the link, workspace, and price list for a public
+// token in one INNER JOIN query and reports whether buyers may open it
+// right now: the link exists, is active and unexpired at the moment the
+// check runs, and its workspace and price list are still there. Tokens
+// are globally unique, so resolution is not workspace-scoped. An
+// unavailable token answers (Resolved{}, false, nil); callers turn that
+// into a 404.
 func ResolveAvailable(ctx context.Context, token string) (Resolved, bool, error) {
-	link, err := model.Query[models.CatalogLink]().WhereEq("token", token).First(ctx)
+	row, err := db.SelectOne[resolvedRow](ctx, resolveAvailableSQL, token)
 	if db.IsNotFound(err) {
 		return Resolved{}, false, nil
 	}
 	if err != nil {
 		return Resolved{}, false, err
 	}
-	// An inactive or already-expired link stays unavailable, so bail out
-	// before paying for its workspace and price list loads.
+	link := models.CatalogLink{
+		ID:                row.LinkID,
+		WorkspaceID:       row.LinkWorkspaceID,
+		CreatedByMemberID: row.LinkCreatedByMemberID,
+		PriceListID:       row.LinkPriceListID,
+		Token:             row.LinkToken,
+		Title:             row.LinkTitle,
+		ClientLabel:       row.LinkClientLabel,
+		PinHash:           row.LinkPinHash,
+		Scope:             row.LinkScope,
+		ExpiresAt:         row.LinkExpiresAt,
+		Active:            row.LinkActive,
+		CreatedAt:         row.LinkCreatedAt,
+		UpdatedAt:         row.LinkUpdatedAt,
+	}
 	if !link.AvailableAt(time.Now()) {
 		return Resolved{}, false, nil
 	}
-	workspace, err := model.Find[models.Workspace](ctx, link.WorkspaceID)
-	if db.IsNotFound(err) {
-		return Resolved{}, false, nil
+	workspace := models.Workspace{
+		ID:                    row.WSID,
+		Name:                  row.WSName,
+		Slug:                  row.WSSlug,
+		DefaultCurrency:       row.WSDefaultCurrency,
+		WhatsappDefault:       row.WSWhatsappDefault,
+		LogoPath:              row.WSLogoPath,
+		LogoWidth:             row.WSLogoWidth,
+		LogoHeight:            row.WSLogoHeight,
+		BrandColor:            row.WSBrandColor,
+		OnboardedAt:           row.WSOnboardedAt,
+		CatalogVersion:        row.WSCatalogVersion,
+		ReferredByWorkspaceID: row.WSReferredByWorkspaceID,
+		SignupSource:          row.WSSignupSource,
+		SignupPlacement:       row.WSSignupPlacement,
+		CreatedAt:             row.WSCreatedAt,
+		UpdatedAt:             row.WSUpdatedAt,
 	}
-	if err != nil {
-		return Resolved{}, false, err
-	}
-	priceList, err := model.Find[models.PriceList](ctx, link.PriceListID)
-	if db.IsNotFound(err) {
-		return Resolved{}, false, nil
-	}
-	if err != nil {
-		return Resolved{}, false, err
-	}
-	if !link.AvailableAt(time.Now()) {
-		return Resolved{}, false, nil
+	priceList := models.PriceList{
+		ID:          row.PLID,
+		WorkspaceID: row.PLWorkspaceID,
+		Name:        row.PLName,
+		Currency:    row.PLCurrency,
+		ShowPrices:  row.PLShowPrices,
+		IsDefault:   row.PLIsDefault,
+		CreatedAt:   row.PLCreatedAt,
+		UpdatedAt:   row.PLUpdatedAt,
 	}
 	link.Workspace = &workspace
 	link.PriceList = &priceList
 	return Resolved{Link: link, Workspace: workspace, PriceList: priceList}, true, nil
+}
+
+// ResolveAvailableLink loads only the catalog_links row for a public
+// token and reports whether buyers may open it right now: the link
+// exists, is active, and is unexpired. Use this when the caller does not
+// need the link's workspace or price list (such as the buyer-intent
+// beacon).
+func ResolveAvailableLink(ctx context.Context, token string) (models.CatalogLink, bool, error) {
+	link, err := model.Query[models.CatalogLink]().WhereEq("token", token).First(ctx)
+	if db.IsNotFound(err) {
+		return models.CatalogLink{}, false, nil
+	}
+	if err != nil {
+		return models.CatalogLink{}, false, err
+	}
+	if !link.AvailableAt(time.Now()) {
+		return models.CatalogLink{}, false, nil
+	}
+	return link, true, nil
 }

@@ -54,22 +54,30 @@ func (i Inbox) Unanswered(ctx context.Context) (int, error) {
 }
 
 func (i Inbox) Counts(ctx context.Context) (Counts, error) {
-	var counts Counts
-	for _, tally := range []struct {
-		status models.QuoteStatus
-		into   *int
-	}{
-		{models.QuoteNew, &counts.New},
-		{models.QuoteContacted, &counts.Contacted},
-		{models.QuoteClosed, &counts.Closed},
-	} {
-		n, err := i.visible().WhereEq("status", tally.status).Count(ctx)
-		if err != nil {
-			return Counts{}, err
-		}
-		*tally.into = n
-		counts.All += n
+	type statusRow struct {
+		Status models.QuoteStatus `db:"status"`
+		Total  int                `db:"total"`
 	}
+	rows, err := i.visible().
+		Select("status").
+		SelectRaw("COUNT(*) AS total").
+		GroupBy("status").
+		Get[statusRow](ctx)
+	if err != nil {
+		return Counts{}, err
+	}
+	var counts Counts
+	for _, row := range rows {
+		switch row.Status {
+		case models.QuoteNew:
+			counts.New = row.Total
+		case models.QuoteContacted:
+			counts.Contacted = row.Total
+		case models.QuoteClosed:
+			counts.Closed = row.Total
+		}
+	}
+	counts.All = counts.New + counts.Contacted + counts.Closed
 	return counts, nil
 }
 
@@ -82,6 +90,29 @@ func (i Inbox) LatestUnanswered(ctx context.Context, limit int) ([]Quote, error)
 	}
 	quotes := make([]Quote, len(rows))
 	for n, row := range rows {
+		quotes[n] = read(row)
+	}
+	return quotes, nil
+}
+
+// LatestUnansweredForLinks returns up to limit unanswered quotes, newest
+// first, resolving each quote's CatalogLink from the caller's already-loaded
+// links slice instead of eager-loading catalog_links again.
+func (i Inbox) LatestUnansweredForLinks(ctx context.Context, limit int, links []models.CatalogLink) ([]Quote, error) {
+	rows, err := i.visible().WhereEq("status", models.QuoteNew).
+		OrderByDesc("created_at").OrderByDesc("id").Limit(limit).Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[int64]*models.CatalogLink, len(links))
+	for idx := range links {
+		byID[links[idx].ID] = &links[idx]
+	}
+	quotes := make([]Quote, len(rows))
+	for n, row := range rows {
+		if link, ok := byID[row.CatalogLinkID]; ok {
+			row.CatalogLink = link
+		}
 		quotes[n] = read(row)
 	}
 	return quotes, nil

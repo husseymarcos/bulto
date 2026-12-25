@@ -28,7 +28,6 @@ func (f *photoForm) Rules() validation.Rules {
 type productRow struct {
 	ID       int64  `json:"id" db:"id"`
 	SKU      string `json:"sku" db:"sku"`
-	Name     string `json:"name" db:"name"`
 	HasPhoto bool   `json:"has_photo" db:"has_photo"`
 }
 
@@ -37,7 +36,7 @@ func Index(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	products, err := db.Table("products").Select("id", "sku", "name").
+	products, err := db.Table("products").Select("id", "sku").
 		SelectRaw(`exists (select 1 from product_images
 			where product_images.workspace_id = products.workspace_id
 			and product_images.product_id = products.id) as has_photo`).

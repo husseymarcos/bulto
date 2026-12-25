@@ -699,3 +699,55 @@ func TestSetPriceClearsResetsAndRefusesForeignRows(t *testing.T) {
 		t.Fatalf("foreign update err = %v, want ErrListNotFound", err)
 	}
 }
+
+func TestSetPriceForTierStoresClearsAndRefusesForeignRows(t *testing.T) {
+	s := newListSetup(t)
+	list := s.create(t, pricelists.Input{Name: "Mayorista", Currency: models.ARS, ShowPrices: true, IsDefault: true})
+	product := s.product(t, "SKU-SET-LOADED")
+	tier := s.tier(t, product, "Caja x12", 12)
+
+	if err := s.svc.SetPriceForTier(s.ctx(), list, tier, cents(500)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.svc.SetPackPriceForTier(s.ctx(), list, tier, 12000); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.svc.ProductPrices(s.ctx(), list.ID, []int64{product.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got[product.ID]) != 1 || got[product.ID][0].UnitPriceCents == nil || *got[product.ID][0].UnitPriceCents != "1000" ||
+		got[product.ID][0].PackPriceCents == nil || *got[product.ID][0].PackPriceCents != "12000" {
+		t.Fatalf("after SetPackPriceForTier = %+v, want unit 1000 pack 12000", got[product.ID])
+	}
+	if err := s.svc.SetPriceForTier(s.ctx(), list, tier, nil); err != nil {
+		t.Fatal(err)
+	}
+	prices, err := s.svc.Prices(s.ctx(), list.ID, []int64{tier.ID})
+	if err != nil || len(prices) != 0 {
+		t.Fatalf("after clear = %v, err %v, want no price", prices, err)
+	}
+
+	foreignList := s.client.Create(factories.PriceList)
+	if err := s.svc.SetPriceForTier(s.ctx(), foreignList, tier, cents(1)); !errors.Is(err, pricelists.ErrListNotFound) {
+		t.Fatalf("foreign list err = %v, want ErrListNotFound", err)
+	}
+	if err := s.svc.SetPackPriceForTier(s.ctx(), foreignList, tier, 100); !errors.Is(err, pricelists.ErrListNotFound) {
+		t.Fatalf("foreign list pack err = %v, want ErrListNotFound", err)
+	}
+	foreignTier := s.client.Create(factories.PackagingTier)
+	if err := s.svc.SetPriceForTier(s.ctx(), list, foreignTier, cents(1)); !errors.Is(err, pricelists.ErrTierNotFound) {
+		t.Fatalf("foreign tier err = %v, want ErrTierNotFound", err)
+	}
+	if err := s.svc.SetPackPriceForTier(s.ctx(), list, foreignTier, 100); !errors.Is(err, pricelists.ErrTierNotFound) {
+		t.Fatalf("foreign tier pack err = %v, want ErrTierNotFound", err)
+	}
+	zeroList := models.PriceList{WorkspaceID: list.WorkspaceID}
+	if err := s.svc.SetPriceForTier(s.ctx(), zeroList, tier, cents(1)); !errors.Is(err, pricelists.ErrListNotFound) {
+		t.Fatalf("zero list ID err = %v, want ErrListNotFound", err)
+	}
+	zeroTier := models.PackagingTier{WorkspaceID: tier.WorkspaceID}
+	if err := s.svc.SetPriceForTier(s.ctx(), list, zeroTier, cents(1)); !errors.Is(err, pricelists.ErrTierNotFound) {
+		t.Fatalf("zero tier ID err = %v, want ErrTierNotFound", err)
+	}
+}

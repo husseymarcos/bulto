@@ -1,6 +1,6 @@
 import { Form, Link, router, usePage } from '@inertiajs/react';
 import { Link2, Plus, Tags } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
     AdminShell,
     CancelCreate,
@@ -15,8 +15,9 @@ import {
     type Workspace,
 } from '../../components/Admin';
 import { ShareButtons } from '../../components/ShareButtons';
-import { Button, buttonClass, Select, StatusText, TextInput, type Tone } from '../../components/ui';
+import { Button, buttonClass, SearchInput, Select, StatusText, TextInput, type Tone } from '../../components/ui';
 import { formatDate, formatDateTime, fromDateTimeInput, toDateTimeInput } from '../../lib/dates';
+import { indexSearch, searchIndexed, searchText, searchWords } from '../../lib/search';
 
 type PriceList = { id: number; name: string; currency: string; show_prices: boolean };
 type Product = {
@@ -187,6 +188,109 @@ export default function Links({
     );
 }
 
+export const pickerPageSize = 50;
+
+export function CuratedProductPicker({
+    products,
+    selected,
+    query,
+    limit,
+    error,
+    loadingProducts,
+    productsError,
+    onRetry,
+    onQueryChange,
+    onShowMore,
+    onToggle,
+}: {
+    products?: Product[];
+    selected: number[];
+    query: string;
+    limit: number;
+    error?: string;
+    loadingProducts: boolean;
+    productsError: boolean;
+    onRetry: () => void;
+    onQueryChange: (query: string) => void;
+    onShowMore: () => void;
+    onToggle: (id: number, checked: boolean) => void;
+}) {
+    const deferredQuery = useDeferredValue(query);
+    const indexedProducts = useMemo(
+        () => (products ? indexSearch(products, (product) => searchText(product)) : []),
+        [products],
+    );
+    const matchedProducts = useMemo(
+        () => (products ? searchIndexed(products, indexedProducts, searchWords(deferredQuery)) : []),
+        [products, indexedProducts, deferredQuery],
+    );
+    const selectedSet = useMemo(() => new Set(selected), [selected]);
+    const visibleProducts = matchedProducts.slice(0, limit);
+
+    return (
+        <fieldset className="admin-picker">
+            <legend>Productos de la selección ({selected.length}/20, mínimo 5)</legend>
+            {error && <p className="admin-error">{error}</p>}
+            {loadingProducts ? (
+                <p className="admin-empty">Cargando productos...</p>
+            ) : products === undefined ? (
+                <p className="admin-empty">
+                    {productsError ? 'No se pudieron cargar los productos.' : 'Cargando productos...'}{' '}
+                    {productsError && (
+                        <Button variant="secondary" type="button" onClick={onRetry}>
+                            Reintentar
+                        </Button>
+                    )}
+                </p>
+            ) : products.length === 0 ? (
+                <p className="admin-empty">No hay productos activos para elegir.</p>
+            ) : (
+                <>
+                    <SearchInput
+                        label="Buscar producto por nombre o SKU"
+                        placeholder="Buscar por nombre o SKU"
+                        className="mb-1"
+                        value={query}
+                        onChange={(event) => onQueryChange(event.target.value)}
+                        onKeyDown={(event) => {
+                            if (event.key === 'Enter') event.preventDefault();
+                        }}
+                    />
+                    {visibleProducts.length > 0 ? (
+                        <>
+                            {visibleProducts.map((product) => (
+                                <label key={product.id} className="admin-toggle">
+                                    <input
+                                        type="checkbox"
+                                        checked={selectedSet.has(product.id)}
+                                        onChange={(event) => onToggle(product.id, event.target.checked)}
+                                    />
+                                    <span className={product.hidden ? 'text-neutral-500' : undefined}>
+                                        {product.name} · {product.sku}
+                                        {product.hidden && ' · oculto'}
+                                    </span>
+                                </label>
+                            ))}
+                            {matchedProducts.length > limit && (
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    className="mt-1 justify-self-start"
+                                    onClick={onShowMore}
+                                >
+                                    Mostrar más ({matchedProducts.length - limit})
+                                </Button>
+                            )}
+                        </>
+                    ) : (
+                        <p className="admin-empty">Ningún producto coincide con la búsqueda.</p>
+                    )}
+                </>
+            )}
+        </fieldset>
+    );
+}
+
 function LinkForm({
     url,
     link,
@@ -209,6 +313,8 @@ function LinkForm({
 }) {
     const [scope, setScope] = useState<'full' | 'curated'>(link?.scope ?? 'full');
     const [selected, setSelected] = useState<number[]>(linkProductIds ?? []);
+    const [productQuery, setProductQuery] = useState('');
+    const [pickerLimit, setPickerLimit] = useState(pickerPageSize);
     const [loadingProducts, setLoadingProducts] = useState(false);
     const [productsError, setProductsError] = useState(false);
 
@@ -238,7 +344,9 @@ function LinkForm({
             .join(' · ') || 'PIN y vencimiento';
 
     const toggle = (id: number, checked: boolean) =>
-        setSelected((current) => (checked ? [...current, id] : current.filter((value) => value !== id)));
+        setSelected((current) =>
+            checked ? (current.includes(id) ? current : [...current, id]) : current.filter((value) => value !== id),
+        );
     return (
         <Form
             id={link ? undefined : 'nuevo-link'}
@@ -250,6 +358,8 @@ function LinkForm({
                 if (link === undefined) {
                     setScope('full');
                     setSelected([]);
+                    setProductQuery('');
+                    setPickerLimit(pickerPageSize);
                     onClose();
                 }
             }}
@@ -321,38 +431,22 @@ function LinkForm({
                         )}
                     </Field>
                     {scope === 'curated' && (
-                        <fieldset className="admin-picker">
-                            <legend>Productos de la selección ({selected.length}/20, mínimo 5)</legend>
-                            {errors.product_ids && <p className="admin-error">{errors.product_ids}</p>}
-                            {loadingProducts ? (
-                                <p className="admin-empty">Cargando productos...</p>
-                            ) : products === undefined ? (
-                                <p className="admin-empty">
-                                    {productsError ? 'No se pudieron cargar los productos.' : 'Cargando productos...'}{' '}
-                                    {productsError && (
-                                        <Button variant="secondary" type="button" onClick={loadProducts}>
-                                            Reintentar
-                                        </Button>
-                                    )}
-                                </p>
-                            ) : products.length === 0 ? (
-                                <p className="admin-empty">No hay productos activos para elegir.</p>
-                            ) : (
-                                products.map((product) => (
-                                    <label key={product.id} className="admin-toggle">
-                                        <input
-                                            type="checkbox"
-                                            checked={selected.includes(product.id)}
-                                            onChange={(event) => toggle(product.id, event.target.checked)}
-                                        />
-                                        <span className={product.hidden ? 'text-neutral-500' : undefined}>
-                                            {product.name} · {product.sku}
-                                            {product.hidden && ' · oculto'}
-                                        </span>
-                                    </label>
-                                ))
-                            )}
-                        </fieldset>
+                        <CuratedProductPicker
+                            products={products}
+                            selected={selected}
+                            query={productQuery}
+                            limit={pickerLimit}
+                            error={errors.product_ids}
+                            loadingProducts={loadingProducts}
+                            productsError={productsError}
+                            onRetry={loadProducts}
+                            onQueryChange={(next) => {
+                                setProductQuery(next);
+                                setPickerLimit(pickerPageSize);
+                            }}
+                            onShowMore={() => setPickerLimit((value) => value + pickerPageSize)}
+                            onToggle={toggle}
+                        />
                     )}
                     <MoreFields summary={moreSummary} forceOpen={Boolean(errors.pin || errors.expires_at)}>
                         <Field

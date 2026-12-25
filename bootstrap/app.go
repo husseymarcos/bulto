@@ -1,6 +1,9 @@
 package bootstrap
 
 import (
+	"context"
+	"sync"
+
 	laravel "go.laravel.com"
 	"go.laravel.com/auth"
 	"go.laravel.com/config"
@@ -55,7 +58,6 @@ func Options() laravel.Options {
 		Seeders:    seeders.All,
 
 		Commands:  commands.All,
-		Schedule:  commands.Schedule,
 		Listeners: listeners.All,
 		Jobs:      jobs.All,
 
@@ -64,49 +66,66 @@ func Options() laravel.Options {
 }
 
 func share(r *web.Request) (inertia.Props, error) {
-	role, newQuotes := workspaceNav(r)
+	var (
+		memberOnce sync.Once
+		member     models.WorkspaceMember
+		hasMember  bool
+	)
+	activeMember := func(ctx context.Context) (models.WorkspaceMember, bool) {
+		memberOnce.Do(func() {
+			user := models.CurrentUser(r)
+			if user == nil {
+				return
+			}
+			workspaceID, err := r.PathInt("workspace")
+			if err != nil {
+				return
+			}
+			m, err := models.ActiveMember(ctx, user.ID, workspaceID)
+			if err != nil {
+				return
+			}
+			member = m
+			hasMember = true
+		})
+		return member, hasMember
+	}
+
 	return inertia.Props{
-		"name":            config.From(r).App.Name,
-		"status":          r.Session().Get("status"),
-		"auth":            map[string]any{"user": models.CurrentUser(r)},
-		"member_role":     role,
-		"many_workspaces": belongsToManyWorkspaces(r),
-		"new_quotes":      newQuotes,
+		"name":   config.From(r).App.Name,
+		"status": r.Session().Get("status"),
+		"auth":   map[string]any{"user": models.CurrentUser(r)},
+		"member_role": inertia.Func(func(ctx context.Context) (any, error) {
+			if m, ok := activeMember(ctx); ok {
+				return m.Role, nil
+			}
+			return nil, nil
+		}),
+		"many_workspaces": inertia.Func(func(ctx context.Context) (any, error) {
+			return belongsToManyWorkspaces(ctx, r), nil
+		}),
+		"new_quotes": inertia.Func(func(ctx context.Context) (any, error) {
+			m, ok := activeMember(ctx)
+			if !ok {
+				return nil, nil
+			}
+			count, err := quoteinbox.For(m).Unanswered(ctx)
+			if err != nil {
+				return nil, nil
+			}
+			return count, nil
+		}),
 	}, nil
 }
 
 // belongsToManyWorkspaces gates the "Empresas" switcher: with a single
 // workspace /admin redirects straight back to its dashboard.
-func belongsToManyWorkspaces(r *web.Request) bool {
+func belongsToManyWorkspaces(ctx context.Context, r *web.Request) bool {
 	user := models.CurrentUser(r)
 	if user == nil {
 		return false
 	}
 	count, err := model.Query[models.WorkspaceMember]().
-		WhereEq("user_id", user.ID).WhereEq("active", true).Count(r)
+		WhereEq("user_id", user.ID).WhereEq("active", true).Count(ctx)
 	return err == nil && count > 1
-}
-
-// workspaceNav is the signed-in member's role in the route workspace and how
-// many unanswered quotes they can see there, or nils outside workspace routes
-// and for non-members. Handlers re-check membership themselves; this only
-// drives navigation.
-func workspaceNav(r *web.Request) (role, newQuotes any) {
-	user := models.CurrentUser(r)
-	if user == nil {
-		return nil, nil
-	}
-	workspaceID, err := r.PathInt("workspace")
-	if err != nil {
-		return nil, nil
-	}
-	member, err := models.ActiveMember(r, user.ID, workspaceID)
-	if err != nil {
-		return nil, nil
-	}
-	count, err := quoteinbox.For(member).Unanswered(r)
-	if err != nil {
-		return member.Role, nil
-	}
-	return member.Role, count
 }

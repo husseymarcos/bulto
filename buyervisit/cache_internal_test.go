@@ -1,9 +1,15 @@
 package buyervisit
 
 import (
+	"context"
 	"encoding/json/jsontext"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"app/intent"
+	"app/models"
 )
 
 func TestPageCacheLRUAndByteCapEviction(t *testing.T) {
@@ -77,4 +83,81 @@ func TestPageCachePutEvictsStaleVersions(t *testing.T) {
 	if hasOld || !hasNewer || !hasOther {
 		t.Fatalf("entries: old=%v newer=%v otherLink=%v, want false/true/true", hasOld, hasNewer, hasOther)
 	}
+}
+
+func TestPageCacheScopeFull20LinksSingleColdBuild(t *testing.T) {
+	cache := NewPageCache(64, 64<<20, time.Minute)
+	var loads atomic.Int64
+	cache.loadPage = func(context.Context, Visit) (cachedPayload, error) {
+		loads.Add(1)
+		return cachedPayload{productsJSON: jsontext.Value(`[{"id":1}]`), categoriesJSON: jsontext.Value(`[]`)}, nil
+	}
+
+	ws := models.Workspace{ID: 1, CatalogVersion: 1}
+	list := models.PriceList{ID: 10, WorkspaceID: 1, ShowPrices: true, Currency: models.ARS}
+	for i := int64(1); i <= 20; i++ {
+		link := models.CatalogLink{ID: i, WorkspaceID: 1, PriceListID: 10, Scope: models.ScopeFull}
+		visit := New(link, ws, list, intent.Buyer{Unlocked: true})
+		if _, err := cache.Page(t.Context(), visit); err != nil {
+			t.Fatalf("link %d: %v", i, err)
+		}
+	}
+
+	if got := loads.Load(); got != 1 {
+		t.Fatalf("cold builds = %d, want 1", got)
+	}
+	if got := cache.Len(); got != 1 {
+		t.Fatalf("cache.Len() = %d, want 1", got)
+	}
+}
+
+func TestPageCacheScopeFullSingleflightAcrossLinks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cache := NewPageCache(16, 1<<20, time.Minute)
+		var loads atomic.Int64
+		cache.loadPage = func(ctx context.Context, _ Visit) (cachedPayload, error) {
+			loads.Add(1)
+			select {
+			case <-time.After(time.Second):
+				return cachedPayload{productsJSON: jsontext.Value(`[1]`)}, nil
+			case <-ctx.Done():
+				return cachedPayload{}, ctx.Err()
+			}
+		}
+
+		ws := models.Workspace{ID: 1, CatalogVersion: 1}
+		list := models.PriceList{ID: 10, WorkspaceID: 1, ShowPrices: true, Currency: models.ARS}
+		v1 := New(models.CatalogLink{ID: 101, WorkspaceID: 1, PriceListID: 10, Scope: models.ScopeFull}, ws, list, intent.Buyer{Unlocked: true})
+		v2 := New(models.CatalogLink{ID: 202, WorkspaceID: 1, PriceListID: 10, Scope: models.ScopeFull}, ws, list, intent.Buyer{Unlocked: true})
+
+		type result struct {
+			page CachedPage
+			err  error
+		}
+		ch1, ch2 := make(chan result, 1), make(chan result, 1)
+		go func() {
+			p, err := cache.Page(t.Context(), v1)
+			ch1 <- result{p, err}
+		}()
+		synctest.Wait()
+		go func() {
+			p, err := cache.Page(t.Context(), v2)
+			ch2 <- result{p, err}
+		}()
+		synctest.Wait()
+
+		r1, r2 := <-ch1, <-ch2
+		if r1.err != nil || r2.err != nil {
+			t.Fatalf("errs: r1=%v r2=%v", r1.err, r2.err)
+		}
+		if string(r1.page.ProductsJSON) != `[1]` || string(r2.page.ProductsJSON) != `[1]` {
+			t.Fatalf("unexpected payloads: r1=%s r2=%s", r1.page.ProductsJSON, r2.page.ProductsJSON)
+		}
+		if got := loads.Load(); got != 1 {
+			t.Fatalf("loads = %d, want 1 shared singleflight load", got)
+		}
+		if got := cache.Len(); got != 1 {
+			t.Fatalf("cache.Len() = %d, want 1", got)
+		}
+	})
 }

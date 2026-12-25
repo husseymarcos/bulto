@@ -190,6 +190,19 @@ func (s Service) SetPrice(ctx context.Context, listID, tierID int64, cents *int6
 	})
 }
 
+// SetPriceForTier is SetPrice when the caller has already loaded list and tier
+// inside the current workspace write transaction, avoiding duplicate lookups.
+func (s Service) SetPriceForTier(ctx context.Context, list models.PriceList, tier models.PackagingTier, cents *int64) error {
+	if cents == nil {
+		return s.storeLoaded(ctx, list, tier, nil)
+	}
+	if err := ValidateCents(*cents); err != nil {
+		return err
+	}
+	price := pricing.PerUnit(*cents)
+	return s.storeLoaded(ctx, list, tier, &price)
+}
+
 // SetPackPrice is SetPrice for a closed price: what one whole pack costs,
 // kept to the cent however many units it holds.
 func (s Service) SetPackPrice(ctx context.Context, listID, tierID, cents int64) error {
@@ -202,8 +215,20 @@ func (s Service) SetPackPrice(ctx context.Context, listID, tierID, cents int64) 
 	})
 }
 
+// SetPackPriceForTier is SetPackPrice when the caller has already loaded list
+// and tier inside the current workspace write transaction, avoiding duplicate
+// lookups.
+func (s Service) SetPackPriceForTier(ctx context.Context, list models.PriceList, tier models.PackagingTier, cents int64) error {
+	if err := ValidateCents(cents); err != nil {
+		return err
+	}
+	price := pricing.PerPack(cents, tier.UnitsPerPack)
+	return s.storeLoaded(ctx, list, tier, &price)
+}
+
 func (s Service) store(ctx context.Context, listID, tierID int64, priceFor func(models.PackagingTier) *pricing.TierPrice) error {
-	if _, err := s.scoped().WhereEq("id", listID).First(ctx); err != nil {
+	list, err := s.scoped().WhereEq("id", listID).First(ctx)
+	if err != nil {
 		if db.IsNotFound(err) {
 			return ErrListNotFound
 		}
@@ -217,9 +242,18 @@ func (s Service) store(ctx context.Context, listID, tierID int64, priceFor func(
 		}
 		return err
 	}
-	price := priceFor(tier)
+	return s.storeLoaded(ctx, list, tier, priceFor(tier))
+}
+
+func (s Service) storeLoaded(ctx context.Context, list models.PriceList, tier models.PackagingTier, price *pricing.TierPrice) error {
+	if list.ID == 0 || list.WorkspaceID != s.workspaceID {
+		return ErrListNotFound
+	}
+	if tier.ID == 0 || tier.WorkspaceID != s.workspaceID {
+		return ErrTierNotFound
+	}
 	item, err := s.scopedItems().
-		WhereEq("price_list_id", listID).WhereEq("packaging_tier_id", tierID).First(ctx)
+		WhereEq("price_list_id", list.ID).WhereEq("packaging_tier_id", tier.ID).First(ctx)
 	if err == nil {
 		if price == nil {
 			return model.Delete(ctx, &item)
@@ -233,8 +267,8 @@ func (s Service) store(ctx context.Context, listID, tierID int64, priceFor func(
 		return nil
 	}
 	item = models.PriceListItem{
-		WorkspaceID: s.workspaceID, PriceListID: listID,
-		PackagingTierID: tierID, UnitPriceCents: price.UnitCents, PackPriceCents: price.PackCents,
+		WorkspaceID: s.workspaceID, PriceListID: list.ID,
+		PackagingTierID: tier.ID, UnitPriceCents: price.UnitCents, PackPriceCents: price.PackCents,
 	}
 	return model.Create(ctx, &item)
 }

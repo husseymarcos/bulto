@@ -40,12 +40,16 @@ type CachedPage struct {
 	ProductsJSON jsontext.Value
 	// ProductsDeflated is ProductsJSON compressed, see [CachedPage.Products].
 	ProductsDeflated []byte
+	products         compress.Chunk
 	CategoriesJSON   jsontext.Value
 	CoverImage       string
 }
 
 // Products is the products prop, ready to go into a page.
 func (p CachedPage) Products() compress.Chunk {
+	if len(p.products.Deflated) > 0 {
+		return p.products
+	}
 	return compress.Chunk{Raw: p.ProductsJSON, Deflated: p.ProductsDeflated}
 }
 
@@ -64,6 +68,7 @@ type pageCacheKey struct {
 type cachedPayload struct {
 	productsJSON     jsontext.Value
 	productsDeflated []byte
+	products         compress.Chunk
 	categoriesJSON   jsontext.Value
 	coverImage       string
 }
@@ -288,6 +293,7 @@ func (p cachedPayload) toCachedPage() CachedPage {
 	return CachedPage{
 		ProductsJSON:     p.productsJSON,
 		ProductsDeflated: p.productsDeflated,
+		products:         p.products,
 		CategoriesJSON:   p.categoriesJSON,
 		CoverImage:       p.coverImage,
 	}
@@ -329,6 +335,7 @@ func loadEncodedPage(ctx context.Context, v Visit) (cachedPayload, error) {
 	return cachedPayload{
 		productsJSON:     jsontext.Value(productsJSON),
 		productsDeflated: products.Deflated,
+		products:         products,
 		categoriesJSON:   jsontext.Value(categoriesJSON),
 		coverImage:       page.CoverImage,
 	}, nil

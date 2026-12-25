@@ -57,7 +57,13 @@ func (j ImportCatalog) Handle(ctx context.Context) error {
 		return fail("La lista de precios elegida ya no existe.")
 	}
 
-	rows, unread, err := read(ctx, imp.StoragePath)
+	var rows []spreadsheet.Row
+	var unread []spreadsheet.RowError
+	if sheet, ok := parsedSheetFrom(ctx, imp.StoragePath); ok {
+		rows, unread, err = sheet.rows, sheet.unread, sheet.err
+	} else {
+		rows, unread, err = readSheet(ctx, imp.StoragePath)
+	}
 	if err != nil {
 		return fail(err.Error())
 	}

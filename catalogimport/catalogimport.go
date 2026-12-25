@@ -14,8 +14,33 @@ import (
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/internal/spreadsheet"
 	"app/models"
 )
+
+type parsedSheetKey struct{}
+
+// parsedSheet carries the result of reading a stored spreadsheet into the
+// synchronous DispatchSync call so ImportCatalog.Handle does not read storage
+// and parse the file a second time.
+type parsedSheet struct {
+	path   string
+	rows   []spreadsheet.Row
+	unread []spreadsheet.RowError
+	err    error
+}
+
+func withParsedSheet(ctx context.Context, sheet parsedSheet) context.Context {
+	return context.WithValue(ctx, parsedSheetKey{}, sheet)
+}
+
+func parsedSheetFrom(ctx context.Context, path string) (parsedSheet, bool) {
+	sheet, ok := ctx.Value(parsedSheetKey{}).(parsedSheet)
+	if !ok || sheet.path == "" || sheet.path != path {
+		return parsedSheet{}, false
+	}
+	return sheet, true
+}
 
 // MaxKilobytes caps an uploaded spreadsheet.
 const MaxKilobytes = 10240
@@ -51,11 +76,11 @@ func Start(r *web.Request, member models.WorkspaceMember, priceListID int64, fil
 		return err
 	}
 	// A file that can't be read has no rows: the import records why.
-	rows, _, _ := read(r, storagePath)
+	rows, unread, readErr := readSheet(r, storagePath)
 	_, err = run(r, models.CatalogImport{
 		WorkspaceID: member.WorkspaceID, PriceListID: priceListID, ImportedByMemberID: member.ID,
 		Filename: file.Name, StoragePath: storagePath,
-	}, len(rows), func(context.Context) error { return nil })
+	}, parsedSheet{path: storagePath, rows: rows, unread: unread, err: readErr}, func(context.Context) error { return nil })
 	return err
 }
 
@@ -68,7 +93,7 @@ const maxRowsNow = 2000
 // away when it is small, or else in the queue. It reports whether the import
 // ended, well or not: the record says how. claim runs in the same transaction
 // as the record; when it fails, nothing is imported and the file is left alone.
-func run(ctx context.Context, imp models.CatalogImport, rows int, claim func(context.Context) error) (ended bool, err error) {
+func run(ctx context.Context, imp models.CatalogImport, sheet parsedSheet, claim func(context.Context) error) (ended bool, err error) {
 	imp.Status = models.ImportQueued
 	err = db.Transaction(ctx, func(ctx context.Context) error {
 		if err := claim(ctx); err != nil {
@@ -83,8 +108,8 @@ func run(ctx context.Context, imp models.CatalogImport, rows int, claim func(con
 	// with no job.
 	ctx = context.WithoutCancel(ctx)
 	job := ImportCatalog{ImportID: imp.ID}
-	if rows <= maxRowsNow {
-		if err := queue.DispatchSync(ctx, job); err != nil {
+	if len(sheet.rows) <= maxRowsNow {
+		if err := queue.DispatchSync(withParsedSheet(ctx, sheet), job); err != nil {
 			// The job's Failed already told the member.
 			slog.ErrorContext(ctx, "importing a price list failed", "import", imp.ID, "err", err)
 		}

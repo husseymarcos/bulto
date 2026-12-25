@@ -52,6 +52,7 @@ func Index(r *web.Request) *web.Response {
 	}
 	return inertia.Render("Admin/Quotes", inertia.Props{
 		"workspace": workspace, "quotes": quotes, "filter": filters.Status, "counts": counts,
+		"new_quotes": counts.New,
 	})
 }
 

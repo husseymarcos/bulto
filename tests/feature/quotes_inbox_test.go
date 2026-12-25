@@ -1,7 +1,9 @@
 package feature_test
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -84,4 +86,131 @@ func TestQuotesIndexAdminPagesMergeStatusesInOrder(t *testing.T) {
 		AssertProp("quotes.data.0.id", ids[4]).
 		AssertProp("quotes.data.4.id", ids[0]).
 		AssertProp("quotes.data.4.status", cycle[0])
+}
+
+// TestQuotesIndexDeduplicatesNewQuotesQuery verifies that GET /admin/{workspace}/quotes
+// reuses counts.New for the shared new_quotes nav badge instead of running a duplicate
+// quote_requests COUNT query in bootstrap.share, for both admins and reps, on full
+// visits and partial reloads.
+func TestQuotesIndexDeduplicatesNewQuotesQuery(t *testing.T) {
+	client, stopCapture, startCapture := newClientWithQueryLog(t)
+	workspace := client.Create(factories.Workspace)
+	adminMember := client.Create(factories.WorkspaceMember.Recycle(workspace).State(factories.Admin))
+	repMember := client.Create(factories.WorkspaceMember.Recycle(workspace))
+	otherRep := client.Create(factories.WorkspaceMember.Recycle(workspace))
+	list := client.Create(factories.PriceList.Recycle(workspace))
+	repLink := client.Create(factories.CatalogLink.For("created_by_member", repMember).For("price_list", list))
+	otherLink := client.Create(factories.CatalogLink.For("created_by_member", otherRep).For("price_list", list))
+
+	createQuote := func(link models.CatalogLink, status models.QuoteStatus) {
+		client.Create(factories.QuoteRequest.For("catalog_link", link), func(q *models.QuoteRequest) {
+			q.Status = status
+		})
+	}
+	createQuote(repLink, models.QuoteNew)
+	createQuote(repLink, models.QuoteNew)
+	createQuote(repLink, models.QuoteContacted)
+	createQuote(otherLink, models.QuoteNew)
+	createQuote(otherLink, models.QuoteClosed)
+
+	url := fmt.Sprintf("/admin/%d/quotes", workspace.ID)
+
+	type inertiaPage struct {
+		Version string                     `json:"version"`
+		Props   map[string]json.RawMessage `json:"props"`
+	}
+	extractVersion := func(html string) string {
+		_, rest, ok := strings.Cut(html, `type="application/json">`)
+		if !ok {
+			t.Fatalf("could not find inertia page payload in HTML")
+		}
+		encoded, _, _ := strings.Cut(rest, "</script>")
+		var page inertiaPage
+		if err := json.Unmarshal([]byte(encoded), &page); err != nil {
+			t.Fatalf("unmarshal inertia page: %v", err)
+		}
+		return page.Version
+	}
+
+	// 1. Admin full visit: counts.new = 3, new_quotes = 3.
+	// Expect 3 quote_requests SELECTs: Counts (GROUP BY) + mergedPage UNION + mergedPage hydrate.
+	// No extra Unanswered COUNT(*) query from bootstrap.share.
+	adminAuthed := client.ActingAs(adminMember.User).WithoutRedirects()
+	startCapture()
+	adminResp := adminAuthed.Get(url).AssertOK().AssertInertia("Admin/Quotes")
+	adminQueries := stopCapture()
+	t.Logf("Admin full GET /quotes: total=%d quote_requests=%d",
+		len(adminQueries), countTableSelects(adminQueries, "quote_requests"))
+	adminResp.
+		AssertProp("counts.new", 3).
+		AssertProp("new_quotes", 3)
+	if got := countTableSelects(adminQueries, "quote_requests"); got != 3 {
+		t.Errorf("admin full GET /quotes queried quote_requests %d times, want 3 (Counts + mergedPage union + hydrate, no duplicate Unanswered)\nqueries:\n%s",
+			got, strings.Join(adminQueries, "\n"))
+	}
+
+	// 2. Admin partial reload requesting only new_quotes: still returns 3 without Unanswered.
+	adminVersion := extractVersion(adminResp.Body)
+	startCapture()
+	adminPartialBody := adminAuthed.
+		WithHeader("X-Inertia", "true").
+		WithHeader("X-Inertia-Version", adminVersion).
+		WithHeader("X-Inertia-Partial-Component", "Admin/Quotes").
+		WithHeader("X-Inertia-Partial-Data", "new_quotes").
+		Get(url).AssertOK().Body
+	adminPartialQueries := stopCapture()
+	t.Logf("Admin partial reload (new_quotes): total=%d quote_requests=%d",
+		len(adminPartialQueries), countTableSelects(adminPartialQueries, "quote_requests"))
+	var adminPartial inertiaPage
+	if err := json.Unmarshal([]byte(adminPartialBody), &adminPartial); err != nil {
+		t.Fatalf("unmarshal admin partial page: %v", err)
+	}
+	if got := string(adminPartial.Props["new_quotes"]); got != "3" {
+		t.Errorf("admin partial new_quotes = %s, want 3", got)
+	}
+	if got := countTableSelects(adminPartialQueries, "quote_requests"); got != 3 {
+		t.Errorf("admin partial reload (new_quotes) queried quote_requests %d times, want 3 (no duplicate Unanswered)\nqueries:\n%s",
+			got, strings.Join(adminPartialQueries, "\n"))
+	}
+
+	// 3. Rep full visit: counts.new = 2, new_quotes = 2.
+	// Expect 2 quote_requests SELECTs: Counts (GROUP BY) + SimplePaginate.
+	// No extra Unanswered COUNT(*) query from bootstrap.share.
+	repAuthed := client.ActingAs(repMember.User).WithoutRedirects()
+	startCapture()
+	repResp := repAuthed.Get(url).AssertOK().AssertInertia("Admin/Quotes")
+	repQueries := stopCapture()
+	t.Logf("Rep full GET /quotes: total=%d quote_requests=%d",
+		len(repQueries), countTableSelects(repQueries, "quote_requests"))
+	repResp.
+		AssertProp("counts.new", 2).
+		AssertProp("new_quotes", 2)
+	if got := countTableSelects(repQueries, "quote_requests"); got != 2 {
+		t.Errorf("rep full GET /quotes queried quote_requests %d times, want 2 (Counts + SimplePaginate, no duplicate Unanswered)\nqueries:\n%s",
+			got, strings.Join(repQueries, "\n"))
+	}
+
+	// 4. Rep partial reload requesting only new_quotes: still returns 2 without Unanswered.
+	repVersion := extractVersion(repResp.Body)
+	startCapture()
+	repPartialBody := repAuthed.
+		WithHeader("X-Inertia", "true").
+		WithHeader("X-Inertia-Version", repVersion).
+		WithHeader("X-Inertia-Partial-Component", "Admin/Quotes").
+		WithHeader("X-Inertia-Partial-Data", "new_quotes").
+		Get(url).AssertOK().Body
+	repPartialQueries := stopCapture()
+	t.Logf("Rep partial reload (new_quotes): total=%d quote_requests=%d",
+		len(repPartialQueries), countTableSelects(repPartialQueries, "quote_requests"))
+	var repPartial inertiaPage
+	if err := json.Unmarshal([]byte(repPartialBody), &repPartial); err != nil {
+		t.Fatalf("unmarshal rep partial page: %v", err)
+	}
+	if got := string(repPartial.Props["new_quotes"]); got != "2" {
+		t.Errorf("rep partial new_quotes = %s, want 2", got)
+	}
+	if got := countTableSelects(repPartialQueries, "quote_requests"); got != 2 {
+		t.Errorf("rep partial reload (new_quotes) queried quote_requests %d times, want 2 (no duplicate Unanswered)\nqueries:\n%s",
+			got, strings.Join(repPartialQueries, "\n"))
+	}
 }

@@ -18,17 +18,32 @@ const URL = "https://liquida.click/?from=bulto&at=inicio"
 // minReps is how many reps make commissions worth automating.
 const minReps = 2
 
-const inviteStatusSQL = `
-select case when dismissed_at is not null then 1 else 0 end
-from partner_invites
-where user_id = ?
-limit 1`
+const (
+	inviteNone      = 0
+	inviteActive    = 1
+	inviteDismissed = 2
+)
 
-const eligibleSQL = `
-select case when
-	(select count(*) from workspace_members where workspace_id = ? and role = ? and active = ?) >= ?
-	and exists (select 1 from quote_requests where workspace_id = ? and status = ?)
-then 1 else 0 end`
+type showStatusRow struct {
+	Status   int `db:"status"`
+	Eligible int `db:"eligible"`
+}
+
+const showStatusSQL = `
+select
+	case
+		when pi.user_id is null then 0
+		when pi.dismissed_at is not null then 2
+		else 1
+	end as status,
+	case
+		when pi.dismissed_at is not null then 0
+		when (select count(*) from workspace_members where workspace_id = ? and role = ? and active = ?) >= ?
+			and exists (select 1 from quote_requests where workspace_id = ? and status = ?) then 1
+		else 0
+	end as eligible
+from (select 1) as _one
+left join partner_invites pi on pi.user_id = ?`
 
 // Show reports whether to invite a member, and records the first time it does.
 // Only admins of a workspace with a team and a closed quote are invited, until
@@ -37,38 +52,23 @@ func Show(ctx context.Context, member models.WorkspaceMember) (bool, error) {
 	if !member.IsAdmin() {
 		return false, nil
 	}
-	dismissed, err := db.SelectOne[int](ctx, inviteStatusSQL, member.UserID)
-	var hasInvite bool
-	switch {
-	case err == nil:
-		if dismissed == 1 {
-			return false, nil
-		}
-		hasInvite = true
-	case db.IsNotFound(err):
-		hasInvite = false
-	default:
+	row, err := db.SelectOne[showStatusRow](ctx, showStatusSQL,
+		member.WorkspaceID, string(models.RoleRep), true, minReps,
+		member.WorkspaceID, string(models.QuoteClosed),
+		member.UserID,
+	)
+	if err != nil {
 		return false, err
 	}
-
-	eligible, err := isEligible(ctx, member.WorkspaceID)
-	if err != nil || !eligible {
-		return false, err
+	if row.Status == inviteDismissed || row.Eligible == 0 {
+		return false, nil
 	}
-	if !hasInvite {
+	if row.Status == inviteNone {
 		if _, err := find(ctx, member.UserID); err != nil {
 			return false, err
 		}
 	}
 	return true, nil
-}
-
-func isEligible(ctx context.Context, workspaceID int64) (bool, error) {
-	ok, err := db.SelectOne[int](ctx, eligibleSQL,
-		workspaceID, string(models.RoleRep), true, minReps,
-		workspaceID, string(models.QuoteClosed),
-	)
-	return ok == 1, err
 }
 
 // Open records that the person followed the invitation.

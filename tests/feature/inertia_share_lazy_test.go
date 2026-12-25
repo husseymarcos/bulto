@@ -82,8 +82,8 @@ func TestInertiaShareQueriesAreLazy(t *testing.T) {
 		AssertProp("many_workspaces", true).
 		AssertProp("new_quotes", 1).
 		AssertProp("auth.user.id", adminMember.User.ID)
-	if got := countTableSelects(fullQueries, "workspace_members"); got != 3 {
-		t.Errorf("full render queried workspace_members %d times, want 3 (ResolveAdmin + many_workspaces + memoized ActiveMember)\nqueries:\n%s",
+	if got := countTableSelects(fullQueries, "workspace_members"); got != 2 {
+		t.Errorf("full render queried workspace_members %d times, want 2 (ResolveAdmin JOIN + many_workspaces EXISTS; share() reuses cached member)\nqueries:\n%s",
 			got, strings.Join(fullQueries, "\n"))
 	}
 	if got := countTableSelects(fullQueries, "quote_requests"); got != 1 {
@@ -155,8 +155,8 @@ func TestInertiaShareQueriesAreLazy(t *testing.T) {
 	if string(rolePage.Props["member_role"]) != `"admin"` {
 		t.Errorf("member_role = %s, want \"admin\"", rolePage.Props["member_role"])
 	}
-	if got := countTableSelects(roleQueries, "workspace_members"); got != 2 {
-		t.Errorf("partial reload (member_role) queried workspace_members %d times, want 2 (ResolveAdmin + ActiveMember)\nqueries:\n%s",
+	if got := countTableSelects(roleQueries, "workspace_members"); got != 1 {
+		t.Errorf("partial reload (member_role) queried workspace_members %d times, want 1 (ResolveAdmin JOIN only; share() reuses cached member)\nqueries:\n%s",
 			got, strings.Join(roleQueries, "\n"))
 	}
 	if got := countTableSelects(roleQueries, "quote_requests"); got != 0 {

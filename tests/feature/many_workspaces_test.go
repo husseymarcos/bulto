@@ -73,7 +73,7 @@ func TestManyWorkspacesQueries(t *testing.T) {
 		len(notFoundQueries), countTableSelects(notFoundQueries, "workspace_members"), strings.Join(notFoundQueries, "\n"))
 	notFoundResp.AssertProp("many_workspaces", false)
 	if got := countTableSelects(notFoundQueries, "workspace_members"); got != 1 {
-		t.Errorf("1-workspace GET /admin/999 queried workspace_members %d times, want 1 (ActiveMember in share only)\nqueries:\n%s",
+		t.Errorf("1-workspace GET /admin/999 queried workspace_members %d times, want 1 (admin.Resolve JOIN only; Error render reuses negative cache)\nqueries:\n%s",
 			got, strings.Join(notFoundQueries, "\n"))
 	}
 

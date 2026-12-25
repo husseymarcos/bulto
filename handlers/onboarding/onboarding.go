@@ -7,7 +7,8 @@ package onboarding
 import (
 	"errors"
 
-	"go.laravel.com/model"
+	"go.laravel.com/auth"
+	"go.laravel.com/db"
 	"go.laravel.com/web"
 
 	"app/handlers/admin"
@@ -21,18 +22,17 @@ var ErrDone = errors.New("onboarding: no workspace left to set up")
 // hasn't finished setup.
 func Resolve(r *web.Request) (admin.Access, error) {
 	user := models.CurrentUser(r)
-	memberships, err := model.Query[models.WorkspaceMember]().
-		WhereEq("user_id", user.ID).WhereEq("active", true).WhereEq("role", models.RoleAdmin).
-		With("workspace").OrderBy("id").Get(r)
+	if user == nil {
+		return admin.Access{}, auth.Deny("Iniciá sesión para continuar.")
+	}
+	workspace, member, err := models.FirstPendingOnboarding(r, user.ID)
+	if db.IsNotFound(err) {
+		return admin.Access{}, ErrDone
+	}
 	if err != nil {
 		return admin.Access{}, err
 	}
-	for _, membership := range memberships {
-		if membership.Workspace != nil && membership.Workspace.OnboardedAt == nil {
-			return admin.For(r, *membership.Workspace)
-		}
-	}
-	return admin.Access{}, ErrDone
+	return admin.NewAccess(workspace, member), nil
 }
 
 // Fail answers a Resolve error: a finished user goes to the admin instead

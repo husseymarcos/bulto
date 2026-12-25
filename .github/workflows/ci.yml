@@ -16,7 +16,7 @@ permissions:
 jobs:
     go-lint:
         name: Go lint (fmt, vet)
-        runs-on: ubuntu-latest
+        runs-on: blacksmith-4vcpu-ubuntu-2404
         steps:
             - uses: actions/checkout@v4
               with:
@@ -67,7 +67,7 @@ jobs:
 
     backend:
         name: Go test (${{ matrix.shard }})
-        runs-on: ubuntu-latest
+        runs-on: blacksmith-4vcpu-ubuntu-2404
         strategy:
             fail-fast: false
             matrix:
@@ -195,7 +195,7 @@ jobs:
 
     frontend:
         name: Frontend
-        runs-on: ubuntu-latest
+        runs-on: blacksmith-2vcpu-ubuntu-2404
         steps:
             - uses: actions/checkout@v4
               with:

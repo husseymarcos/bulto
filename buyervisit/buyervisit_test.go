@@ -340,6 +340,55 @@ func TestPlaceQuotePhoneFallbackOrder(t *testing.T) {
 		}
 		s.client.AssertDatabaseCount("quote_requests", 1)
 	})
+
+	t.Run("preloaded owner avoids DB lookup and nil owner falls back to DB", func(t *testing.T) {
+		s := newPlaceSetup(t)
+		ctx := s.client.Context()
+		s.workspace.WhatsappDefault = nil
+
+		// Preloaded active owner is used directly without querying DB:
+		// update DB to inactive after preloading to prove handoffPhone reads
+		// the preloaded struct rather than hitting workspace_members.
+		visit, err := buyervisit.ResolveContext(ctx, s.link.Token, placeBuyer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if visit.Link.CreatedByMember == nil {
+			t.Fatal("ResolveContext should populate Link.CreatedByMember")
+		}
+		visit.Workspace.WhatsappDefault = nil
+		updateRep(t, s, db.Values{"active": false})
+
+		required, err := visit.PhoneRequired(ctx)
+		if err != nil || required {
+			t.Fatalf("preloaded PhoneRequired = (%v, %v), want (false, nil)", required, err)
+		}
+		receipt, err := visit.PlaceQuote(ctx, cart(offers.Line{TierID: s.bulto.ID, Packs: 1}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if receipt.WhatsAppURL == nil || *receipt.WhatsAppURL != waURL(t, repWhatsApp, receipt.Message) {
+			t.Fatalf("preloaded whatsapp_url = %v, want preloaded rep number URL", receipt.WhatsAppURL)
+		}
+
+		// When CreatedByMember is nil (buyervisit.New), handoffPhone falls back
+		// to the DB row (now inactive) and sees no reachable number.
+		nilOwnerVisit := s.visit(s.link, s.shown)
+		if nilOwnerVisit.Link.CreatedByMember != nil {
+			t.Fatal("buyervisit.New test link unexpectedly has CreatedByMember")
+		}
+		required, err = nilOwnerVisit.PhoneRequired(ctx)
+		if err != nil || !required {
+			t.Fatalf("nil-owner PhoneRequired = (%v, %v), want (true, nil)", required, err)
+		}
+		receipt, err = nilOwnerVisit.PlaceQuote(ctx, cart(offers.Line{TierID: s.bulto.ID, Packs: 1}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if receipt.WhatsAppURL != nil {
+			t.Fatalf("nil-owner whatsapp_url = %v, want nil after DB fallback", *receipt.WhatsAppURL)
+		}
+	})
 }
 
 func TestPlaceQuoteConcurrentWithPriceUpdateReadsConsistentSnapshots(t *testing.T) {

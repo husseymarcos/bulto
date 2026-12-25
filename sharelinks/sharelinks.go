@@ -435,6 +435,15 @@ type resolvedRow struct {
 	PLIsDefault   bool            `db:"pl_is_default"`
 	PLCreatedAt   time.Time       `db:"pl_created_at"`
 	PLUpdatedAt   time.Time       `db:"pl_updated_at"`
+
+	MemberID             *int64       `db:"member_id"`
+	MemberWorkspaceID    *int64       `db:"member_workspace_id"`
+	MemberUserID         *int64       `db:"member_user_id"`
+	MemberRole           *models.Role `db:"member_role"`
+	MemberWhatsappNumber *string      `db:"member_whatsapp_number"`
+	MemberActive         *bool        `db:"member_active"`
+	MemberCreatedAt      *time.Time   `db:"member_created_at"`
+	MemberUpdatedAt      *time.Time   `db:"member_updated_at"`
 }
 
 const resolveAvailableSQL = `select
@@ -474,15 +483,24 @@ const resolveAvailableSQL = `select
 	price_lists.show_prices as pl_show_prices,
 	price_lists.is_default as pl_is_default,
 	price_lists.created_at as pl_created_at,
-	price_lists.updated_at as pl_updated_at
+	price_lists.updated_at as pl_updated_at,
+	workspace_members.id as member_id,
+	workspace_members.workspace_id as member_workspace_id,
+	workspace_members.user_id as member_user_id,
+	workspace_members.role as member_role,
+	workspace_members.whatsapp_number as member_whatsapp_number,
+	workspace_members.active as member_active,
+	workspace_members.created_at as member_created_at,
+	workspace_members.updated_at as member_updated_at
 from catalog_links
 inner join workspaces on workspaces.id = catalog_links.workspace_id
 inner join price_lists on price_lists.id = catalog_links.price_list_id
+left join workspace_members on workspace_members.id = catalog_links.created_by_member_id and workspace_members.workspace_id = catalog_links.workspace_id
 where catalog_links.token = ?
 limit 1`
 
-// ResolveAvailable loads the link, workspace, and price list for a public
-// token in one INNER JOIN query and reports whether buyers may open it
+// ResolveAvailable loads the link, workspace, price list, and link owner
+// for a public token in one query and reports whether buyers may open it
 // right now: the link exists, is active and unexpired at the moment the
 // check runs, and its workspace and price list are still there. Tokens
 // are globally unique, so resolution is not workspace-scoped. An
@@ -544,6 +562,31 @@ func ResolveAvailable(ctx context.Context, token string) (Resolved, bool, error)
 	}
 	link.Workspace = &workspace
 	link.PriceList = &priceList
+	if row.MemberID != nil {
+		member := models.WorkspaceMember{
+			ID:             *row.MemberID,
+			WhatsappNumber: row.MemberWhatsappNumber,
+		}
+		if row.MemberWorkspaceID != nil {
+			member.WorkspaceID = *row.MemberWorkspaceID
+		}
+		if row.MemberUserID != nil {
+			member.UserID = *row.MemberUserID
+		}
+		if row.MemberRole != nil {
+			member.Role = *row.MemberRole
+		}
+		if row.MemberActive != nil {
+			member.Active = *row.MemberActive
+		}
+		if row.MemberCreatedAt != nil {
+			member.CreatedAt = *row.MemberCreatedAt
+		}
+		if row.MemberUpdatedAt != nil {
+			member.UpdatedAt = *row.MemberUpdatedAt
+		}
+		link.CreatedByMember = &member
+	}
 	return Resolved{Link: link, Workspace: workspace, PriceList: priceList}, true, nil
 }
 

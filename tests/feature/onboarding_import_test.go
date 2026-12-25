@@ -1,7 +1,9 @@
 package feature_test
 
 import (
+	"fmt"
 	"os"
+	"strings"
 	"testing"
 
 	"go.laravel.com/db"
@@ -14,9 +16,9 @@ import (
 	"app/tests"
 )
 
-func wizardImportSetup(t *testing.T) (*laraveltest.Client, models.Workspace) {
+func wizardImportSetup(t *testing.T, with ...laraveltest.Option) (*laraveltest.Client, models.Workspace) {
 	t.Helper()
-	client := tests.New(t, laraveltest.FakeDisk("public"), laraveltest.FakeDisk("local"))
+	client := tests.New(t, with...)
 	workspace := client.Create(factories.Workspace.State(factories.Onboarding))
 	admin := client.Create(factories.WorkspaceMember.Recycle(workspace).State(factories.Admin))
 	return client.ActingAs(admin.User), workspace
@@ -141,4 +143,22 @@ func TestTheWizardRejectsFilesThatAreNotSpreadsheets(t *testing.T) {
 	uploadToWizard(client, "lista.txt", []byte("sku;nombre\nA;B\n")).AssertInvalid("file")
 	uploadToWizard(client, "lista.csv", []byte("%PDF-1.7\n")).AssertInvalid("file")
 	client.AssertDatabaseCount("catalog_imports", 0)
+}
+
+// Waiting for the worker takes longer than a usual price list takes to import.
+// No worker runs here, so only an import made in the request can end.
+func TestOnlyALongImportWaitsForTheWorker(t *testing.T) {
+	for _, tc := range []struct {
+		rows int
+		want models.ImportStatus
+	}{{2000, models.ImportCompleted}, {2001, models.ImportQueued}} {
+		client, _ := wizardImportSetup(t, laraveltest.Env(map[string]string{"QUEUE_CONNECTION": "database"}))
+		var sheet strings.Builder
+		sheet.WriteString("sku,nombre,precio\n")
+		for i := range tc.rows {
+			fmt.Fprintf(&sheet, "A-%d,Taza,100\n", i)
+		}
+		uploadToWizard(client, "lista.csv", []byte(sheet.String())).AssertRedirect("/bienvenida/producto")
+		client.Get("/bienvenida/producto").AssertProp("import.status", string(tc.want))
+	}
 }

@@ -59,9 +59,10 @@ func Store(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	done := web.RedirectRoute("admin.imports.index", "workspace", access.Workspace.ID)
+	var ended bool
 	review, err := admin.Scoped[models.ImportReview](access).WhereEq("id", form.ReviewID).First(r)
 	if err == nil {
-		err = catalogimport.Confirm(r, access.Member, review, form.Version, form.HideMissing)
+		ended, err = catalogimport.Confirm(r, access.Member, review, form.Version, form.HideMissing)
 	}
 	// A second tap on the button finds its import already in the history.
 	if db.IsNotFound(err) || errors.Is(err, catalogimport.ErrReviewGone) {
@@ -72,6 +73,9 @@ func Store(r *web.Request) *web.Response {
 	}
 	if err != nil {
 		return web.Fail(err)
+	}
+	if ended {
+		return done.With("status", "Importación terminada: mirá el resultado en esta lista.")
 	}
 	return done.With("status", "Importación en curso: el resultado aparece en esta lista.")
 }

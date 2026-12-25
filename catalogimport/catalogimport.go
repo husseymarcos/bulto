@@ -6,6 +6,7 @@ package catalogimport
 
 import (
 	"context"
+	"log/slog"
 
 	"go.laravel.com/db"
 	"go.laravel.com/model"
@@ -41,7 +42,7 @@ func MayHaveAddedProducts(ctx context.Context, workspaceID int64) (bool, error) 
 		Exists(ctx)
 }
 
-// Start stores the spreadsheet and queues its import into the price list,
+// Start stores the spreadsheet and imports it into the price list,
 // which the caller has checked belongs to the member's workspace. The wizard
 // uses it: a new catalog has nothing to review.
 func Start(r *web.Request, member models.WorkspaceMember, priceListID int64, file *web.Upload) error {
@@ -49,32 +50,49 @@ func Start(r *web.Request, member models.WorkspaceMember, priceListID int64, fil
 	if err != nil {
 		return err
 	}
-	return enqueue(r, models.CatalogImport{
+	// A file that can't be read has no rows: the import records why.
+	rows, _, _ := read(r, storagePath)
+	_, err = run(r, models.CatalogImport{
 		WorkspaceID: member.WorkspaceID, PriceListID: priceListID, ImportedByMemberID: member.ID,
 		Filename: file.Name, StoragePath: storagePath,
-	}, func(context.Context) error { return nil })
+	}, len(rows), func(context.Context) error { return nil })
+	return err
 }
 
-// enqueue records an import and queues its job. claim runs in the same
-// transaction as the record; when it fails, nothing is imported and the file
-// is left alone.
-func enqueue(ctx context.Context, imp models.CatalogImport, claim func(context.Context) error) error {
+// maxRowsNow is the most rows imported before answering the member. They take
+// well under a second, less than the worker and the page's polling take to
+// notice a queued job.
+const maxRowsNow = 2000
+
+// run records an import of a file with that many rows and applies it: right
+// away when it is small, or else in the queue. It reports whether the import
+// ended, well or not: the record says how. claim runs in the same transaction
+// as the record; when it fails, nothing is imported and the file is left alone.
+func run(ctx context.Context, imp models.CatalogImport, rows int, claim func(context.Context) error) (ended bool, err error) {
 	imp.Status = models.ImportQueued
-	err := db.Transaction(ctx, func(ctx context.Context) error {
+	err = db.Transaction(ctx, func(ctx context.Context) error {
 		if err := claim(ctx); err != nil {
 			return err
 		}
 		return model.Create(ctx, &imp)
 	})
 	if err != nil {
-		return err
+		return false, err
 	}
 	// The record is committed: a request canceled now must not leave it queued
 	// with no job.
 	ctx = context.WithoutCancel(ctx)
-	if _, err := queue.Dispatch(ctx, ImportCatalog{ImportID: imp.ID}); err != nil {
-		_ = recordFailure(ctx, imp.ID, interruptedMessage)
-		return err
+	job := ImportCatalog{ImportID: imp.ID}
+	if rows <= maxRowsNow {
+		if err := queue.DispatchSync(ctx, job); err != nil {
+			// The job's Failed already told the member.
+			slog.ErrorContext(ctx, "importing a price list failed", "import", imp.ID, "err", err)
+		}
+		return true, nil
 	}
-	return nil
+	if _, err := queue.Dispatch(ctx, job); err != nil {
+		_ = recordFailure(ctx, imp.ID, interruptedMessage)
+		return false, err
+	}
+	return false, nil
 }

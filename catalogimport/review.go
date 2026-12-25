@@ -44,6 +44,8 @@ type Summary struct {
 	Version string `json:"version"`
 
 	missingIDs []int64
+	// rows is how many the file has to import.
+	rows int
 }
 
 // Listed is a count with its first rows.
@@ -138,27 +140,27 @@ func Discard(ctx context.Context, review models.ImportReview) error {
 	return nil
 }
 
-// Confirm queues the import of a reviewed file. version is the Summary the
-// member saw; if the catalog moved since, it answers ErrReviewChanged. With
-// hideMissing, the products that summary listed as missing stop showing once
-// the file is applied.
-func Confirm(ctx context.Context, member models.WorkspaceMember, review models.ImportReview, version string, hideMissing bool) error {
+// Confirm imports a reviewed file. version is the Summary the member saw; if
+// the catalog moved since, it answers ErrReviewChanged. With hideMissing, the
+// products that summary listed as missing stop showing once the file is
+// applied. ended is false when the import was left to the queue.
+func Confirm(ctx context.Context, member models.WorkspaceMember, review models.ImportReview, version string, hideMissing bool) (ended bool, err error) {
 	summary, err := Summarize(ctx, review)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if summary.Version != version {
-		return ErrReviewChanged
+		return false, ErrReviewChanged
 	}
 	var hidden *db.JSON[[]int64]
 	if hideMissing {
 		ids := db.NewJSON(summary.missingIDs)
 		hidden = &ids
 	}
-	return enqueue(ctx, models.CatalogImport{
+	return run(ctx, models.CatalogImport{
 		WorkspaceID: review.WorkspaceID, PriceListID: review.PriceListID, ImportedByMemberID: member.ID,
 		Filename: review.Filename, StoragePath: review.StoragePath, HideProductIDs: hidden,
-	}, func(ctx context.Context) error {
+	}, summary.rows, func(ctx context.Context) error {
 		// The row is the claim: of two confirmations only one deletes it.
 		claimed, err := model.Query[models.ImportReview]().WhereEq("id", review.ID).Delete(ctx)
 		if err == nil && claimed == 0 {
@@ -189,7 +191,7 @@ func Summarize(ctx context.Context, review models.ImportReview) (Summary, error)
 		return Summary{}, err
 	}
 
-	summary := Summary{Products: len(plan.Products)}
+	summary := Summary{Products: len(plan.Products), rows: len(rows)}
 	rejected = append(rejected, rejections(ctx, rows, plan.Rejected)...)
 	slices.SortStableFunc(rejected, func(a, b spreadsheet.RowError) int { return cmp.Compare(a.Row, b.Row) })
 	summary.Rejected = listed(rejected)

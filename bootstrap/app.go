@@ -9,7 +9,6 @@ import (
 	"go.laravel.com/config"
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
-	"go.laravel.com/model"
 	"go.laravel.com/web"
 
 	"app/commands"
@@ -102,7 +101,11 @@ func share(r *web.Request) (inertia.Props, error) {
 			return nil, nil
 		}),
 		"many_workspaces": inertia.Func(func(ctx context.Context) (any, error) {
-			return belongsToManyWorkspaces(ctx, r), nil
+			m, ok := activeMember(ctx)
+			if !ok {
+				return false, nil
+			}
+			return belongsToManyWorkspaces(ctx, m), nil
 		}),
 		"new_quotes": inertia.Func(func(ctx context.Context) (any, error) {
 			m, ok := activeMember(ctx)
@@ -118,14 +121,15 @@ func share(r *web.Request) (inertia.Props, error) {
 	}, nil
 }
 
-// belongsToManyWorkspaces gates the "Empresas" switcher: with a single
-// workspace /admin redirects straight back to its dashboard.
-func belongsToManyWorkspaces(ctx context.Context, r *web.Request) bool {
-	user := models.CurrentUser(r)
-	if user == nil {
-		return false
-	}
-	count, err := model.Query[models.WorkspaceMember]().
-		WhereEq("user_id", user.ID).WhereEq("active", true).Count(ctx)
-	return err == nil && count > 1
+// belongsToManyWorkspaces gates the "Empresas" switcher: since m is already a
+// verified active membership in m.WorkspaceID, checking whether any other
+// active workspace exists is equivalent to COUNT(*) > 1 and stops at the first
+// matching row.
+func belongsToManyWorkspaces(ctx context.Context, m models.WorkspaceMember) bool {
+	exists, err := db.Table("workspace_members").
+		WhereEq("user_id", m.UserID).
+		WhereEq("active", true).
+		WhereNe("workspace_id", m.WorkspaceID).
+		Exists(ctx)
+	return err == nil && exists
 }

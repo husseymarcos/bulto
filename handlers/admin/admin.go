@@ -47,7 +47,10 @@ func Index(r *web.Request) *web.Response {
 			ID: membership.Workspace.ID, Name: membership.Workspace.Name, Role: membership.Role, Logo: logo,
 		})
 	}
-	return inertia.Render("Admin/Workspaces", inertia.Props{"companies": companies})
+	return inertia.Render("Admin/Workspaces", inertia.Props{
+		"companies":       companies,
+		"many_workspaces": len(companies) > 1,
+	})
 }
 
 // company is one row of the list a member of several workspaces picks from.

@@ -44,8 +44,8 @@ type Summary struct {
 	Version string `json:"version"`
 
 	missingIDs []int64
-	// rows is how many the file has to import.
-	rows int
+	// sheet is the parsed file that produced this summary.
+	sheet parsedSheet
 }
 
 // Listed is a count with its first rows.
@@ -110,7 +110,7 @@ func Upload(r *web.Request, member models.WorkspaceMember, priceListID int64, fi
 		WorkspaceID: member.WorkspaceID, PriceListID: priceListID, UploadedByMemberID: member.ID,
 		Filename: file.Name, StoragePath: storagePath,
 	}
-	if _, _, err := read(r, storagePath); err != nil {
+	if _, _, err := readSheet(r, storagePath); err != nil {
 		_ = storage.Delete(r, storagePath)
 		return models.ImportReview{}, err
 	}
@@ -160,7 +160,7 @@ func Confirm(ctx context.Context, member models.WorkspaceMember, review models.I
 	return run(ctx, models.CatalogImport{
 		WorkspaceID: review.WorkspaceID, PriceListID: review.PriceListID, ImportedByMemberID: member.ID,
 		Filename: review.Filename, StoragePath: review.StoragePath, HideProductIDs: hidden,
-	}, summary.rows, func(ctx context.Context) error {
+	}, summary.sheet, func(ctx context.Context) error {
 		// The row is the claim: of two confirmations only one deletes it.
 		claimed, err := model.Query[models.ImportReview]().WhereEq("id", review.ID).Delete(ctx)
 		if err == nil && claimed == 0 {
@@ -174,7 +174,7 @@ func Confirm(ctx context.Context, member models.WorkspaceMember, review models.I
 // writer says what each row would do, as it will when the file is imported.
 // It writes nothing.
 func Summarize(ctx context.Context, review models.ImportReview) (Summary, error) {
-	rows, rejected, err := read(ctx, review.StoragePath)
+	rows, unread, err := readSheet(ctx, review.StoragePath)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -182,7 +182,7 @@ func Summarize(ctx context.Context, review models.ImportReview) (Summary, error)
 	if err != nil {
 		return Summary{}, err
 	}
-	missing, err := missingFrom(ctx, review.WorkspaceID, rows, rejected)
+	missing, err := missingFrom(ctx, review.WorkspaceID, rows, unread)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -191,8 +191,11 @@ func Summarize(ctx context.Context, review models.ImportReview) (Summary, error)
 		return Summary{}, err
 	}
 
-	summary := Summary{Products: len(plan.Products), rows: len(rows)}
-	rejected = append(rejected, rejections(ctx, rows, plan.Rejected)...)
+	summary := Summary{
+		Products: len(plan.Products),
+		sheet:    parsedSheet{path: review.StoragePath, rows: rows, unread: unread},
+	}
+	rejected := append(slices.Clone(unread), rejections(ctx, rows, plan.Rejected)...)
 	slices.SortStableFunc(rejected, func(a, b spreadsheet.RowError) int { return cmp.Compare(a.Row, b.Row) })
 	summary.Rejected = listed(rejected)
 	var inactive []Named
@@ -284,6 +287,8 @@ func missingFrom(ctx context.Context, workspaceID int64, rows []spreadsheet.Row,
 	}
 	return slices.DeleteFunc(active, func(product storedProduct) bool { return named[product.SKU] }), nil
 }
+
+var readSheet = read
 
 // read loads and parses a stored price list. What it cannot read is a
 // *spreadsheet.FileError, worded for the wholesaler.

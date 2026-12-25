@@ -46,8 +46,7 @@ type priceRow struct {
 // parameter per tier and scans the list's items through the
 // (price_list_id, packaging_tier_id) index, filtering in Go. Past
 // roughly a thousand tiers, binding and preparing that many
-// parameters costs more than the scan; requests that large come from
-// resolving most of a list (ProductPrices over a catalog).
+// parameters costs more than the scan.
 const pricesScanAbove = 1024
 
 // Prices is the per-unit cents of each requested tier that has a price in the
@@ -127,13 +126,16 @@ type TierPrice struct {
 	PackPriceCents *string `json:"pack_price_cents"`
 }
 
-// tierRow is the four columns ProductPrices reads from
-// packaging_tiers, projected the same way as priceRow.
-type tierRow struct {
-	ID           int64  `db:"id"`
-	ProductID    int64  `db:"product_id"`
-	Label        string `db:"label"`
-	UnitsPerPack int64  `db:"units_per_pack"`
+// tierPriceRow is the six columns ProductPrices reads from
+// packaging_tiers left-joined to price_list_items, projected the same
+// way as priceRow.
+type tierPriceRow struct {
+	ID             int64  `db:"id"`
+	ProductID      int64  `db:"product_id"`
+	Label          string `db:"label"`
+	UnitsPerPack   int64  `db:"units_per_pack"`
+	UnitPriceCents *int64 `db:"unit_price_cents"`
+	PackPriceCents *int64 `db:"pack_price_cents"`
 }
 
 // ProductPrices groups one page of products' tiers by product, each
@@ -144,27 +146,34 @@ func (s Service) ProductPrices(ctx context.Context, listID int64, productIDs []i
 		return out, nil
 	}
 	tiers, err := db.Table("packaging_tiers").
-		Select("id", "product_id", "label", "units_per_pack").
-		WhereEq("workspace_id", s.workspaceID).WhereIn("product_id", productIDs).
-		OrderBy("sort_order").OrderBy("id").Get[tierRow](ctx)
-	if err != nil {
-		return nil, err
-	}
-	tierIDs := make([]int64, 0, len(tiers))
-	for _, tier := range tiers {
-		tierIDs = append(tierIDs, tier.ID)
-	}
-	prices, err := s.tierPrices(ctx, listID, tierIDs)
+		Select(
+			"packaging_tiers.id",
+			"packaging_tiers.product_id",
+			"packaging_tiers.label",
+			"packaging_tiers.units_per_pack",
+			"price_list_items.unit_price_cents",
+			"price_list_items.pack_price_cents",
+		).
+		LeftJoinOn("price_list_items", func(q *db.Query) *db.Query {
+			return q.WhereColumn("price_list_items.packaging_tier_id", "=", "packaging_tiers.id").
+				WhereEq("price_list_items.workspace_id", s.workspaceID).
+				WhereEq("price_list_items.price_list_id", listID)
+		}).
+		WhereEq("packaging_tiers.workspace_id", s.workspaceID).
+		WhereIn("packaging_tiers.product_id", productIDs).
+		OrderBy("packaging_tiers.sort_order").
+		OrderBy("packaging_tiers.id").
+		Get[tierPriceRow](ctx)
 	if err != nil {
 		return nil, err
 	}
 	for _, tier := range tiers {
 		row := TierPrice{ID: tier.ID, Label: tier.Label, UnitsPerPack: tier.UnitsPerPack}
-		if price, ok := prices[tier.ID]; ok {
-			unit := strconv.FormatInt(price.UnitCents, 10)
+		if tier.UnitPriceCents != nil {
+			unit := strconv.FormatInt(*tier.UnitPriceCents, 10)
 			row.UnitPriceCents = &unit
-			if price.PackCents != nil {
-				pack := strconv.FormatInt(*price.PackCents, 10)
+			if tier.PackPriceCents != nil {
+				pack := strconv.FormatInt(*tier.PackPriceCents, 10)
 				row.PackPriceCents = &pack
 			}
 		}

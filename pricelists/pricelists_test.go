@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
+	"go.laravel.com"
 	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
@@ -16,6 +19,42 @@ import (
 	"app/pricelists"
 	"app/tests"
 )
+
+type queryRecorder struct {
+	mu      sync.Mutex
+	active  bool
+	queries []db.ExecutedQuery
+}
+
+func (r *queryRecorder) Install(_ testing.TB, options *laravel.Options) {
+	prev := options.QueryListener
+	options.QueryListener = func(ctx context.Context, q db.ExecutedQuery) {
+		if prev != nil {
+			prev(ctx, q)
+		}
+		r.mu.Lock()
+		if r.active {
+			r.queries = append(r.queries, q)
+		}
+		r.mu.Unlock()
+	}
+}
+
+func (r *queryRecorder) record(fn func()) []db.ExecutedQuery {
+	r.mu.Lock()
+	r.queries = nil
+	r.active = true
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		r.active = false
+		r.mu.Unlock()
+	}()
+	fn()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.queries)
+}
 
 type listSetup struct {
 	client    *laraveltest.Client
@@ -658,6 +697,185 @@ func TestProductPricesGroupsTiersByProduct(t *testing.T) {
 	}
 	if _, ok := got[lonely.ID]; ok {
 		t.Fatalf("tier-less product present in %+v", got)
+	}
+}
+
+func TestProductPricesSingleQuerySortOrderAndIsolation(t *testing.T) {
+	rec := &queryRecorder{}
+	client := tests.New(t, rec)
+	ctx := client.Context()
+	workspace := client.Create(factories.Workspace)
+	svc := pricelists.New(workspace.ID)
+
+	list, err := svc.Create(ctx, pricelists.Input{Name: "Mayorista", Currency: models.ARS, ShowPrices: true, IsDefault: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherList, err := svc.Create(ctx, pricelists.Input{Name: "Minorista", Currency: models.ARS, ShowPrices: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	p1 := client.Create(factories.Product.Recycle(workspace), func(p *models.Product) { p.SKU = "SKU-PPQ-1" })
+	p2 := client.Create(factories.Product.Recycle(workspace), func(p *models.Product) { p.SKU = "SKU-PPQ-2" })
+	lonely := client.Create(factories.Product.Recycle(workspace), func(p *models.Product) { p.SKU = "SKU-PPQ-3" })
+
+	// Create tiers out of sort_order to verify ORDER BY sort_order, id.
+	tLate := client.Create(factories.PackagingTier.Recycle(workspace).For("product", p1).State(factories.Units("Bulto x48", 48, 1)), func(pt *models.PackagingTier) {
+		pt.SortOrder = 20
+	})
+	tFirst := client.Create(factories.PackagingTier.Recycle(workspace).For("product", p1).State(factories.Units("Unidad", 1, 1)), func(pt *models.PackagingTier) {
+		pt.SortOrder = 10
+	})
+	tSecond := client.Create(factories.PackagingTier.Recycle(workspace).For("product", p1).State(factories.Units("Caja x12", 12, 1)), func(pt *models.PackagingTier) {
+		pt.SortOrder = 10
+	})
+	tZero := client.Create(factories.PackagingTier.Recycle(workspace).For("product", p2).State(factories.Units("Unidad", 1, 1)), func(pt *models.PackagingTier) {
+		pt.SortOrder = 0
+	})
+
+	if err := svc.SetPrice(ctx, list.ID, tFirst.ID, cents(85000)); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetPackPrice(ctx, list.ID, tSecond.ID, 12000); err != nil {
+		t.Fatal(err)
+	}
+	// Price tLate only in otherList so it must stay unpriced (nil) in list.
+	if err := svc.SetPrice(ctx, otherList.ID, tLate.ID, cents(99900)); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetPrice(ctx, list.ID, tZero.ID, cents(0)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Foreign workspace data must never leak even when its product ID is requested.
+	otherWS := client.Create(factories.Workspace)
+	otherSvc := pricelists.New(otherWS.ID)
+	otherWSList, err := otherSvc.Create(ctx, pricelists.Input{Name: "Foreign", Currency: models.ARS, ShowPrices: true, IsDefault: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreignProduct := client.Create(factories.Product.Recycle(otherWS), func(p *models.Product) { p.SKU = "SKU-PPQ-FOREIGN" })
+	foreignTier := client.Create(factories.PackagingTier.Recycle(otherWS).For("product", foreignProduct).State(factories.Units("Unidad", 1, 1)))
+	if err := otherSvc.SetPrice(ctx, otherWSList.ID, foreignTier.ID, cents(500)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Empty productIDs must execute 0 queries.
+	var empty map[int64][]pricelists.TierPrice
+	emptyQueries := rec.record(func() {
+		empty, err = svc.ProductPrices(ctx, list.ID, nil)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(empty) != 0 {
+		t.Fatalf("empty productIDs = %+v, want empty map", empty)
+	}
+	if len(emptyQueries) != 0 {
+		t.Fatalf("empty productIDs ran %d queries, want 0", len(emptyQueries))
+	}
+
+	// Non-empty productIDs must execute exactly 1 query.
+	var got map[int64][]pricelists.TierPrice
+	queries := rec.record(func() {
+		got, err = svc.ProductPrices(ctx, list.ID, []int64{p1.ID, p2.ID, lonely.ID, foreignProduct.ID})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(queries) != 1 {
+		t.Errorf("ProductPrices ran %d queries, want 1", len(queries))
+		for i, q := range queries {
+			t.Logf("query[%d]: %s", i, q.SQL)
+		}
+	}
+
+	if len(got) != 2 {
+		t.Fatalf("got %d products (%+v), want 2", len(got), got)
+	}
+	if _, ok := got[lonely.ID]; ok {
+		t.Fatalf("lonely product present in %+v", got)
+	}
+	if _, ok := got[foreignProduct.ID]; ok {
+		t.Fatalf("foreign product present in %+v", got)
+	}
+
+	p1Rows := got[p1.ID]
+	if len(p1Rows) != 3 {
+		t.Fatalf("p1 tiers = %+v, want 3", p1Rows)
+	}
+	if p1Rows[0].ID != tFirst.ID || p1Rows[0].UnitPriceCents == nil || *p1Rows[0].UnitPriceCents != "85000" || p1Rows[0].PackPriceCents != nil {
+		t.Fatalf("p1Rows[0] = %+v, want tFirst unit=85000 pack=nil", p1Rows[0])
+	}
+	if p1Rows[1].ID != tSecond.ID || p1Rows[1].UnitPriceCents == nil || *p1Rows[1].UnitPriceCents != "1000" || p1Rows[1].PackPriceCents == nil || *p1Rows[1].PackPriceCents != "12000" {
+		t.Fatalf("p1Rows[1] = %+v, want tSecond unit=1000 pack=12000", p1Rows[1])
+	}
+	if p1Rows[2].ID != tLate.ID || p1Rows[2].UnitPriceCents != nil || p1Rows[2].PackPriceCents != nil {
+		t.Fatalf("p1Rows[2] = %+v, want tLate unpriced (nil, nil)", p1Rows[2])
+	}
+
+	p2Rows := got[p2.ID]
+	if len(p2Rows) != 1 || p2Rows[0].ID != tZero.ID || p2Rows[0].UnitPriceCents == nil || *p2Rows[0].UnitPriceCents != "0" || p2Rows[0].PackPriceCents != nil {
+		t.Fatalf("p2Rows = %+v, want tZero unit=0 pack=nil", p2Rows)
+	}
+}
+
+func BenchmarkProductPrices(b *testing.B) {
+	client := tests.New(b)
+	ctx := client.Context()
+	workspace := client.Create(factories.Workspace)
+	svc := pricelists.New(workspace.ID)
+
+	list, err := svc.Create(ctx, pricelists.Input{Name: "Mayorista", Currency: models.ARS, ShowPrices: true, IsDefault: true})
+	if err != nil {
+		b.Fatal(err)
+	}
+	otherList, err := svc.Create(ctx, pricelists.Input{Name: "Minorista", Currency: models.ARS, ShowPrices: true})
+	if err != nil {
+		b.Fatal(err)
+	}
+
+	const (
+		numProducts     = 50
+		tiersPerProduct = 3
+	)
+	productIDs := make([]int64, numProducts)
+	for i := range numProducts {
+		p := client.Create(factories.Product.Recycle(workspace), func(p *models.Product) {
+			p.SKU = fmt.Sprintf("SKU-BPP-%04d", i)
+		})
+		productIDs[i] = p.ID
+		for tIdx := range tiersPerProduct {
+			tier := client.Create(factories.PackagingTier.Recycle(workspace).For("product", p).
+				State(factories.Units(fmt.Sprintf("Tier %d", tIdx), int64(tIdx+1), 1)), func(pt *models.PackagingTier) {
+				pt.SortOrder = int64(tIdx)
+			})
+			if tIdx == 0 {
+				if err := svc.SetPrice(ctx, list.ID, tier.ID, cents(1000+int64(i))); err != nil {
+					b.Fatal(err)
+				}
+			} else if tIdx == 1 {
+				if err := svc.SetPackPrice(ctx, list.ID, tier.ID, 5000+int64(i)); err != nil {
+					b.Fatal(err)
+				}
+			}
+			if err := svc.SetPrice(ctx, otherList.ID, tier.ID, cents(2000+int64(i))); err != nil {
+				b.Fatal(err)
+			}
+		}
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		got, err := svc.ProductPrices(ctx, list.ID, productIDs)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if len(got) != numProducts {
+			b.Fatalf("len(got) = %d, want %d", len(got), numProducts)
+		}
 	}
 }
 

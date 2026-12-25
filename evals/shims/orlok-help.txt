@@ -1,0 +1,71 @@
+usage: orlok COMMAND
+
+navigation:
+  open URL            open a page (starts Chrome the first time)
+  back | forward      go back or forward in history
+  reload              reload the current page
+  tabs                list open tabs
+  tab N|new|close     switch to tab N, open a new tab, or close a tab
+  frame SEL|top       switch into an iframe (css=..., index, or name) or back to top
+
+interact:
+  click TEXT          press a button, link or anything showing TEXT
+  dblclick TEXT       double-click an element
+  rightclick TEXT     right-click an element
+  hover TEXT          move the pointer over an element
+  drag FROM TO        drag FROM onto TO
+  type FIELD TEXT     fill in the field with that label or placeholder (--append to keep text)
+  select FIELD OPT    choose an option in a <select> dropdown
+  check|uncheck TEXT  set a checkbox or radio button on or off
+  upload FIELD FILE   upload one or more comma-separated files to a file input
+  press KEY           Enter, Escape, Tab, ArrowDown, Control+a, Shift+Tab, ...
+  scroll TARGET       up, down, top, bottom, or an element to scroll into view
+
+inspect & capture:
+  see                 list the headings, buttons, links and fields on screen
+  url | title         print the current page URL or title
+  text [TARGET]       print the page or element text
+  html [TARGET]       print the page or element HTML
+  wait TEXT           wait until TEXT is on the page (--gone, --url, --timeout MS)
+  shot FILE.png       save a screenshot (.jpg works too; --el TEXT captures one element)
+  pdf FILE.pdf        save the page as a PDF
+  downloads           list downloaded files
+  console [clear]     print or clear captured console messages
+  network [clear]     print or clear captured network requests
+  eval CODE           run JavaScript in the page and print the result
+
+state, emulation & interception:
+  cookies [set|clear] list, set, or clear browser cookies
+  storage [get|set|clear] read or write localStorage (--session for sessionStorage)
+  state save|load F   save or load Playwright-compatible storageState JSON
+  header [K V|clear]  persist extra HTTP headers
+  emulate MODE [VAL]  dark|light|print|screen|offline|online|phone|geo|tz|ua|reset
+  route [add|clear]   mock or abort matching requests (--abort, --status, --body, --type)
+  dialog MODE [TEXT]  accept|dismiss|prompt TEXT|reset
+  batch               run multiple commands from stdin over one connection
+  close               quit Chrome and forget its cookies
+
+options:
+  --phone             emulate a mobile phone (360x740, touch + mobile UA)
+  --size WxH          any other size; the default is 1280x800 (with open)
+  --headed            show the browser window (with open)
+  --shot FILE.png     also save a screenshot after the command
+  --el TEXT           capture only this element (with shot / --shot)
+  --full              capture the whole page, not just the screen
+  --scale N           pixels per point in screenshots, 1 to 3 (default 1)
+  --nth N             use match N when several share the same text
+  --append            append to existing field text instead of replacing (with type)
+  --frame SEL         run this command inside iframe SEL
+  --session           use sessionStorage instead of localStorage (with storage)
+  --header K:V        add a one-shot HTTP header
+  --gone | --url      wait for text to disappear or URL to match (with wait)
+  --timeout MS        custom timeout in ms (with wait)
+  --abort             abort matching requests (with route add)
+  --status N          mock HTTP status code (with route add)
+  --body TEXT         mock response body (with route add)
+  --type MIME         mock Content-Type header (with route add)
+  --name NAME         a separate browser with its own cookies
+
+TEXT can also be a selector: css=#save
+Set ORLOK_CHROME to choose the browser, and ORLOK_NO_SANDBOX=1 inside containers.
+Chrome closes after 15 minutes without a command. ORLOK_IDLE sets the minutes; 0 keeps it open.

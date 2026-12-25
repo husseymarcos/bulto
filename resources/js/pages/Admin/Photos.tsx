@@ -6,7 +6,7 @@ import { Button, buttonClass } from '../../components/ui';
 import { shrinkPhoto } from '../../lib/photo';
 import { matchPhotos } from '../../lib/photoMatch';
 
-type Product = { id: number; sku: string; name: string; has_photo: boolean };
+type Product = { id: number; sku: string; has_photo: boolean };
 type Upload = { file: File; product: Product };
 type Progress = { total: number; done: number; failed: Upload[]; finished: boolean };
 

@@ -120,6 +120,15 @@ func (v Visit) PhoneRequired(ctx context.Context) (bool, error) {
 // owner's own, or else the workspace default. It is false when neither
 // is usable.
 func (v Visit) handoffPhone(ctx context.Context) (phone.Phone, bool, error) {
+	if owner := v.Link.CreatedByMember; owner != nil {
+		if owner.Active {
+			if number, ok := usablePhone(owner.WhatsappNumber); ok {
+				return number, true, nil
+			}
+		}
+		number, ok := usablePhone(v.Workspace.WhatsappDefault)
+		return number, ok, nil
+	}
 	owner, err := model.Query[models.WorkspaceMember]().
 		WhereEq("workspace_id", v.Link.WorkspaceID).WhereEq("id", v.Link.CreatedByMemberID).First(ctx)
 	if err != nil && !db.IsNotFound(err) {

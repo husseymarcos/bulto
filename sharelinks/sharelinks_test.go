@@ -531,6 +531,15 @@ func TestResolveAvailablePopulatesLinkRelations(t *testing.T) {
 	s := newLinkSetup(t)
 	ctx := s.ctx()
 
+	const repPhone = "+54 9 11 1234-5678"
+	if err := model.Update(ctx, &s.member, db.Values{"whatsapp_number": repPhone, "active": true}); err != nil {
+		t.Fatal(err)
+	}
+	storedMember, err := model.Find[models.WorkspaceMember](ctx, s.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	open, err := s.svc.Create(ctx, s.fullInput())
 	if err != nil {
 		t.Fatal(err)
@@ -542,6 +551,20 @@ func TestResolveAvailablePopulatesLinkRelations(t *testing.T) {
 	if resolved.Link.Workspace == nil || resolved.Link.Workspace.ID != s.workspace.ID ||
 		resolved.Link.PriceList == nil || resolved.Link.PriceList.ID != s.list.ID {
 		t.Fatalf("link relations = workspace %v, price list %v, want both loaded", resolved.Link.Workspace, resolved.Link.PriceList)
+	}
+	owner := resolved.Link.CreatedByMember
+	if owner == nil {
+		t.Fatal("link.CreatedByMember = nil, want populated member")
+	}
+	if owner.ID != storedMember.ID ||
+		owner.WorkspaceID != storedMember.WorkspaceID ||
+		owner.UserID != storedMember.UserID ||
+		owner.Role != storedMember.Role ||
+		owner.WhatsappNumber == nil || *owner.WhatsappNumber != repPhone ||
+		owner.Active != storedMember.Active ||
+		!owner.CreatedAt.Equal(storedMember.CreatedAt) ||
+		!owner.UpdatedAt.Equal(storedMember.UpdatedAt) {
+		t.Fatalf("link.CreatedByMember = %+v, want %+v", *owner, storedMember)
 	}
 
 	// An expired link resolves to the zero Resolved without loading its
@@ -560,7 +583,7 @@ func TestResolveAvailablePopulatesLinkRelations(t *testing.T) {
 		t.Fatalf("expired resolve = ok %v, err %v, want unavailable", ok, err)
 	}
 	if resolved.Link.ID != 0 || resolved.Workspace.ID != 0 || resolved.PriceList.ID != 0 ||
-		resolved.Link.Workspace != nil || resolved.Link.PriceList != nil {
+		resolved.Link.Workspace != nil || resolved.Link.PriceList != nil || resolved.Link.CreatedByMember != nil {
 		t.Fatalf("expired resolve = %+v, want the zero Resolved", resolved)
 	}
 }
@@ -581,8 +604,9 @@ func TestResolveAvailableLink(t *testing.T) {
 		got.Token != open.Token || got.Scope != open.Scope || !got.Active {
 		t.Fatalf("got = %+v, want %+v", got, open)
 	}
-	if got.Workspace != nil || got.PriceList != nil {
-		t.Fatalf("ResolveAvailableLink should not preload relations, got workspace=%v priceList=%v", got.Workspace, got.PriceList)
+	if got.Workspace != nil || got.PriceList != nil || got.CreatedByMember != nil {
+		t.Fatalf("ResolveAvailableLink should not preload relations, got workspace=%v priceList=%v member=%v",
+			got.Workspace, got.PriceList, got.CreatedByMember)
 	}
 
 	exp := s.fullInput()

@@ -1,6 +1,7 @@
 package product
 
 import (
+	"context"
 	"errors"
 	"math"
 	"strings"
@@ -89,19 +90,19 @@ func Create(r *web.Request) *web.Response {
 		return onboarding.Fail(err)
 	}
 	wizard := setup.For(access.Workspace, access.Member)
-	product, err := wizard.TypedProduct(r)
-	if err != nil {
-		return web.Fail(err)
-	}
-	currency, err := wizard.Currency(r)
-	if err != nil {
-		return web.Fail(err)
-	}
 	props := inertia.Props{
-		"workspace": access.Workspace, "product": nil, "currency": currency, "import": nil,
-	}
-	if product != nil {
-		props["product"] = product
+		"workspace": access.Workspace,
+		"product": inertia.Func(func(ctx context.Context) (any, error) {
+			product, err := wizard.TypedProduct(ctx)
+			if err != nil || product == nil {
+				return nil, err
+			}
+			return product, nil
+		}),
+		"currency": inertia.Func(func(ctx context.Context) (any, error) {
+			return wizard.Currency(ctx)
+		}),
+		"import": nil,
 	}
 	latest, err := admin.Scoped[models.CatalogImport](access).OrderByDesc("id").First(r)
 	if err != nil && !db.IsNotFound(err) {

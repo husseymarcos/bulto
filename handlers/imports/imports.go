@@ -1,6 +1,7 @@
 package imports
 
 import (
+	"context"
 	"errors"
 
 	"go.laravel.com/db"
@@ -34,17 +35,17 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	workspace := access.Workspace
-	lists, err := admin.Scoped[models.PriceList](access).OrderBy("name").OrderBy("id").Get(r)
-	if err != nil {
-		return web.Fail(err)
-	}
 	imports, err := admin.Scoped[models.CatalogImport](access).
 		OrderByDesc("created_at").OrderByDesc("id").SimplePaginate(r, r.Page(30))
 	if err != nil {
 		return web.Fail(err)
 	}
 	return inertia.Render("Admin/Import", inertia.Props{
-		"workspace": workspace, "lists": lists, "imports": imports,
+		"workspace": workspace,
+		"lists": inertia.Func(func(ctx context.Context) (any, error) {
+			return admin.Scoped[models.PriceList](access).OrderBy("name").OrderBy("id").Get(ctx)
+		}),
+		"imports": imports,
 	})
 }
 

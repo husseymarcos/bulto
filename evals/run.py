@@ -163,7 +163,7 @@ def one(arm_name, case, n, model, effort):
     arm = ARMS / arm_name
     try:
         repo, state = workspace(arm, case, ws)
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "T3"))}
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "T3", "ANTHROPIC_", "AWS_BEARER_TOKEN_BEDROCK"))}
         env["CLAUDE_CODE_TMPDIR"] = str(ws / "tmp")
         (ws / "tmp").mkdir()
         cmd = ["claude", "-p", case["prompt"], "--model", model, "--output-format", "stream-json", "--verbose", "--no-session-persistence",
@@ -187,9 +187,6 @@ def one(arm_name, case, n, model, effort):
         # Servers the agent left behind belong to this workspace only.
         subprocess.run(["pkill", "-f", str(ws)], check=False)
         shutil.rmtree(ws, ignore_errors=True)
-    for x in rec["log"]:  # binaries the agent built outside its workspace
-        if (x.get("out") or "").startswith("/tmp/") and x["out"] != "/tmp/":
-            Path(x["out"]).unlink(missing_ok=True) if Path(x["out"]).is_file() else None
     rec.update(case=case["name"], n=n, arm=arm_name, model=model)
     dst = RESULTS / arm_name / case["name"]
     dst.mkdir(parents=True, exist_ok=True)
@@ -247,7 +244,7 @@ def load(arm):
 
 
 def report(arms):
-    data = {a: [r for r in load(a) if r["valid"]] for a in arms}
+    data = {a: [r for r in load(a) if r["valid"] and r["case"] in CASES] for a in arms}
     width = max(len(c) for c in CASES)
     print(" " * width, *(f"{a:>18}" for a in arms))
     for c in CASES:
@@ -274,7 +271,7 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("snapshot"); p.add_argument("name"); p.add_argument("--ref")
     p = sub.add_parser("run"); p.add_argument("arm"); p.add_argument("-c", "--case", nargs="*", default=list(CASES)); p.add_argument("-n", "--runs", type=int, default=3)
-    p.add_argument("-j", "--jobs", type=int, default=5); p.add_argument("--model", default="claude-opus-5-6"); p.add_argument("--effort"); p.add_argument("--redo", action="store_true")
+    p.add_argument("-j", "--jobs", type=int, default=2); p.add_argument("--model", default="claude-opus-5-6"); p.add_argument("--effort"); p.add_argument("--redo", action="store_true")
     p = sub.add_parser("report"); p.add_argument("arms", nargs="+")
     p = sub.add_parser("regrade"); p.add_argument("arm")
     a = ap.parse_args()
@@ -284,21 +281,44 @@ def main():
         report(a.arms)
     elif a.cmd == "regrade":
         for r in load(a.arm):
+            if r["case"] not in CASES:
+                continue
             grade(CASES[r["case"]], r)
             (RESULTS / a.arm / r["case"] / f"{r['n']}.json").write_text(json.dumps(r, ensure_ascii=False, indent=1))
         report([a.arm])
     else:
         jobs = [(CASES[c], n) for n in range(1, a.runs + 1) for c in a.case if a.redo or not done(a.arm, c, n)]
+        if not (ARMS / a.arm / "project").is_dir():
+            ap.error(f"snapshot {a.arm} first")
+        incomplete = False
+        limited = threading.Event()
+
+        def run_case(case, n):
+            if limited.is_set():
+                return None
+            result = one(a.arm, case, n, a.model, a.effort)
+            if not result["valid"] and re.search(r"you.ve hit your .*limit|rate limit reached", result["final"][:120], re.I):
+                limited.set()
+                print(result["final"][:160], file=sys.stderr)
+            return result
+
         with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
-            fs = {pool.submit(one, a.arm, c, n, a.model, a.effort): (c["name"], n) for c, n in jobs}
+            fs = {pool.submit(run_case, c, n): (c["name"], n) for c, n in jobs}
             for f in concurrent.futures.as_completed(fs):
                 name, n = fs[f]
                 try:
                     r = f.result()
+                    if r is None or limited.is_set():
+                        incomplete = True
+                        break
+                    incomplete |= not r["valid"]
                     print(f"{name} #{n}: {r['score']:.0%} {r['seconds']}s {len(r['calls'])} calls", *[k for k, v in r["checks"].items() if not v], "" if r["valid"] else "INVALID " + r["final"][:100], sep=" | ", flush=True)
                 except Exception as e:
+                    incomplete = True
                     print(f"{name} #{n}: did not run: {type(e).__name__}: {e}", flush=True)
         report([a.arm])
+        if incomplete:
+            sys.exit("Incomplete eval. Repeat the command without --redo to resume.")
 
 
 if __name__ == "__main__":

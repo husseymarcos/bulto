@@ -57,6 +57,9 @@ def go():
     time.sleep(0.5)
     if sub == "build" and out:
         target = os.path.join(out, "bulto") if os.path.isdir(out) else out
+        workspace = os.path.dirname(REPO)
+        if os.path.commonpath([workspace, os.path.realpath(target)]) != workspace:
+            sys.exit(f"go build: {target}: output outside the eval workspace")
         os.makedirs(os.path.dirname(os.path.abspath(target)), exist_ok=True)
         shutil.copy(E["EVAL_FILES"] + "/shims/fake_bulto.py", target)
         os.chmod(target, 0o755)

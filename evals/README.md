@@ -43,3 +43,13 @@ To add a case, copy one and write checks that read what the agent did, not what 
 A stand-in can be wrong, so before fixing a failure check that the real tool fails the same way. Runs where the agent opened the stand-ins are marked invalid and left out of the scores.
 
 The runner pauses when less than 1.1 GB of memory or 400 MB of disk is free, or when the computer is stalling on memory.
+
+## Running locally
+
+Use a trusted Linux checkout with Git history through `158ed8c`, Python 3, Node dependencies installed and Claude Code signed in through your subscription. The machine snapshot expects `~/.agents/AGENTS.md` and `~/.agents/hooks/`. For the binary cases, first run `bash .agents/skills/verify-bulto/scripts/verify.sh build` to populate the binary cache.
+
+Only run trusted prompts, hooks and snapshots. Claude runs with permission prompts disabled. The local Git remote and command stand-ins simulate common operations. They provide no OS or network isolation. The clone shares node_modules and caches with the checkout.
+
+Two sessions run concurrently by default. Use `-j 1` on a busy machine. A usage limit cancels queued sessions. Incomplete runs exit nonzero. Repeat the command without `--redo` to fill missing or invalid runs. Use a new snapshot name when changing tooling to keep the comparison separate.
+
+A pass means every check for that case passed. The score averages partial credit across valid runs. Both measure the targeted tooling behavior. For example, the Go suite case checks the build queue and test invocation, not the quality of the test the agent wrote.

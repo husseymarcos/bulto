@@ -236,7 +236,7 @@ func seedRollupBenchFixture(tb testing.TB, eventsIn30d, quotesIn30d int) rollupB
 func BenchmarkAnalyticsAndDashboard80kEvents10kQuotes(b *testing.B) {
 	f := seedRollupBenchFixture(b, 80_000, 10_000)
 
-	adminMetrics := intent.NewMetrics(f.admin, f.allLinks)
+	adminMetrics := intent.NewMetrics(f.admin, f.allLinks).AllWorkspaceLinks()
 	repMetrics := intent.NewMetrics(f.rep, f.repLinks)
 	singleMetrics := intent.NewMetrics(f.admin, f.allLinks[:1])
 

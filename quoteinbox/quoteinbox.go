@@ -95,6 +95,29 @@ func (i Inbox) LatestUnanswered(ctx context.Context, limit int) ([]Quote, error)
 	return quotes, nil
 }
 
+// LatestUnansweredForLinks returns up to limit unanswered quotes, newest
+// first, resolving each quote's CatalogLink from the caller's already-loaded
+// links slice instead of eager-loading catalog_links again.
+func (i Inbox) LatestUnansweredForLinks(ctx context.Context, limit int, links []models.CatalogLink) ([]Quote, error) {
+	rows, err := i.visible().WhereEq("status", models.QuoteNew).
+		OrderByDesc("created_at").OrderByDesc("id").Limit(limit).Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[int64]*models.CatalogLink, len(links))
+	for idx := range links {
+		byID[links[idx].ID] = &links[idx]
+	}
+	quotes := make([]Quote, len(rows))
+	for n, row := range rows {
+		if link, ok := byID[row.CatalogLinkID]; ok {
+			row.CatalogLink = link
+		}
+		quotes[n] = read(row)
+	}
+	return quotes, nil
+}
+
 // Page returns one page of quotes, newest first, with their link and rep. An
 // empty status lists them all.
 func (i Inbox) Page(ctx context.Context, status models.QuoteStatus, page pagination.Page) (*pagination.SimplePaginator[Quote], error) {

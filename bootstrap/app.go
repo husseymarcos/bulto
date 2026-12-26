@@ -41,6 +41,11 @@ func Options() laravel.Options {
 
 			m.Web.Append(auth.Session[models.User]{})
 
+			// After the session, so CurrentUser works: resolve the
+			// route-workspace membership once for share() and the
+			// admin handlers to share.
+			m.Web.Append(activeMemberResolver{})
+
 			m.Web.Append(inertia.Middleware{
 				Share:          share,
 				ErrorPage:      "Error",
@@ -78,7 +83,7 @@ func share(r *web.Request) (inertia.Props, error) {
 			if err != nil {
 				return
 			}
-			m, err := models.ActiveMember(ctx, user.ID, workspaceID)
+			m, err := models.ActiveMemberCached(ctx, user.ID, workspaceID)
 			if err != nil {
 				return
 			}

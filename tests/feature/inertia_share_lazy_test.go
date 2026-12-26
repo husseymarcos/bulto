@@ -41,7 +41,7 @@ func TestInertiaShareQueriesAreLazy(t *testing.T) {
 	t.Logf("PUT redirect: total=%d workspace_members=%d quotes=%d",
 		len(putQueries), countTableSelects(putQueries, "workspace_members"), countTableSelects(putQueries, "quote_requests"))
 	if got := countTableSelects(putQueries, "workspace_members"); got != 2 {
-		t.Errorf("PUT redirect queried workspace_members %d times, want 2 (handler ResolveAdmin + Write only)\nqueries:\n%s",
+		t.Errorf("PUT redirect queried workspace_members %d times, want 2 (middleware ActiveMember + Write re-check only)\nqueries:\n%s",
 			got, strings.Join(putQueries, "\n"))
 	}
 	if got := countTableSelects(putQueries, "quote_requests"); got != 0 {
@@ -61,7 +61,7 @@ func TestInertiaShareQueriesAreLazy(t *testing.T) {
 	t.Logf("POST 204 photo: total=%d workspace_members=%d quotes=%d",
 		len(photoQueries), countTableSelects(photoQueries, "workspace_members"), countTableSelects(photoQueries, "quote_requests"))
 	if got := countTableSelects(photoQueries, "workspace_members"); got != 2 {
-		t.Errorf("POST 204 photo queried workspace_members %d times, want 2 (handler ResolveAdmin + Write only)\nqueries:\n%s",
+		t.Errorf("POST 204 photo queried workspace_members %d times, want 2 (middleware ActiveMember + Write re-check only)\nqueries:\n%s",
 			got, strings.Join(photoQueries, "\n"))
 	}
 	if got := countTableSelects(photoQueries, "quote_requests"); got != 0 {
@@ -69,8 +69,9 @@ func TestInertiaShareQueriesAreLazy(t *testing.T) {
 			got, strings.Join(photoQueries, "\n"))
 	}
 
-	// 3. Full Inertia render: ActiveMember runs once in share() (memoized across
-	// member_role and new_quotes) and all shared props have expected values.
+	// 3. Full Inertia render: the middleware resolves ActiveMember once for
+	// the request and both ResolveAdmin and share() read that stash, so the
+	// only other workspace_members query is many_workspaces' EXISTS.
 	importsURL := base + "/imports"
 	startCapture()
 	fullResp := authed.Get(importsURL).AssertInertia("Admin/Import")
@@ -82,8 +83,8 @@ func TestInertiaShareQueriesAreLazy(t *testing.T) {
 		AssertProp("many_workspaces", true).
 		AssertProp("new_quotes", 1).
 		AssertProp("auth.user.id", adminMember.User.ID)
-	if got := countTableSelects(fullQueries, "workspace_members"); got != 3 {
-		t.Errorf("full render queried workspace_members %d times, want 3 (ResolveAdmin + many_workspaces + memoized ActiveMember)\nqueries:\n%s",
+	if got := countTableSelects(fullQueries, "workspace_members"); got != 2 {
+		t.Errorf("full render queried workspace_members %d times, want 2 (middleware-stashed ActiveMember + many_workspaces EXISTS)\nqueries:\n%s",
 			got, strings.Join(fullQueries, "\n"))
 	}
 	if got := countTableSelects(fullQueries, "quote_requests"); got != 1 {
@@ -131,7 +132,7 @@ func TestInertiaShareQueriesAreLazy(t *testing.T) {
 		}
 	}
 	if got := countTableSelects(partialQueries, "workspace_members"); got != 1 {
-		t.Errorf("partial reload (imports) queried workspace_members %d times, want 1 (handler ResolveAdmin only)\nqueries:\n%s",
+		t.Errorf("partial reload (imports) queried workspace_members %d times, want 1 (middleware ActiveMember only; ResolveAdmin reads the stash)\nqueries:\n%s",
 			got, strings.Join(partialQueries, "\n"))
 	}
 	if got := countTableSelects(partialQueries, "quote_requests"); got != 0 {
@@ -139,8 +140,9 @@ func TestInertiaShareQueriesAreLazy(t *testing.T) {
 			got, strings.Join(partialQueries, "\n"))
 	}
 
-	// 5. Partial reload requesting only "member_role": ActiveMember runs once,
-	// quoteinbox.Unanswered and belongsToManyWorkspaces do NOT run.
+	// 5. Partial reload requesting only "member_role": served from the
+	// middleware stash, quoteinbox.Unanswered and belongsToManyWorkspaces
+	// do NOT run.
 	startCapture()
 	roleBody := inertiaVisit.
 		WithHeader("X-Inertia-Partial-Data", "member_role").
@@ -155,8 +157,8 @@ func TestInertiaShareQueriesAreLazy(t *testing.T) {
 	if string(rolePage.Props["member_role"]) != `"admin"` {
 		t.Errorf("member_role = %s, want \"admin\"", rolePage.Props["member_role"])
 	}
-	if got := countTableSelects(roleQueries, "workspace_members"); got != 2 {
-		t.Errorf("partial reload (member_role) queried workspace_members %d times, want 2 (ResolveAdmin + ActiveMember)\nqueries:\n%s",
+	if got := countTableSelects(roleQueries, "workspace_members"); got != 1 {
+		t.Errorf("partial reload (member_role) queried workspace_members %d times, want 1 (middleware-stashed ActiveMember)\nqueries:\n%s",
 			got, strings.Join(roleQueries, "\n"))
 	}
 	if got := countTableSelects(roleQueries, "quote_requests"); got != 0 {

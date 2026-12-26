@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"go.laravel.com/db"
+
 	"app/database/factories"
 	"app/models"
 )
@@ -86,6 +88,38 @@ func TestQuotesIndexAdminPagesMergeStatusesInOrder(t *testing.T) {
 		AssertProp("quotes.data.0.id", ids[4]).
 		AssertProp("quotes.data.4.id", ids[0]).
 		AssertProp("quotes.data.4.status", cycle[0])
+}
+
+// TestSharedNewQuotesCapsAt100 pins the shared nav-badge prop: with 101 new
+// quotes the bootstrap share stops at the 100 cap instead of counting every
+// one, for admins and for the rep who owns them alike. The UI renders any
+// value over 99 as "99+", so 100 displays identically to the exact count.
+func TestSharedNewQuotesCapsAt100(t *testing.T) {
+	s := newLinksSetup(t)
+	link := s.client.Create(factories.CatalogLink.
+		For("created_by_member", s.rep).For("price_list", s.list))
+
+	ctx := s.client.Context()
+	now := time.Now().UTC()
+	var sql strings.Builder
+	sql.WriteString("insert into quote_requests (workspace_id, catalog_link_id, rep_member_id, buyer_name, buyer_phone, currency, total_cents, items_json, status, created_at, updated_at) values ")
+	args := make([]any, 0, 101*11)
+	for i := range 101 {
+		if i > 0 {
+			sql.WriteByte(',')
+		}
+		sql.WriteString("(?,?,?,?,?,?,?,?,?,?,?)")
+		args = append(args,
+			s.workspace.ID, link.ID, s.rep.ID,
+			"Comprador", "1100000000", string(models.ARS), int64(0), "[]", string(models.QuoteNew), now, now,
+		)
+	}
+	if _, err := db.Exec(ctx, sql.String(), args...); err != nil {
+		t.Fatalf("seed 101 new quotes: %v", err)
+	}
+
+	s.client.ActingAs(s.admin.User).Get(s.base).AssertOK().AssertProp("new_quotes", 100)
+	s.repClient().Get(s.base).AssertOK().AssertProp("new_quotes", 100)
 }
 
 // TestQuotesIndexDeduplicatesNewQuotesQuery verifies that GET /admin/{workspace}/quotes

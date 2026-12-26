@@ -499,13 +499,24 @@ func (m Metrics) recent(ctx context.Context, rng Range, limit int) ([]RecentEven
 		OccurredAt    time.Time
 		CatalogLinkID int64
 		ProductID     *int64
+		JoinedID      *int64  `db:"joined_product_id"`
+		ProductSKU    *string `db:"product_sku"`
+		ProductName   *string `db:"product_name"`
 	}
+	// The product columns ride along in the same query: a workspace-scoped
+	// LEFT JOIN, so views of deleted or foreign products keep a nil product,
+	// exactly as the separate lookup treated a miss.
 	rows, err := m.events(rng).
 		Select("event_type", "occurred_at", "catalog_link_id", "product_id").
+		LeftJoinOn("products", func(q *db.Query) *db.Query {
+			return q.WhereColumn("products.id", "=", "catalog_events.product_id").
+				WhereColumn("products.workspace_id", "=", "catalog_events.workspace_id")
+		}).
+		SelectRaw("products.id as joined_product_id, products.sku as product_sku, products.name as product_name").
 		WhereIn("event_type", []string{
 			string(models.EventLinkOpen), string(models.EventProductView),
 		}).
-		OrderByDesc("occurred_at").OrderByDesc("id").
+		OrderByDesc("catalog_events.occurred_at").OrderByDesc("catalog_events.id").
 		Limit(limit).Get[recentEventRow](ctx)
 	if err != nil {
 		return nil, err
@@ -519,35 +530,6 @@ func (m Metrics) recent(ctx context.Context, rng Range, limit int) ([]RecentEven
 		linksByID[link.ID] = link
 	}
 
-	seenProducts := make(map[int64]bool, len(rows))
-	productIDs := make([]int64, 0, len(rows))
-	for _, row := range rows {
-		if row.ProductID != nil && !seenProducts[*row.ProductID] {
-			seenProducts[*row.ProductID] = true
-			productIDs = append(productIDs, *row.ProductID)
-		}
-	}
-
-	type recentProduct struct {
-		ID   int64
-		SKU  string
-		Name string
-	}
-	productsByID := make(map[int64]recentProduct, len(productIDs))
-	if len(productIDs) > 0 {
-		products, err := model.Query[models.Product]().
-			WhereEq("workspace_id", m.member.WorkspaceID).
-			WhereIn("id", productIDs).
-			Select("id", "sku", "name").
-			Get[recentProduct](ctx)
-		if err != nil {
-			return nil, err
-		}
-		for _, p := range products {
-			productsByID[p.ID] = p
-		}
-	}
-
 	recent := make([]RecentEvent, 0, len(rows))
 	for _, row := range rows {
 		item := RecentEvent{
@@ -559,13 +541,18 @@ func (m Metrics) recent(ctx context.Context, rng Range, limit int) ([]RecentEven
 			item.LinkTitle = link.Title
 			item.ClientLabel = link.ClientLabel
 		}
-		if row.ProductID != nil {
-			if p, ok := productsByID[*row.ProductID]; ok {
-				id, sku, name := p.ID, p.SKU, p.Name
-				item.ProductID = &id
-				item.ProductSKU = &sku
-				item.ProductName = &name
+		if row.JoinedID != nil {
+			id := *row.JoinedID
+			sku, name := "", ""
+			if row.ProductSKU != nil {
+				sku = *row.ProductSKU
 			}
+			if row.ProductName != nil {
+				name = *row.ProductName
+			}
+			item.ProductID = &id
+			item.ProductSKU = &sku
+			item.ProductName = &name
 		}
 		recent = append(recent, item)
 	}

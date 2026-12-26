@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/andybalholm/brotli"
+
 	"app/internal/compress"
 )
 
@@ -127,6 +129,72 @@ func TestAcceptsGzip(t *testing.T) {
 	for _, tt := range tests {
 		if got := compress.AcceptsGzip(tt.header); got != tt.want {
 			t.Errorf("AcceptsGzip(%q) = %v, want %v", tt.header, got, tt.want)
+		}
+	}
+}
+
+func TestBrotliRoundTrip(t *testing.T) {
+	for _, raw := range []string{
+		"",
+		"x",
+		strings.Repeat("Yerba mate 500g · ", 9000),
+		strings.Repeat(`{"id":1,"name":"Yerba mate 500g","price":4500},`, 25000),
+	} {
+		got, err := compress.Brotli([]byte(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		back, err := io.ReadAll(brotli.NewReader(bytes.NewReader(got)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(back) != raw {
+			t.Fatalf("brotli body of %d bytes did not survive", len(raw))
+		}
+	}
+}
+
+func TestBrotliBeatsGzipOnRepetitiveJSON(t *testing.T) {
+	raw := []byte(strings.Repeat(`{"id":1,"name":"Yerba mate 500g","price":4500},`, 25000))
+	br, err := compress.Brotli(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gz, err := compress.Gzip(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(br) >= len(gz) {
+		t.Fatalf("brotli = %d bytes, gzip = %d, want brotli smaller", len(br), len(gz))
+	}
+}
+
+func TestAcceptsBrotli(t *testing.T) {
+	tests := []struct {
+		header string
+		want   bool
+	}{
+		{"", false},
+		{"gzip", false},
+		{"deflate, gzip", false},
+		{"br", true},
+		{"BR", true},
+		{"gzip, br", true},
+		{"br;q=1", true},
+		{"br;q=0.5", true},
+		{"br;Q=0.5", true},
+		{"br; foo=bar; q=0.5", true},
+		{"br;q=0", false},
+		{"br;q=0.0", false},
+		{"br;q=0.000", false},
+		{"gzip;q=0.5, br; q=0", false},
+		{"br;q=invalid", false},
+		{"br;q=-0.5", false},
+		{"gzip;q=0, br", true},
+	}
+	for _, tt := range tests {
+		if got := compress.AcceptsBrotli(tt.header); got != tt.want {
+			t.Errorf("AcceptsBrotli(%q) = %v, want %v", tt.header, got, tt.want)
 		}
 	}
 }

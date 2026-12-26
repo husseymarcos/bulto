@@ -141,10 +141,9 @@ type Event struct {
 // Record stores one event for link on behalf of buyer. Beacon events
 // (link_open, product_view, add_to_cart, search) are deduplicated per
 // buyer session: opening the same link, viewing or adding the same
-// product, or repeating the same normalized search records one row,
-// and the link row is locked so concurrent tabs cannot both pass the
-// dedup check. quote_submit events are never deduplicated; they join
-// the caller's transaction (see RecordQuote).
+// product, or repeating the same normalized search records one row.
+// quote_submit events are never deduplicated; they join the caller's
+// transaction (see RecordQuote).
 func Record(ctx context.Context, link models.CatalogLink, buyer Buyer, e Event) error {
 	if e.Type == models.EventQuoteSubmit {
 		return recordQuote(ctx, link, buyer, e)
@@ -168,25 +167,59 @@ func Record(ctx context.Context, link models.CatalogLink, buyer Buyer, e Event) 
 		}
 		metadata["query"] = query
 	}
-	recorded, err := alreadyRecorded(ctx, link, sessionHash, e.Type, productID, metadata["query"])
-	if err != nil || recorded {
+	// Most beacons are duplicates, and a duplicate costs one read: if
+	// this session already recorded the same signal, succeed without
+	// touching the writer. The check is only a fast path, never the
+	// authority — it can miss a racing tab or read a stale replica —
+	// so the insert below re-decides atomically.
+	if recorded, err := alreadyRecorded(ctx, link, sessionHash, e.Type, productID, metadata["query"]); err != nil || recorded {
 		return err
 	}
-	return db.Transaction(ctx, func(ctx context.Context) error {
-		if _, err := model.Query[models.CatalogLink]().LockForUpdate().Find(ctx, link.ID); err != nil {
-			return err
+	// One atomic statement inserts the event only when this session has
+	// not recorded the same signal yet: same link and workspace, same
+	// type, same product (or none), and for searches the same normalized
+	// query. It runs on the writer outside any transaction, and SQLite
+	// serializes writers, so concurrent tabs cannot both pass the
+	// NOT EXISTS; the row lands together with its rollup triggers or
+	// not at all. A racing duplicate inserts nothing and succeeds.
+	condition := "product_id is null"
+	dedup := []any{link.WorkspaceID, link.ID, sessionHash, string(e.Type)}
+	var productArg any
+	if productID != nil {
+		condition = "product_id = ?"
+		dedup = append(dedup, *productID)
+		productArg = *productID
+	}
+	if e.Type == models.EventSearch {
+		condition += ` and json_extract(metadata_json, '$."query"') = ?`
+		dedup = append(dedup, metadata["query"])
+	}
+	args := []any{
+		link.WorkspaceID, link.ID, productArg, string(e.Type), sessionHash,
+		db.JSON[map[string]string]{V: metadata}, time.Now().UTC(),
+	}
+	_, err := db.Exec(ctx, `insert into catalog_events
+		(workspace_id, catalog_link_id, product_id, event_type, session_hash, metadata_json, occurred_at)
+		select ?, ?, ?, ?, ?, ?, ?
+		where not exists (select 1 from catalog_events
+			where workspace_id = ? and catalog_link_id = ? and session_hash = ? and event_type = ?
+			and `+condition+`)`, append(args, dedup...)...)
+	if err != nil {
+		// A missing link leaves no recorded event to suppress the
+		// insert, so the foreign key rejects it. Report the
+		// NotFoundError the locked link lookup used to return; other
+		// foreign key failures keep their original error.
+		if db.FailureOf(err) == db.ForeignKeyViolation {
+			if _, findErr := model.Query[models.CatalogLink]().Find(ctx, link.ID); findErr != nil {
+				var notFound *db.NotFoundError
+				if errors.As(findErr, &notFound) {
+					return findErr
+				}
+			}
 		}
-		recorded, err := alreadyRecorded(ctx, link, sessionHash, e.Type, productID, metadata["query"])
-		if err != nil || recorded {
-			return err
-		}
-		event := models.CatalogEvent{
-			WorkspaceID: link.WorkspaceID, CatalogLinkID: link.ID, ProductID: productID,
-			EventType: e.Type, SessionHash: sessionHash, OccurredAt: time.Now().UTC(),
-		}
-		event.Metadata.V = metadata
-		return model.Create(ctx, &event)
-	})
+		return err
+	}
+	return nil
 }
 
 // RecordQuote stores one quote_submit event per distinct quoted
@@ -263,7 +296,8 @@ func normalizeQuery(query string) string {
 
 // alreadyRecorded reports whether this session already recorded the same
 // signal on this link: same type, same product for product views and cart
-// adds, and the same normalized query for searches.
+// adds, and the same normalized query for searches. Record consults it
+// only as a duplicate fast path; the atomic insert decides when it misses.
 func alreadyRecorded(ctx context.Context, link models.CatalogLink, sessionHash string, eventType models.EventType, productID *int64, query string) (bool, error) {
 	q := model.Query[models.CatalogEvent]().
 		WhereEq("workspace_id", link.WorkspaceID).

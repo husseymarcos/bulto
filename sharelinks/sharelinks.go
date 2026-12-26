@@ -300,15 +300,20 @@ func (s Service) ChoicesPage(ctx context.Context, picks []int64, query string, p
 // workspace's general catalog link when there is none. The new link is a
 // full-catalog link on the given price list, created by memberID.
 func (s Service) EnsureDefault(ctx context.Context, memberID, priceListID int64) (models.CatalogLink, error) {
-	links, err := s.scoped().WhereEq("active", true).OrderBy("id").Get(ctx)
-	if err != nil {
-		return models.CatalogLink{}, err
-	}
+	// The availability filter runs in SQL (no expiry, or expiry strictly
+	// after now — AvailableAt's rule), so only the chosen link is read
+	// instead of every active link in the workspace.
 	now := time.Now()
-	for _, link := range links {
-		if link.AvailableAt(now) {
-			return link, nil
-		}
+	link, err := s.scoped().WhereEq("active", true).
+		WhereGroup(func(q *model.Builder[models.CatalogLink]) *model.Builder[models.CatalogLink] {
+			return q.WhereNull("expires_at").OrWhereGt("expires_at", now)
+		}).
+		OrderBy("id").First(ctx)
+	if err == nil {
+		return link, nil
+	}
+	if !db.IsNotFound(err) {
+		return models.CatalogLink{}, err
 	}
 	return s.Create(ctx, Input{
 		Title: "Catálogo general", PriceListID: priceListID,

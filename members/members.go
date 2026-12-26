@@ -45,18 +45,29 @@ func New(workspaceID int64) Service {
 
 // Add makes the account with this email a member.
 func (s Service) Add(ctx context.Context, email string, in Input) error {
-	user, err := model.Query[models.User]().WhereEq("email", email).First(ctx)
-	if db.IsNotFound(err) {
+	// One read distinguishes all three outcomes: no row (no account), a row
+	// without a membership, and a row already a member of this workspace.
+	// users.email is unique, so the join yields at most one row.
+	type accountRow struct {
+		UserID   *int64 `db:"user_id"`
+		MemberID *int64 `db:"member_id"`
+	}
+	rows, err := db.Table("users").
+		LeftJoinOn("workspace_members", func(q *db.Query) *db.Query {
+			return q.WhereColumn("workspace_members.user_id", "=", "users.id").
+				WhereEq("workspace_members.workspace_id", s.workspaceID)
+		}).
+		Select("users.id as user_id", "workspace_members.id as member_id").
+		WhereEq("users.email", email).
+		Limit(1).
+		Get[accountRow](ctx)
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 {
 		return ErrNoAccount
 	}
-	if err != nil {
-		return err
-	}
-	exists, err := s.scoped().WhereEq("user_id", user.ID).Exists(ctx)
-	if err != nil {
-		return err
-	}
-	if exists {
+	if rows[0].MemberID != nil {
 		return ErrAlreadyMember
 	}
 	whatsapp, err := parseWhatsapp(in.Whatsapp)
@@ -64,7 +75,7 @@ func (s Service) Add(ctx context.Context, email string, in Input) error {
 		return err
 	}
 	return model.Create(ctx, &models.WorkspaceMember{
-		WorkspaceID: s.workspaceID, UserID: user.ID, Role: in.Role,
+		WorkspaceID: s.workspaceID, UserID: *rows[0].UserID, Role: in.Role,
 		WhatsappNumber: whatsapp, Active: in.Active,
 	})
 }

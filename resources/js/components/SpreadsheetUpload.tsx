@@ -1,4 +1,4 @@
-import { Download, FileSpreadsheet, Upload } from 'lucide-react';
+import { Download, FileSpreadsheet, Upload } from './icons';
 import { useState } from 'react';
 
 /** Where a price spreadsheet is dropped or picked, in the setup wizard and on the import page. */

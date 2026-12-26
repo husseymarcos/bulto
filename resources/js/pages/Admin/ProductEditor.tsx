@@ -1,5 +1,5 @@
 import { Link, useForm } from '@inertiajs/react';
-import { Camera, LoaderCircle, Plus, X } from 'lucide-react';
+import { Camera, LoaderCircle, Plus, X } from '../../components/icons';
 import { useEffect, useRef, useState, type SubmitEvent } from 'react';
 import { AdminShell, DeleteRecord, Field, MoreFields, adminUrl, type Workspace } from '../../components/Admin';
 import { BuyerProductCard, stockLabels, type StockStatus } from '../../components/Catalog';

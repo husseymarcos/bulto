@@ -1,6 +1,6 @@
 import { ThemePicker } from '../components/ThemePicker';
 import { Head } from '@inertiajs/react';
-import { ArrowUpRight, PanelLeft, Plus, Search, Trash2 } from 'lucide-react';
+import { ArrowUpRight, PanelLeft, Plus, Search, Trash2 } from '../components/icons';
 import { useState, type ReactNode } from 'react';
 import {
     Badge,

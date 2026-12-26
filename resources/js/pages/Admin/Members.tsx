@@ -12,7 +12,7 @@ import {
     type Page,
     type Workspace,
 } from '../../components/Admin';
-import { Users } from 'lucide-react';
+import { Users } from '../../components/icons';
 import { Button, Select, TextInput } from '../../components/ui';
 
 type Member = {

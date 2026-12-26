@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/gen2brain/webp"
-	"github.com/xuri/excelize/v2"
 	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
@@ -23,6 +22,7 @@ import (
 	"app/database/factories"
 	"app/database/migrations"
 	"app/internal/spreadsheet"
+	"app/internal/xlsxtest"
 	"app/models"
 	"app/productimages"
 	"app/tests"
@@ -151,21 +151,14 @@ func TestReimportUpdatesSKUsWithoutBreakingLinks(t *testing.T) {
 func TestImportJobReadsExcel(t *testing.T) {
 	client, workspace, admin, _ := importSetup(t)
 	list := client.Create(factories.PriceList.Recycle(workspace))
-	f := excelize.NewFile()
-	defer f.Close()
-	headers := []string{"sku", "name", "price"}
-	for i, h := range headers {
-		cell, _ := excelize.CoordinatesToCellName(i+1, 1)
-		_ = f.SetCellValue("Sheet1", cell, h)
+	wb := xlsxtest.New()
+	for i, h := range []string{"sku", "name", "price"} {
+		wb.SetCell("Sheet1", xlsxtest.CellName(i+1, 1), h)
 	}
-	_ = f.SetCellValue("Sheet1", "A2", "LED-9W")
-	_ = f.SetCellValue("Sheet1", "B2", "Lámpara LED")
-	_ = f.SetCellValue("Sheet1", "C2", "1.234,56")
-	buf, err := f.WriteToBuffer()
-	if err != nil {
-		t.Fatal(err)
-	}
-	runImport(t, client, workspace, admin, list, "imports/lista.xlsx", buf.Bytes())
+	wb.SetCell("Sheet1", "A2", "LED-9W")
+	wb.SetCell("Sheet1", "B2", "Lámpara LED")
+	wb.SetCell("Sheet1", "C2", "1.234,56")
+	runImport(t, client, workspace, admin, list, "imports/lista.xlsx", wb.Bytes())
 	if _, err := model.Query[models.Product]().WhereEq("sku", "LED-9W").Sole(client.Context()); err != nil {
 		t.Fatalf("excel product missing: %v", err)
 	}

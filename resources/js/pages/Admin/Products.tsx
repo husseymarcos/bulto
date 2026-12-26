@@ -1,5 +1,5 @@
 import { Link } from '@inertiajs/react';
-import { Boxes, ImagePlus, LayoutGrid, List, Plus, Upload } from 'lucide-react';
+import { Boxes, ImagePlus, LayoutGrid, List, Plus, Upload } from '../../components/icons';
 import { useState } from 'react';
 import {
     AdminShell,

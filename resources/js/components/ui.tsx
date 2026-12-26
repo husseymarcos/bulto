@@ -1,5 +1,5 @@
 import { Tooltip, useIsoLayoutEffect } from './Tooltip';
-import { Check, ChevronDown, LoaderCircle, Search } from 'lucide-react';
+import { Check, ChevronDown, LoaderCircle, Search } from './icons';
 import {
     Children,
     isValidElement,

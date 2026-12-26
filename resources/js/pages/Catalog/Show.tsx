@@ -1,5 +1,5 @@
 import { Form } from '@inertiajs/react';
-import { Check, Plus, Search } from 'lucide-react';
+import { Check, Plus, Search } from '../../components/icons';
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
     BuyerProductCard,

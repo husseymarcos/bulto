@@ -1,4 +1,4 @@
-import { Building2 } from 'lucide-react';
+import { Building2 } from '../../components/icons';
 import { AdminShell, EmptyState, RowLink, adminUrl, type Workspace } from '../../components/Admin';
 import { CompanyMark, type Logo } from '../../components/Catalog';
 

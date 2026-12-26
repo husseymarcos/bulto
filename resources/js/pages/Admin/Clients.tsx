@@ -1,5 +1,5 @@
 import { Link, router } from '@inertiajs/react';
-import { Contact, Link2 } from 'lucide-react';
+import { Contact, Link2 } from '../../components/icons';
 import { useEffect, useRef, useState } from 'react';
 import { AdminShell, EmptyState, Pagination, adminUrl, type Page, type Workspace } from '../../components/Admin';
 import { WhatsAppIcon } from '../../components/Catalog';

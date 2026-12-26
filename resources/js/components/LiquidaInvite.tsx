@@ -1,5 +1,5 @@
 import { router } from '@inertiajs/react';
-import { X } from 'lucide-react';
+import { X } from './icons';
 import { useState } from 'react';
 import { IconButton, buttonClass } from './ui';
 

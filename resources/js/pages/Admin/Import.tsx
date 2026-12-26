@@ -1,5 +1,5 @@
 import { Link, useForm, usePoll } from '@inertiajs/react';
-import { LoaderCircle, Plus, Tags } from 'lucide-react';
+import { LoaderCircle, Plus, Tags } from '../../components/icons';
 import type { SubmitEvent } from 'react';
 import { AdminShell, EmptyState, Field, adminUrl, type Page, type Workspace } from '../../components/Admin';
 import { SpreadsheetDrop, SpreadsheetHelp } from '../../components/SpreadsheetUpload';

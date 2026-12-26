@@ -11,8 +11,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 	"unsafe"
-
-	"golang.org/x/text/encoding/charmap"
 )
 
 // csvParallelThreshold is the size of the data after the header line at or
@@ -29,13 +27,37 @@ var csvNewline = []byte{'\n'}
 func readCSV(data []byte) ([]Row, []RowError, error) {
 	// Excel on Windows saves CSV as Windows-1252 unless asked for UTF-8.
 	if !utf8.Valid(data) {
-		decoded, err := charmap.Windows1252.NewDecoder().Bytes(data)
-		if err != nil {
-			return nil, nil, csvError(err)
-		}
-		data = decoded
+		data = decodeWindows1252(data)
 	}
 	return parseCSV(data)
+}
+
+// windows1252High maps bytes 0x80-0x9F to their Windows-1252 characters.
+// The five undefined slots decode to the Unicode replacement character,
+// matching golang.org/x/text/encoding/charmap.Windows1252. Bytes 0xA0-0xFF
+// are the same code points in Windows-1252 and Latin-1.
+var windows1252High = [32]rune{
+	'\u20ac', '\ufffd', '\u201a', '\u0192', '\u201e', '\u2026', '\u2020', '\u2021',
+	'\u02c6', '\u2030', '\u0160', '\u2039', '\u0152', '\ufffd', '\u017d', '\ufffd',
+	'\ufffd', '\u2018', '\u2019', '\u201c', '\u201d', '\u2022', '\u2013', '\u2014',
+	'\u02dc', '\u2122', '\u0161', '\u203a', '\u0153', '\ufffd', '\u017e', '\u0178',
+}
+
+func decodeWindows1252(data []byte) []byte {
+	out := make([]byte, 0, len(data)+len(data)/8)
+	for _, b := range data {
+		var r rune
+		switch {
+		case b < 0x80:
+			r = rune(b)
+		case b < 0xa0:
+			r = windows1252High[b-0x80]
+		default:
+			r = rune(b)
+		}
+		out = utf8.AppendRune(out, r)
+	}
+	return out
 }
 
 func parseCSV(data []byte) ([]Row, []RowError, error) {

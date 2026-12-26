@@ -1,5 +1,5 @@
 import { Link } from '@inertiajs/react';
-import { Images } from 'lucide-react';
+import { Images } from '../../components/icons';
 import { useEffect, useMemo, useState } from 'react';
 import { AdminShell, adminUrl, type Workspace } from '../../components/Admin';
 import { Button, buttonClass } from '../../components/ui';

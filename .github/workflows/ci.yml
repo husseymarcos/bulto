@@ -14,9 +14,16 @@ permissions:
     contents: read
 
 jobs:
+    # go vet is the long step in this job (~40s on one runner), so shard it
+    # across three runners like the tests below. gofmt runs in each shard,
+    # in parallel, so it still fails fast on the first step that needs Go.
     go-lint:
-        name: Go lint (fmt, vet)
+        name: Go lint (fmt, vet) (${{ matrix.shard }})
         runs-on: ubuntu-latest
+        strategy:
+            fail-fast: false
+            matrix:
+                shard: [vet-1, vet-2, vet-3]
         steps:
             - uses: actions/checkout@v4
               with:
@@ -62,8 +69,18 @@ jobs:
                       go-build-feature-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-
                       go-build-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-
                       go-build-
-            - if: steps.go.outputs.affected == 'true'
-              run: go vet -trimpath ./...
+            - name: Run go vet shard
+              if: steps.go.outputs.affected == 'true'
+              run: |
+                  case "${{ matrix.shard }}" in
+                    vet-1) n=1 ;;
+                    vet-2) n=2 ;;
+                    vet-3) n=0 ;;
+                  esac
+                  pkgs=$(go list ./... | awk -v n="$n" 'NR % 3 == n')
+                  echo "Vet shard ${{ matrix.shard }} packages:"
+                  echo "$pkgs"
+                  go vet -trimpath $pkgs
 
     backend:
         name: Go test (${{ matrix.shard }})

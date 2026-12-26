@@ -32,6 +32,11 @@ type OptimizeProductImage struct {
 
 func (OptimizeProductImage) JobName() string { return "optimize-product-image" }
 
+// JobOptions routes photo work to its own lane (config/deploy.yml), worked
+// by several high-concurrency workers, so a burst of these jobs cannot
+// delay imports or mail queued behind them.
+func (OptimizeProductImage) JobOptions() queue.Options { return queue.Options{Queue: "images"} }
+
 // smallWidths are the thumbnails below thumbWidth: 160 for the photos in
 // rows, 400 for the cards on a phone. A browser picks one by the names
 // thumbPath gives them; resources/js/lib/productPhoto.ts lists the same

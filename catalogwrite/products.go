@@ -60,35 +60,73 @@ type TierInput struct {
 // its ID and curated link picks. The SKU must stay unique in the
 // workspace, and a named category must belong to it. A blank SKU keeps
 // the stored one, or gets one made from the name on a new product.
+// SaveProduct verdict bits from the combined existence scalar: a missing
+// category still beats a taken SKU, exactly as the sequential checks did.
+const (
+	saveBadCategory = 1
+	saveBadSKU      = 2
+)
+
+const saveProductChecksSQL = `
+	select (case when exists (select 1 from categories where workspace_id = ? and id = ?) then 0 else 1 end)
+		+ (case when exists (select 1 from products where workspace_id = ? and sku = ? and id <> ?) then 0 else 2 end)`
+
+const saveProductSKUCheckSQL = `
+	select case when exists (select 1 from products where workspace_id = ? and sku = ? and id <> ?) then 2 else 0 end`
+
 func (w Writer) SaveProduct(ctx context.Context, product models.Product, in ProductInput) (models.Product, error) {
 	if !validStockStatus(in.StockStatus) {
 		return models.Product{}, fmt.Errorf("catalogwrite: stock status %q must be in_stock, low_stock or out_of_stock", in.StockStatus)
 	}
-	if in.CategoryID != nil {
-		found, err := scoped[models.Category](w.workspaceID).WhereEq("id", *in.CategoryID).Exists(ctx)
-		if err != nil {
-			return models.Product{}, err
+	if in.SKU == "" && product.SKU == "" {
+		// A generated SKU keeps today's sequential order: the category is
+		// validated before skuFor runs, so a skuFor failure can never mask
+		// ErrCategoryNotFound. This path is a new product with a blank SKU.
+		if in.CategoryID != nil {
+			found, err := scoped[models.Category](w.workspaceID).WhereEq("id", *in.CategoryID).Exists(ctx)
+			if err != nil {
+				return models.Product{}, err
+			}
+			if !found {
+				return models.Product{}, ErrCategoryNotFound
+			}
 		}
-		if !found {
-			return models.Product{}, ErrCategoryNotFound
-		}
-	}
-	if in.SKU == "" {
-		in.SKU = product.SKU
-	}
-	if in.SKU == "" {
 		sku, err := w.skuFor(ctx, in.Name)
 		if err != nil {
 			return models.Product{}, err
 		}
 		in.SKU = sku
-	}
-	exists, err := scoped[models.Product](w.workspaceID).WhereEq("sku", in.SKU).WhereNe("id", product.ID).Exists(ctx)
-	if err != nil {
-		return models.Product{}, err
-	}
-	if exists {
-		return models.Product{}, ErrSKUInUse
+		exists, err := scoped[models.Product](w.workspaceID).WhereEq("sku", in.SKU).WhereNe("id", product.ID).Exists(ctx)
+		if err != nil {
+			return models.Product{}, err
+		}
+		if exists {
+			return models.Product{}, ErrSKUInUse
+		}
+	} else {
+		if in.SKU == "" {
+			in.SKU = product.SKU
+		}
+		// Category and SKU uniqueness in one scalar trip; the verdict bits
+		// decode category-first, preserving today's error precedence.
+		var verdict int
+		var err error
+		if in.CategoryID != nil {
+			verdict, err = db.SelectOne[int](ctx, saveProductChecksSQL,
+				w.workspaceID, *in.CategoryID, w.workspaceID, in.SKU, product.ID)
+		} else {
+			verdict, err = db.SelectOne[int](ctx, saveProductSKUCheckSQL,
+				w.workspaceID, in.SKU, product.ID)
+		}
+		if err != nil {
+			return models.Product{}, err
+		}
+		if verdict&saveBadCategory != 0 {
+			return models.Product{}, ErrCategoryNotFound
+		}
+		if verdict&saveBadSKU != 0 {
+			return models.Product{}, ErrSKUInUse
+		}
 	}
 	if product.ID == 0 {
 		product.WorkspaceID = w.workspaceID

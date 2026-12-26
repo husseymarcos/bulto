@@ -48,6 +48,7 @@ test('CuratedProductPicker keeps picks and selections listed whatever the server
             productsError: false,
             onRetry: () => {},
             onQueryChange: () => {},
+            onShowMore: () => {},
             onToggle: () => {},
         }),
     );
@@ -69,6 +70,8 @@ test('CuratedProductPicker keeps picks and selections listed whatever the server
             productsError: false,
             onRetry: () => {},
             onQueryChange: () => {},
+            onShowMore: () => {},
+            onToggle: () => {},
         }),
     );
 

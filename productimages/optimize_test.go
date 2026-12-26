@@ -3,6 +3,7 @@ package productimages
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -311,6 +312,80 @@ func TestThumbnailsKeepColors(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestOptimizeVariants(t *testing.T) {
+	decodedSize := func(data []byte) (int, int) {
+		img, err := webp.Decode(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return img.Bounds().Dx(), img.Bounds().Dy()
+	}
+
+	t.Run("small WebP passes through at every width", func(t *testing.T) {
+		var buf bytes.Buffer
+		if err := webp.Encode(&buf, patternedRGBA(150, 100), webp.Options{Quality: webpQuality}); err != nil {
+			t.Fatal(err)
+		}
+		orig := buf.Bytes()
+		out, err := optimizeVariants(orig)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, width := range append([]int{thumbWidth}, smallWidths...) {
+			if !bytes.Equal(out[width], orig) {
+				t.Errorf("variant at %d is not the original bytes", width)
+			}
+		}
+	})
+
+	t.Run("WebP between small widths passes through only where it fits", func(t *testing.T) {
+		var buf bytes.Buffer
+		if err := webp.Encode(&buf, patternedRGBA(640, 480), webp.Options{Quality: webpQuality}); err != nil {
+			t.Fatal(err)
+		}
+		orig := buf.Bytes()
+		out, err := optimizeVariants(orig)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(out[thumbWidth], orig) {
+			t.Error("thumb variant is not the original bytes")
+		}
+		if w, h := decodedSize(out[400]); w != 400 || h != 300 {
+			t.Errorf("400 variant = %dx%d, want 400x300", w, h)
+		}
+		if w, h := decodedSize(out[160]); w != 160 || h != 120 {
+			t.Errorf("160 variant = %dx%d, want 160x120", w, h)
+		}
+	})
+
+	t.Run("JPEG variants are sized right", func(t *testing.T) {
+		var buf bytes.Buffer
+		if err := jpeg.Encode(&buf, patternedRGBA(600, 450), &jpeg.Options{Quality: 85}); err != nil {
+			t.Fatal(err)
+		}
+		out, err := optimizeVariants(buf.Bytes())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for width, want := range map[int][2]int{
+			thumbWidth: {600, 450},
+			400:        {400, 300},
+			160:        {160, 120},
+		} {
+			if w, h := decodedSize(out[width]); w != want[0] || h != want[1] {
+				t.Errorf("variant at %d = %dx%d, want %dx%d", width, w, h, want[0], want[1])
+			}
+		}
+	})
+
+	t.Run("undecodable bytes fail as decode-original", func(t *testing.T) {
+		if _, err := optimizeVariants([]byte("not an image")); !errors.Is(err, errDecodeOriginal) {
+			t.Fatalf("optimizeVariants(corrupt) err = %v, want errDecodeOriginal", err)
+		}
+	})
 }
 
 // webPColor is the color a browser shows in the middle of a WebP.

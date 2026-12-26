@@ -91,7 +91,7 @@ func For(r *web.Request, workspace models.Workspace) (Access, error) {
 	if user == nil {
 		return Access{}, auth.Deny("Iniciá sesión para continuar.")
 	}
-	member, err := models.ActiveMember(r, user.ID, workspace.ID)
+	member, err := models.ActiveMemberCached(r, user.ID, workspace.ID)
 	if db.IsNotFound(err) {
 		return Access{}, auth.DenyAsNotFound()
 	}

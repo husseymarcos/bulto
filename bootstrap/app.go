@@ -110,7 +110,7 @@ func share(r *web.Request) (inertia.Props, error) {
 			if !ok {
 				return nil, nil
 			}
-			count, err := quoteinbox.For(m).Unanswered(ctx)
+			count, err := quoteinbox.For(m).UnansweredCapped(ctx, 100)
 			if err != nil {
 				return nil, nil
 			}

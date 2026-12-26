@@ -53,6 +53,26 @@ func (i Inbox) Unanswered(ctx context.Context) (int, error) {
 	return i.visible().WhereEq("status", models.QuoteNew).Count(ctx)
 }
 
+// UnansweredCapped counts unanswered quotes like Unanswered, but stops at
+// limit: the result is min(actual, limit). The nav badge it feeds never
+// shows more than 99, so an exact count is wasted work once a workspace
+// accumulates thousands of abandoned new quotes. It reads one id per
+// matching quote through the same visible() scope, one row past the cap,
+// so the scan never walks more than limit+1 index entries.
+func (i Inbox) UnansweredCapped(ctx context.Context, limit int) (int, error) {
+	if limit <= 0 {
+		return 0, nil
+	}
+	type idRow struct {
+		ID int64 `db:"id"`
+	}
+	rows, err := i.visible().WhereEq("status", models.QuoteNew).Select("id").Limit(limit + 1).Get[idRow](ctx)
+	if err != nil {
+		return 0, err
+	}
+	return min(len(rows), limit), nil
+}
+
 func (i Inbox) Counts(ctx context.Context) (Counts, error) {
 	type statusRow struct {
 		Status models.QuoteStatus `db:"status"`

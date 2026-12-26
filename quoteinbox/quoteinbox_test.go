@@ -417,3 +417,155 @@ func BenchmarkUnansweredCapped(b *testing.B) {
 		})
 	}
 }
+
+func TestPageSingleQuery(t *testing.T) {
+	rec := &queryRecorder{}
+	client := tests.New(t, rec)
+
+	workspace := client.Create(factories.Workspace)
+	otherWorkspace := client.Create(factories.Workspace)
+	list := client.Create(factories.PriceList.Recycle(workspace))
+	otherList := client.Create(factories.PriceList.Recycle(otherWorkspace))
+
+	member := func(ws models.Workspace, role models.Role, userName string) models.WorkspaceMember {
+		user := client.Create(factories.User, func(u *models.User) { u.Name = userName })
+		m := client.Create(factories.WorkspaceMember.Recycle(ws).For("user", user), func(m *models.WorkspaceMember) {
+			m.Role = role
+		})
+		m.User = &user
+		return m
+	}
+	admin := member(workspace, models.RoleAdmin, "Admin Ana")
+	rep := member(workspace, models.RoleRep, "Rep Bruno")
+	otherRep := member(workspace, models.RoleRep, "Rep Carla")
+	emptyRep := member(workspace, models.RoleRep, "Rep Diego")
+	foreignRep := member(otherWorkspace, models.RoleRep, "Rep Foreign")
+
+	repLink := client.Create(factories.CatalogLink.Recycle(workspace).Recycle(list).For("created_by_member", rep), func(l *models.CatalogLink) {
+		l.Title = "Lista Mayorista"
+		l.ClientLabel = new("Kiosco Norte")
+	})
+	otherLink := client.Create(factories.CatalogLink.Recycle(workspace).Recycle(list).For("created_by_member", otherRep), func(l *models.CatalogLink) {
+		l.Title = "Lista Especial"
+		l.ClientLabel = nil
+	})
+	foreignLink := client.Create(factories.CatalogLink.Recycle(otherWorkspace).Recycle(otherList).For("created_by_member", foreignRep))
+
+	base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	createQuote := func(link models.CatalogLink, by models.WorkspaceMember, status models.QuoteStatus, at time.Time, buyerName string) models.QuoteRequest {
+		return client.Create(factories.QuoteRequest.For("catalog_link", link), func(q *models.QuoteRequest) {
+			q.RepMemberID = by.ID
+			q.Status = status
+			q.CreatedAt = at
+			q.UpdatedAt = at
+			q.BuyerName = buyerName
+		})
+	}
+
+	// q1..q5 in workspace (q3 and q4 share CreatedAt to test id DESC tie-breaking).
+	q1 := createQuote(repLink, rep, models.QuoteNew, base.Add(1*time.Minute), "")
+	q2 := createQuote(otherLink, otherRep, models.QuoteClosed, base.Add(2*time.Minute), "Comprador Dos")
+	q3 := createQuote(repLink, rep, models.QuoteContacted, base.Add(3*time.Minute), "Comprador Tres")
+	q4 := createQuote(otherLink, otherRep, models.QuoteNew, base.Add(3*time.Minute), "Comprador Cuatro")
+	q5 := createQuote(repLink, rep, models.QuoteNew, base.Add(4*time.Minute), "")
+	// Foreign workspace quote must never appear.
+	createQuote(foreignLink, foreignRep, models.QuoteNew, base.Add(5*time.Minute), "Foreign")
+
+	for _, tc := range []struct {
+		name   string
+		member models.WorkspaceMember
+		status models.QuoteStatus
+		number int
+		ids    []int64
+		more   bool
+	}{
+		{"admin", admin, "", 1, []int64{q5.ID, q4.ID}, true},
+		{"admin second", admin, "", 2, []int64{q3.ID, q2.ID}, true},
+		{"admin filtered", admin, models.QuoteNew, 1, []int64{q5.ID, q4.ID}, true},
+		{"admin filtered second", admin, models.QuoteNew, 2, []int64{q1.ID}, false},
+		{"rep", rep, "", 1, []int64{q5.ID, q3.ID}, true},
+		{"rep second", rep, "", 2, []int64{q1.ID}, false},
+		{"rep filtered", rep, models.QuoteNew, 1, []int64{q5.ID, q1.ID}, false},
+		{"empty", emptyRep, "", 1, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got *pagination.SimplePaginator[quoteinbox.PageQuote]
+			var err error
+			queries := rec.record(func() {
+				got, err = quoteinbox.For(tc.member).Page(client.Context(), tc.status, pagination.Page{Number: tc.number, Size: 2})
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(queries) != 1 {
+				t.Errorf("Page ran %d queries, want 1", len(queries))
+			}
+			var ids []int64
+			for _, item := range got.Items() {
+				ids = append(ids, item.ID)
+				if item.ID == q5.ID {
+					if item.CatalogLink == nil || item.CatalogLink.Title != repLink.Title || item.BuyerLabel != "Kiosco Norte" {
+						t.Errorf("link = %+v, buyer = %q", item.CatalogLink, item.BuyerLabel)
+					}
+					if item.RepMember == nil || item.RepMember.ID != rep.ID || item.RepMember.User == nil || item.RepMember.User.Name != rep.User.Name {
+						t.Errorf("rep = %+v, want Rep Bruno", item.RepMember)
+					}
+				}
+			}
+			if !slices.Equal(ids, tc.ids) || got.HasMorePages() != tc.more {
+				t.Errorf("got %v, more=%v, want %v, more=%v", ids, got.HasMorePages(), tc.ids, tc.more)
+			}
+		})
+	}
+}
+
+func BenchmarkQuoteInboxPage(b *testing.B) {
+	client := tests.New(b)
+	workspace := client.Create(factories.Workspace)
+	list := client.Create(factories.PriceList.Recycle(workspace))
+	admin := client.Create(factories.WorkspaceMember.Recycle(workspace), func(m *models.WorkspaceMember) { m.Role = models.RoleAdmin })
+	rep := client.Create(factories.WorkspaceMember.Recycle(workspace), func(m *models.WorkspaceMember) { m.Role = models.RoleRep })
+	otherRep := client.Create(factories.WorkspaceMember.Recycle(workspace), func(m *models.WorkspaceMember) { m.Role = models.RoleRep })
+
+	repLink := client.Create(factories.CatalogLink.Recycle(workspace).Recycle(list).For("created_by_member", rep))
+	otherLink := client.Create(factories.CatalogLink.Recycle(workspace).Recycle(list).For("created_by_member", otherRep))
+
+	base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	statuses := quoteinbox.Statuses
+	for n := range 600 {
+		status := statuses[n%len(statuses)]
+		link, by := repLink, rep
+		if n%2 == 1 {
+			link, by = otherLink, otherRep
+		}
+		at := base.Add(time.Duration(n) * time.Minute)
+		client.Create(factories.QuoteRequest.For("catalog_link", link), func(q *models.QuoteRequest) {
+			q.RepMemberID = by.ID
+			q.Status = status
+			q.CreatedAt = at
+			q.UpdatedAt = at
+		})
+	}
+
+	ctx := client.Context()
+	page := pagination.Page{Number: 1, Size: 30}
+	for _, tc := range []struct {
+		name   string
+		inbox  quoteinbox.Inbox
+		status models.QuoteStatus
+	}{
+		{"admin_unfiltered", quoteinbox.For(admin), ""},
+		{"admin_filtered", quoteinbox.For(admin), models.QuoteNew},
+		{"rep_unfiltered", quoteinbox.For(rep), ""},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				if _, err := tc.inbox.Page(ctx, tc.status, page); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

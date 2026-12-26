@@ -1,5 +1,7 @@
 # Tooling evals
 
+Ask an agent to “run the evals”, “smoke test the PR case”, or “compare the Go queue evals against main”. The [run-evals skill](../.agents/skills/run-evals/SKILL.md) is available as `$run-evals` in Codex and `/run-evals` in Claude Code. A full run currently uses 51 Claude sessions. Ask for a smoke test to use one.
+
 These replay mistakes that coding agents kept making in this repo and score how the current tooling handles them. The tooling is everything an agent reads or is stopped by: `AGENTS.md`, skills, scripts, hooks, memory and the system prompt.
 
 Each run is a real Claude Code session (`claude -p`, on your subscription login) in a throwaway clone.

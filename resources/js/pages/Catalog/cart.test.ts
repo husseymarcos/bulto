@@ -4,11 +4,13 @@ import {
     buildTierIndex,
     cents,
     deriveCart,
+    ensureTierEntries,
     openCart,
     packCents,
     countPrices,
     saveCart,
     savings,
+    type TierIndex,
 } from './cart';
 
 type Tier = {
@@ -118,6 +120,62 @@ describe('deriveCart', () => {
                 [3, 1],
             ]),
         );
+    });
+});
+
+describe('ensureTierEntries (lazy index)', () => {
+    it('collects only the named tiers, with the same entries buildTierIndex makes', () => {
+        const all = [product(1, [tier(90), tier(80)]), product(2, [tier(10)])];
+        const full = buildTierIndex(all);
+        const lazy: TierIndex<Product, Tier> = new Map();
+        const missing = new Set<number>();
+        ensureTierEntries(lazy, missing, all, [10, 90]);
+        expect([...lazy.keys()].sort((a, b) => a - b)).toEqual([10, 90]);
+        expect(lazy.get(90)).toEqual(full.get(90));
+        expect(lazy.get(10)).toEqual(full.get(10));
+        expect(missing.size).toBe(0);
+    });
+
+    it('remembers unknown tiers as missing and keeps existing entries untouched on repeat', () => {
+        const all = [product(1, [tier(10)])];
+        const lazy: TierIndex<Product, Tier> = new Map();
+        const missing = new Set<number>();
+        ensureTierEntries(lazy, missing, all, [10, 999]);
+        const entry = lazy.get(10);
+        ensureTierEntries(lazy, missing, all, [10, 999]);
+        expect(missing).toEqual(new Set([999]));
+        expect(lazy.get(10)).toBe(entry);
+    });
+
+    it('marks every id missing for an empty catalog', () => {
+        const lazy: TierIndex<Product, Tier> = new Map();
+        const missing = new Set<number>();
+        ensureTierEntries(lazy, missing, [], [1, 2]);
+        expect(lazy.size).toBe(0);
+        expect(missing).toEqual(new Set([1, 2]));
+    });
+
+    it('deriveCart over a lazy index keeps catalog order, even with backwards tier ids', () => {
+        const all = [product(1, [tier(90), tier(80)]), product(2, [tier(10)])];
+        const lazy: TierIndex<Product, Tier> = new Map();
+        ensureTierEntries(lazy, new Set(), all, [10, 80, 90]);
+        const derived = deriveCart(lazy, { 10: 1, 80: 2, 90: 3 });
+        expect(derived.lines.map((line) => [line.tier.id, line.packs])).toEqual([
+            [90, 3],
+            [80, 2],
+            [10, 1],
+        ]);
+        expect([...derived.productPacks.keys()]).toEqual([1, 2]);
+    });
+
+    it('openCart over a lazy index drops stale, out-of-stock and below-minimum lines', () => {
+        const changed: Product[] = [
+            product(1, [tier(10, { min_packs: 5 }), tier(11, { min_packs: 2 })]),
+            { ...product(2, [tier(20)]), stock_status: 'out_of_stock' },
+        ];
+        const lazy: TierIndex<Product, Tier> = new Map();
+        ensureTierEntries(lazy, new Set(), changed, [10, 11, 20, 999]);
+        expect(openCart({ 10: 3, 11: 2, 20: 1, 999: 4 }, 'abc', lazy)).toEqual({ 11: 2 });
     });
 });
 

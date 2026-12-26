@@ -14,6 +14,7 @@ import (
 	"app/handlers/analytics"
 	"app/handlers/brand"
 	"app/handlers/catalog"
+	catalogdescriptions "app/handlers/catalog/descriptions"
 	buyerquotes "app/handlers/catalog/quotes"
 	"app/handlers/clients"
 	admincompany "app/handlers/company"
@@ -159,6 +160,10 @@ func Web(route *routing.Router, cfg *config.Config) {
 	route.Get("/c/{token}", catalog.Show).Name("catalog.show")
 	route.Post("/c/{token}/unlock", catalog.Unlock).Name("catalog.unlock").
 		Middleware(middleware.ThrottlePerMinute(10))
+	route.Get("/c/{token}/descriptions", catalogdescriptions.Index).Name("catalog.descriptions").
+		Middleware(middleware.ThrottlePerMinute(20))
+	route.Get("/c/{token}/descriptions/{product}", catalogdescriptions.Show).Name("catalog.descriptions.show").
+		Middleware(middleware.ThrottlePerMinute(120))
 	route.Post("/c/{token}/quotes", buyerquotes.Store).Name("catalog.quotes.store").
 		Middleware(middleware.ThrottlePerMinute(10))
 	// The beacon runs without a session: StartSession ages flash data on

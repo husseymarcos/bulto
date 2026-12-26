@@ -65,13 +65,17 @@ type Tier struct {
 	Hidden         bool    `json:"hidden"`
 }
 
-// Product is one offered product on the buyer page.
+// Product is one offered product on the buyer page. Description is
+// loaded with the product but the buyer page's cached payload leaves it
+// out (see buyervisit): buyers fetch it on demand through [Offer.Description]
+// and [Offer.Descriptions], so a catalog's descriptions do not delay the
+// first paint. It is omitted from the JSON when nil.
 type Product struct {
 	ID          int64   `json:"id"`
 	CategoryID  *int64  `json:"category_id"`
 	SKU         string  `json:"sku"`
 	Name        string  `json:"name"`
-	Description *string `json:"description"`
+	Description *string `json:"description,omitempty"`
 	StockStatus string  `json:"stock_status"`
 	ThumbURL    *string `json:"thumb_url"`
 	Tiers       []Tier  `json:"tiers"`
@@ -191,6 +195,83 @@ func (o Offer) buildProducts(ctx context.Context, rows []productRow, tiers []tie
 			}
 		}
 		out[pos].Tiers = append(out[pos].Tiers, row)
+	}
+	return out, nil
+}
+
+// Description is one offered product's description, loaded on its own so
+// the buyer page can defer every description out of its first payload.
+type Description struct {
+	ID          int64   `json:"id"`
+	Description *string `json:"description"`
+}
+
+// Description returns one offered product's description (nil when the
+// product has none). offered is false when this link does not offer the
+// product — unknown, inactive, another workspace, or not picked by a
+// curated link — so callers can answer 404 without leaking whether the
+// product exists.
+func (o Offer) Description(ctx context.Context, productID int64) (desc *string, offered bool, err error) {
+	rows, err := o.descriptionRows(ctx, &productID)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(rows) == 0 {
+		return nil, false, nil
+	}
+	return rows[0].Description, true, nil
+}
+
+// Descriptions returns every offered product's description in link order,
+// the order [Offer.Products] uses.
+func (o Offer) Descriptions(ctx context.Context) ([]Description, error) {
+	return o.descriptionRows(ctx, nil)
+}
+
+// descriptionRows loads offered products' ids and descriptions in link
+// order, optionally narrowed to one product.
+func (o Offer) descriptionRows(ctx context.Context, onlyID *int64) ([]Description, error) {
+	query := `select products.id, products.description from products`
+	args := []any{}
+	order := " order by products.sort_order asc, products.id asc"
+	if o.link.Scope != models.ScopeFull {
+		query += `
+		join catalog_link_products as picks
+			on picks.product_id = products.id
+			and picks.workspace_id = products.workspace_id
+			and picks.catalog_link_id = ?`
+		args = append(args, o.link.ID)
+		order = " order by picks.sort_order asc, picks.id asc"
+	}
+	query += ` where products.workspace_id = ? and products.active = ?`
+	args = append(args, o.link.WorkspaceID, true)
+	if onlyID != nil {
+		query += ` and products.id = ?`
+		args = append(args, *onlyID)
+	}
+	query += order
+
+	rows, err := pageQuery(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Description{}
+	var id int64
+	var description sql.NullString
+	for rows.Next() {
+		if err := rows.Scan(&id, &description); err != nil {
+			return nil, err
+		}
+		row := Description{ID: id}
+		if description.Valid {
+			v := description.String
+			row.Description = &v
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

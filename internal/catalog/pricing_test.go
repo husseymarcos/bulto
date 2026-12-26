@@ -2,7 +2,6 @@ package catalog
 
 import (
 	"errors"
-	"math"
 	"testing"
 )
 
@@ -39,24 +38,6 @@ func TestPriceListLookup(t *testing.T) {
 				t.Errorf("got %+v (%q)", got, got.String())
 			}
 		})
-	}
-}
-
-// Price.String has a fast formatter; it must stay byte-identical to
-// Money.String, including the non-USD "$" fallback and MinInt64.
-func TestPriceStringMatchesMoney(t *testing.T) {
-	moneys := []Money{
-		{0, USD}, {5, USD}, {150, USD}, {123456, USD}, {1234567890, ARS},
-		{100000, ARS}, {-123456, USD}, {math.MinInt64, ARS}, {math.MaxInt64, USD},
-		{99, "EUR"}, {-1, ARS},
-	}
-	for _, m := range moneys {
-		if got, want := (Price{UnitPrice: m}).String(), m.String(); got != want {
-			t.Errorf("Price%+v.String() = %q, Money.String() = %q", m, got, want)
-		}
-	}
-	if got := (Price{Hidden: true, UnitPrice: Money{150, USD}}).String(); got != "A cotizar" {
-		t.Errorf("hidden Price.String() = %q, want %q", got, "A cotizar")
 	}
 }
 

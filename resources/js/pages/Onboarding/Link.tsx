@@ -35,7 +35,12 @@ export default function LinkStep({
                     <Button
                         size="sm"
                         icon={copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-                        onClick={() => navigator.clipboard.writeText(url).then(() => setCopied(true))}
+                        onClick={() => {
+                            navigator.clipboard
+                                ?.writeText(url)
+                                .then(() => setCopied(true))
+                                .catch(() => {});
+                        }}
                     >
                         {copied ? 'Copiado' : 'Copiar'}
                     </Button>

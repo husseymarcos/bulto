@@ -231,16 +231,14 @@ export function CuratedProductPicker({
         <fieldset className="admin-picker">
             <legend>Productos de la selección ({selected.length}/20, mínimo 5)</legend>
             {error && <p className="admin-error">{error}</p>}
-            {loadingProducts ? (
+            {loadingProducts || (products === undefined && !productsError) ? (
                 <p className="admin-empty">Cargando productos...</p>
             ) : products === undefined ? (
                 <p className="admin-empty">
-                    {productsError ? 'No se pudieron cargar los productos.' : 'Cargando productos...'}{' '}
-                    {productsError && (
-                        <Button variant="secondary" type="button" onClick={onRetry}>
-                            Reintentar
-                        </Button>
-                    )}
+                    No se pudieron cargar los productos.{' '}
+                    <Button variant="secondary" type="button" onClick={onRetry}>
+                        Reintentar
+                    </Button>
                 </p>
             ) : products.length === 0 ? (
                 <p className="admin-empty">No hay productos activos para elegir.</p>
@@ -365,7 +363,6 @@ function LinkForm({
             }}
             transform={(values) => ({
                 ...values,
-                title: values.title,
                 client_label: values.client_label || null,
                 price_list_id: Number(values.price_list_id),
                 scope,

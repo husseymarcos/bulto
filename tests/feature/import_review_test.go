@@ -185,7 +185,8 @@ func TestImportReviewRefusesUnreadableFilesAndOtherPeoplesReviews(t *testing.T) 
 	other := client.NewBrowser().ActingAs(stranger.User)
 	otherBase := fmt.Sprintf("/admin/%d", stranger.WorkspaceID)
 	other.Get(fmt.Sprintf("%s/import-reviews/%d", otherBase, review.ID)).AssertNotFound()
-	other.PostJSON(otherBase+"/imports", map[string]any{"review_id": review.ID, "version": "any"})
+	other.PostJSON(otherBase+"/imports", map[string]any{"review_id": review.ID, "version": "any"}).
+		AssertRedirect(otherBase + "/imports")
 	soleReview(t, client)
 
 	client.DeleteJSON(fmt.Sprintf("%s/import-reviews/%d", base, review.ID)).AssertRedirect(base + "/imports")

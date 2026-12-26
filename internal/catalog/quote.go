@@ -61,10 +61,8 @@ type Quote struct {
 }
 
 func NewQuote(pl PriceList) (*Quote, error) {
-	if pl.Currency != USD && pl.Currency != ARS {
-		if _, err := ParseCurrency(string(pl.Currency)); err != nil {
-			return nil, err
-		}
+	if err := pl.Currency.validate(); err != nil {
+		return nil, err
 	}
 	return &Quote{PriceList: pl}, nil
 }

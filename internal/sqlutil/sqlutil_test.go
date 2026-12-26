@@ -1,4 +1,4 @@
-package offers
+package sqlutil
 
 import (
 	"testing"
@@ -6,7 +6,7 @@ import (
 	"go.laravel.com/db"
 )
 
-// rebindPlaceholders numbers ? placeholders for PostgreSQL ($1, $2...),
+// RebindPlaceholders numbers ? placeholders for PostgreSQL ($1, $2...),
 // leaves other dialects untouched, and skips question marks inside
 // quotes and the ?? escape.
 func TestRebindPlaceholders(t *testing.T) {
@@ -24,8 +24,8 @@ func TestRebindPlaceholders(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := rebindPlaceholders(tc.dialect, tc.query); got != tc.want {
-				t.Fatalf("rebindPlaceholders(%v, %q) = %q, want %q", tc.dialect, tc.query, got, tc.want)
+			if got := RebindPlaceholders(tc.dialect, tc.query); got != tc.want {
+				t.Fatalf("RebindPlaceholders(%v, %q) = %q, want %q", tc.dialect, tc.query, got, tc.want)
 			}
 		})
 	}

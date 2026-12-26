@@ -114,7 +114,17 @@ func normalizePath(raw string) string {
 		return ""
 	}
 	if len(raw) > 255 {
-		return raw[:255]
+		return truncateUTF8(raw, 255)
 	}
 	return raw
+}
+
+func truncateUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	for maxBytes > 0 && !utf8.RuneStart(s[maxBytes]) {
+		maxBytes--
+	}
+	return s[:maxBytes]
 }

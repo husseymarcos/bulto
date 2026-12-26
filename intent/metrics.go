@@ -661,11 +661,7 @@ func (p *DailyPoint) addEvent(eventType models.EventType, total int64) {
 // buckets from the quote tallies' per-day counts, both already scoped
 // the same way as the page totals, so the series always matches them.
 func dailySkeleton(rng Range) ([]DailyPoint, map[string]int) {
-	loc := Location()
 	fromDay := DayStart(rng.Start)
-	if parsed, err := time.ParseInLocation(time.DateOnly, rng.From, loc); err == nil {
-		fromDay = parsed
-	}
 	toDay := DayStart(rng.End).AddDate(0, 0, -1)
 
 	out := []DailyPoint{}
@@ -802,8 +798,6 @@ func (m Metrics) Analytics(ctx context.Context, rng Range) (AnalyticsReport, err
 			views, viewsErr = m.productViews(ctx, rng)
 			close(viewsDone)
 		}()
-	} else {
-		close(viewsDone)
 	}
 
 	<-quotesDone

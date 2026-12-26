@@ -105,11 +105,9 @@ export default function Analytics({
     const { member_role } = usePage<Shared>().props;
     const isAdmin = member_role === 'admin';
 
-    const spanDays =
-        (new Date(`${range.to}T00:00:00Z`).getTime() - new Date(`${range.from}T00:00:00Z`).getTime()) / 86_400_000 + 1;
-
     const hasErrors = Boolean(firstError(errors, 'from') || firstError(errors, 'to'));
     const [showFilters, setShowFilters] = useState(hasErrors);
+    const filtersOpen = showFilters || hasErrors;
     const filteredLink = links.find((link) => link.id === link_id);
     const day = (date: string) => date.split('-').reverse().join('/');
 
@@ -134,12 +132,13 @@ export default function Analytics({
                     {presets.map((preset) => {
                         const { from, to } = presetRange(preset.days);
                         const params = new URLSearchParams({ from, to });
+                        const active = range.from === from && range.to === to;
                         return (
                             <Link
                                 key={preset.days}
                                 href={`${url}?${withLink(params)}`}
-                                aria-current={spanDays === preset.days ? 'page' : undefined}
-                                className={spanDays === preset.days ? buttonClass('primary') : buttonClass('secondary')}
+                                aria-current={active ? 'page' : undefined}
+                                className={active ? buttonClass('primary') : buttonClass('secondary')}
                             >
                                 {preset.label}
                             </Link>
@@ -153,15 +152,15 @@ export default function Analytics({
                     <Button
                         variant="ghost"
                         className="max-lg:h-11!"
-                        aria-expanded={showFilters}
+                        aria-expanded={filtersOpen}
                         aria-controls="analytics-filters"
                         onClick={() => setShowFilters((value) => !value)}
                     >
                         Cambiar fechas o link
-                        <ChevronDown className={`size-4 ${showFilters ? 'rotate-180' : ''}`} aria-hidden />
+                        <ChevronDown className={`size-4 ${filtersOpen ? 'rotate-180' : ''}`} aria-hidden />
                     </Button>
                 </div>
-                {(showFilters || hasErrors) && (
+                {filtersOpen && (
                     <Form id="analytics-filters" action={url} method="get" className="admin-actions analytics-range">
                         <div className="admin-field">
                             <label htmlFor="analytics-from">Desde</label>

@@ -7,6 +7,7 @@ import (
 
 	"go.laravel.com/db"
 	"go.laravel.com/model"
+	"go.laravel.com/webtest"
 
 	"app/database/factories"
 	"app/models"
@@ -74,6 +75,22 @@ func TestLinksPagePickerPropsAreLeanScopedAndOrdered(t *testing.T) {
 		{ID: betaSecond.ID, Name: "Beta", SKU: "SKU-BETA-2"},
 	}
 
+	assertPickerProducts := func(label string, res *webtest.Response) {
+		t.Helper()
+		rows := res.Prop[[]pickerRow]("products")
+		if len(rows) != 9 {
+			t.Fatalf("%s: products = %d rows, want 9 active in-workspace products", label, len(rows))
+		}
+		for i, want := range wantOrder {
+			if rows[i] != want {
+				t.Fatalf("%s: products.%d = %+v, want %+v (name, id order)", label, i, rows[i], want)
+			}
+		}
+		for _, field := range []string{"description", "category_id", "stock_status", "active", "sort_order", "workspace_id", "created_at", "updated_at"} {
+			res.AssertPropMissing("products.0." + field)
+		}
+	}
+
 	// Initial visits to index and full-link edit do not query or serialize products.
 	for _, url := range []string{linksURL, fullEditURL} {
 		initial := admin.Get(url).AssertInertia("Admin/Links").AssertPropMissing("products")
@@ -82,36 +99,14 @@ func TestLinksPagePickerPropsAreLeanScopedAndOrdered(t *testing.T) {
 		res := initial.ReloadOnly("products").AssertInertia("Admin/Links")
 		res.AssertPropMissing("links")
 		res.AssertPropMissing("lists")
-		rows := res.Prop[[]pickerRow]("products")
-		if len(rows) != 9 {
-			t.Fatalf("%s partial: products = %d rows, want 9 active in-workspace products", url, len(rows))
-		}
-		for i, want := range wantOrder {
-			if rows[i] != want {
-				t.Fatalf("%s partial: products.%d = %+v, want %+v (name, id order)", url, i, rows[i], want)
-			}
-		}
-		for _, field := range []string{"description", "category_id", "stock_status", "active", "sort_order", "workspace_id", "created_at", "updated_at"} {
-			res.AssertPropMissing("products.0." + field)
-		}
+		assertPickerProducts(url+" partial", res)
 	}
 
 	// Curated-link edit renders the picker immediately, so products and picks arrive together.
 	res := admin.Get(curatedEditURL).AssertInertia("Admin/Links").
 		AssertProp("link_product_ids.0", betaSecond.ID).
 		AssertProp("link_product_ids.1", alpha.ID)
-	rows := res.Prop[[]pickerRow]("products")
-	if len(rows) != 9 {
-		t.Fatalf("%s: products = %d rows, want 9 active in-workspace products", curatedEditURL, len(rows))
-	}
-	for i, want := range wantOrder {
-		if rows[i] != want {
-			t.Fatalf("%s: products.%d = %+v, want %+v (name, id order)", curatedEditURL, i, rows[i], want)
-		}
-	}
-	for _, field := range []string{"description", "category_id", "stock_status", "active", "sort_order", "workspace_id", "created_at", "updated_at"} {
-		res.AssertPropMissing("products.0." + field)
-	}
+	assertPickerProducts(curatedEditURL, res)
 }
 
 // Both admin (workspace-wide) and rep (member-scoped) catalog_links listings

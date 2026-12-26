@@ -52,7 +52,7 @@ type Product = {
 
 type Category = { id: number; name: string };
 
-type Receipt = { id: number; whatsapp_url: string | null; message: string };
+type Receipt = { id: number; whatsapp_url: string | null };
 
 /** What a card shows of its product, computed once per catalog. */
 type CardSummary = {
@@ -431,26 +431,9 @@ export default function Show({
                                 </span>
                                 <div className="grid gap-2 text-sm">
                                     <p className="font-medium text-white">¡Pedido #{receipt.id} registrado!</p>
-                                    {receipt.whatsapp_url ? (
-                                        <>
-                                            <p className="text-neutral-400">
-                                                Abrilo en WhatsApp para enviarlo a tu vendedor.
-                                            </p>
-                                            <a
-                                                href={receipt.whatsapp_url}
-                                                target="_blank"
-                                                rel="noreferrer"
-                                                className={`inline-flex h-9 w-fit items-center gap-2 rounded-lg bg-emerald-400 px-3 font-medium text-neutral-950 ${focus}`}
-                                            >
-                                                <WhatsAppIcon /> Enviar por WhatsApp
-                                            </a>
-                                        </>
-                                    ) : (
-                                        <p className="text-neutral-400">
-                                            Lo guardamos para tu vendedor; WhatsApp no está disponible desde este
-                                            catálogo.
-                                        </p>
-                                    )}
+                                    <p className="text-neutral-400">
+                                        Lo guardamos para tu vendedor; WhatsApp no está disponible desde este catálogo.
+                                    </p>
                                 </div>
                             </div>
                         )}

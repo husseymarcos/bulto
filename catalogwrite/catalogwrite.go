@@ -17,6 +17,8 @@ import (
 
 	"go.laravel.com/model"
 	"go.laravel.com/str"
+
+	"app/pricelists"
 )
 
 var (
@@ -26,8 +28,8 @@ var (
 	ErrCategoryInUse      = errors.New("catalogwrite: products still use this category")
 	ErrSlugInUse          = errors.New("catalogwrite: category slug already in use in this workspace")
 	ErrPriceListNotFound  = errors.New("catalogwrite: price list not found in this workspace")
-	ErrNegativePrice      = errors.New("catalogwrite: price must not be negative")
-	ErrPriceTooLarge      = errors.New("catalogwrite: price over maximum")
+	ErrNegativePrice      = pricelists.ErrNegativePrice
+	ErrPriceTooLarge      = pricelists.ErrPriceTooLarge
 	ErrTierNotOnProduct   = errors.New("catalogwrite: tier does not belong to this product")
 	ErrDuplicateTierLabel = errors.New("catalogwrite: another tier on this product has that label")
 )

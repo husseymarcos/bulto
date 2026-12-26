@@ -1,11 +1,10 @@
-import { Tooltip } from './Tooltip';
+import { Tooltip, useIsoLayoutEffect } from './Tooltip';
 import { Check, ChevronDown, LoaderCircle, Search } from 'lucide-react';
 import {
     Children,
     isValidElement,
     useEffect,
     useId,
-    useLayoutEffect,
     useRef,
     useState,
     type ChangeEvent,
@@ -18,12 +17,11 @@ import {
     type TextareaHTMLAttributes,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { focusRing as focus } from '../lib/focus';
 import { normalize } from '../lib/search';
 
 // Bulto's UI primitives: near-monochrome glossy surfaces (.gloss* in app.css), Geist type,
 // one emerald accent kept for what needs attention, red only for destructive actions.
-
-const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400';
 
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger';
 
@@ -141,28 +139,15 @@ export function StatusText({ tone, children }: { tone: Tone; children: ReactNode
 
 export type QuoteStatus = 'new' | 'contacted' | 'closed';
 
-const quoteStatuses: Record<QuoteStatus, { tone: Tone; label: string }> = {
+export const quoteStatuses: Record<QuoteStatus, { tone: Tone; label: string }> = {
     new: { tone: 'accent', label: 'Nuevo' },
     contacted: { tone: 'neutral', label: 'Contactado' },
     closed: { tone: 'muted', label: 'Cerrado' },
 };
 
-export function QuoteStatusBadge({ status }: { status: QuoteStatus }) {
-    const { tone, label } = quoteStatuses[status];
-    return <Badge tone={tone}>{label}</Badge>;
-}
-
 export function QuoteStatusText({ status }: { status: QuoteStatus }) {
     const { tone, label } = quoteStatuses[status];
     return <StatusText tone={tone}>{label}</StatusText>;
-}
-
-export function Chip({ children }: { children: ReactNode }) {
-    return (
-        <span className="gloss-raised inline-flex h-6 items-center rounded-md px-2 text-xs font-medium text-neutral-100">
-            {children}
-        </span>
-    );
 }
 
 export function Count({ value, max = 99 }: { value: number; max?: number }) {
@@ -255,8 +240,6 @@ function optionText(node: ReactNode): string {
     if (isValidElement(node)) return optionText((node.props as { children?: ReactNode }).children);
     return '';
 }
-
-const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 export function Select({
     className = '',

@@ -25,6 +25,7 @@ import (
 	"go.laravel.com/storage"
 
 	pricing "app/internal/catalog"
+	"app/internal/sqlutil"
 	"app/models"
 )
 
@@ -158,40 +159,7 @@ func (o Offer) Products(ctx context.Context) ([]Product, error) {
 // pageQuery runs one buyer-page scan on the request's connection.
 func pageQuery(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
 	conn := db.From(ctx)
-	return conn.QueryContext(ctx, rebindPlaceholders(conn.Dialect(), query), args...)
-}
-
-// rebindPlaceholders rewrites ? placeholders to $1, $2, and so on for
-// PostgreSQL, leaving question marks inside quotes alone.
-func rebindPlaceholders(dialect db.Dialect, query string) string {
-	if dialect != db.Postgres || !strings.Contains(query, "?") {
-		return query
-	}
-	var out strings.Builder
-	n := 0
-	var quote byte
-	for i := 0; i < len(query); i++ {
-		c := query[i]
-		switch {
-		case quote != 0:
-			if c == quote {
-				quote = 0
-			}
-		case c == '\'' || c == '"' || c == '`':
-			quote = c
-		case c == '?' && i+1 < len(query) && query[i+1] == '?':
-			out.WriteByte('?')
-			i++
-			continue
-		case c == '?':
-			n++
-			out.WriteByte('$')
-			out.WriteString(strconv.Itoa(n))
-			continue
-		}
-		out.WriteByte(c)
-	}
-	return out.String()
+	return conn.QueryContext(ctx, sqlutil.RebindPlaceholders(conn.Dialect(), query), args...)
 }
 
 // productRow is one offered product with its first image's resolved

@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -126,7 +126,6 @@ class BultoServerHost {
     readonly buyerJar = new CookieJar();
     readonly lockedBuyerJar = new CookieJar();
     inertiaVersion = '';
-    initialQuoteCount = 0;
     ws2ID = 0;
     ws2ListID = 0;
     ws2LinkID = 0;
@@ -172,8 +171,13 @@ class BultoServerHost {
             INERTIA_SSR: 'false',
         };
 
+        const publicDir = join(REPO_ROOT, 'public');
+        if (existsSync(publicDir)) {
+            symlinkSync(publicDir, join(dir, 'public'));
+        }
+
         const seed = Bun.spawnSync([bin, 'migrate:fresh', '--seed', '-n'], {
-            cwd: REPO_ROOT,
+            cwd: dir,
             env,
             stdout: 'pipe',
             stderr: 'pipe',
@@ -184,14 +188,14 @@ class BultoServerHost {
         }
 
         const proc = Bun.spawn([bin, 'serve'], {
-            cwd: REPO_ROOT,
+            cwd: dir,
             env,
             stdout: 'ignore',
             stderr: 'ignore',
         });
 
         const workerProc = Bun.spawn([bin, 'queue:work'], {
-            cwd: REPO_ROOT,
+            cwd: dir,
             env,
             stdout: 'ignore',
             stderr: 'ignore',
@@ -218,7 +222,6 @@ class BultoServerHost {
         }
 
         await instance.bootstrapSessions();
-        instance.initialQuoteCount = instance.readQuoteCount();
         return instance;
     }
 
@@ -407,13 +410,11 @@ class BultoServerHost {
                 return { op: action.op, status: res.status, ok };
             }
             case 'buyer_quote': {
-                const before = this.readQuoteCount();
                 const res = await this.req(this.buyerJar, 'POST', `/c/${DEMO_TOKEN}/quotes`, {
                     buyer_name: action.buyer,
                     buyer_phone: '11 5555-0000',
                     items: [{ tier_id: action.tierID, packs: action.packs }],
                 });
-                const after = this.readQuoteCount();
                 const ok =
                     res.status === 302 ||
                     res.status === 303 ||
@@ -421,17 +422,18 @@ class BultoServerHost {
                     res.status === 404 ||
                     res.status === 422 ||
                     res.status === 429;
-                return { op: action.op, status: res.status, ok, acceptedQuote: after > before };
+                const location = res.headers.get('location') ?? '';
+                const acceptedQuote =
+                    (res.status === 302 || res.status === 303) && location.includes(`/c/${DEMO_TOKEN}`);
+                return { op: action.op, status: res.status, ok, acceptedQuote };
             }
             case 'locked_buyer_quote_probe': {
                 // Uses a buyer jar that has NEVER unlocked the PIN.
-                const before = this.readQuoteCount();
                 const res = await this.req(this.lockedBuyerJar, 'POST', `/c/${DEMO_TOKEN}/quotes`, {
                     buyer_name: 'Sin PIN',
                     buyer_phone: '11 5555-9999',
                     items: [{ tier_id: 2, packs: 1 }],
                 });
-                const after = this.readQuoteCount();
                 const ok =
                     res.status === 302 ||
                     res.status === 303 ||
@@ -439,7 +441,10 @@ class BultoServerHost {
                     res.status === 404 ||
                     res.status === 422 ||
                     res.status === 429;
-                return { op: action.op, status: res.status, ok, acceptedQuote: after > before };
+                const location = res.headers.get('location') ?? '';
+                const acceptedQuote =
+                    (res.status === 302 || res.status === 303) && location.includes(`/c/${DEMO_TOKEN}`);
+                return { op: action.op, status: res.status, ok, acceptedQuote };
             }
             case 'admin_set_price': {
                 const res = await this.req(this.adminJar, 'PUT', `/admin/1/price-lists/1/prices/${action.tierID}`, {
@@ -558,16 +563,6 @@ class BultoServerHost {
         }
     }
 
-    private readQuoteCount(): number {
-        const db = new Database(this.dbPath, { readonly: true });
-        try {
-            const row = db.query('SELECT COUNT(*) AS n FROM quote_requests').get() as { n: number };
-            return row.n;
-        } finally {
-            db.close();
-        }
-    }
-
     observe(): Snap {
         const db = new Database(this.dbPath, { readonly: true });
         try {
@@ -623,7 +618,6 @@ class BultoServerHost {
             }
         }
         rmSync(this.dir, { recursive: true, force: true });
-        rmSync(join(REPO_ROOT, 'storage/app/private/imports/1'), { recursive: true, force: true });
     }
 }
 
@@ -722,6 +716,7 @@ export default test<Act, State, { bulto: typeof bultoHost }>({
         expect(snap.rollupTotalSum, 'rollup-total-cents-matches').toEqual(snap.quoteTotalSum);
         expect(snap.rivalLinkTitle, 'rival-workspace-untouched').toEqual(RIVAL_LINK_TITLE);
         assert(snap.quoteCount >= w.state.minQuoteCount, 'quote-count-monotonic');
+        w.state.minQuoteCount = Math.max(w.state.minQuoteCount, snap.quoteCount);
 
         // An un-unlocked buyer must never bypass a PIN or revoked link.
         if ((snap.linkHasPin || !snap.linkActive) && !w.state.roundOpenedLink) {

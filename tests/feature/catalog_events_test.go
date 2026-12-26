@@ -155,7 +155,6 @@ func TestBeaconSearchNormalizesAndDeduplicatesByTerm(t *testing.T) {
 
 func TestBeaconRejectsUnknownTypesClientQuoteSubmitAndUnavailableLinks(t *testing.T) {
 	s := newQuoteSetup(t)
-	ctx := s.client.Context()
 	guest := s.client.NewBrowser()
 	guest.Get("/c/quote-link").AssertOK()
 
@@ -173,7 +172,6 @@ func TestBeaconRejectsUnknownTypesClientQuoteSubmitAndUnavailableLinks(t *testin
 	guest.PostJSON("/c/no-such-link/events", beacon("link_open", nil)).AssertNotFound()
 
 	s.client.AssertDatabaseCount("catalog_events", 0)
-	_ = ctx
 }
 
 func TestBeaconRespectsPinLock(t *testing.T) {

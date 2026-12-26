@@ -26,7 +26,7 @@ func TestChangingUnitsDropsTheClosedPackPrice(t *testing.T) {
 		}
 		return item
 	}
-	if applied, errs := s.apply(t, row(60, nil, cents(100000))); applied != 1 || len(errs) > 0 {
+	if applied, errs := s.apply(t, row(60, nil, new(int64(100000)))); applied != 1 || len(errs) > 0 {
 		t.Fatalf("applied %d, errors %v", applied, errs)
 	}
 	if item := stored(); item.UnitPriceCents != 1667 || item.PackPriceCents == nil || *item.PackPriceCents != 100000 {
@@ -53,7 +53,7 @@ func TestResizingATierCreatedInTheSameWriteDropsItsClosedPrice(t *testing.T) {
 			PackPriceCents: pack,
 		}
 	}
-	if applied, errs := s.apply(t, row(60, cents(100000)), row(12, nil)); applied != 2 || len(errs) > 0 {
+	if applied, errs := s.apply(t, row(60, new(int64(100000))), row(12, nil)); applied != 2 || len(errs) > 0 {
 		t.Fatalf("applied %d, errors %v", applied, errs)
 	}
 	item, err := model.Query[models.PriceListItem]().Sole(s.client.Context())

@@ -262,7 +262,6 @@ func (w Writer) updateTiers(ctx context.Context, product models.Product, changes
 	for _, change := range changes {
 		ids = append(ids, change.stored.ID)
 	}
-	slices.Sort(ids)
 	var relabeled []int64
 	for _, change := range changes {
 		if change.input.Label != change.stored.Label {

@@ -292,15 +292,13 @@ func TestUpdateAndRevokeRejectForeignWorkspaceLink(t *testing.T) {
 	}
 }
 
-func strPtr(v string) *string { return &v }
-
 func TestExpiryRules(t *testing.T) {
 	s := newLinkSetup(t)
 	future := time.Now().Add(48 * time.Hour).Truncate(time.Minute)
 
 	// A future expiry is stored; the no-zone layout parses too.
 	in := s.fullInput()
-	in.ExpiresAt = strPtr(future.Format(time.RFC3339))
+	in.ExpiresAt = new(future.Format(time.RFC3339))
 	link, err := s.svc.Create(s.ctx(), in)
 	if err != nil {
 		t.Fatal(err)
@@ -308,7 +306,7 @@ func TestExpiryRules(t *testing.T) {
 	if link.ExpiresAt == nil || !link.ExpiresAt.Equal(future) {
 		t.Fatalf("expiry = %v, want %v", link.ExpiresAt, future)
 	}
-	in.ExpiresAt = strPtr(future.Format("2006-01-02T15:04"))
+	in.ExpiresAt = new(future.Format("2006-01-02T15:04"))
 	if _, err := s.svc.Create(s.ctx(), in); err != nil {
 		t.Fatalf("no-zone expiry err = %v, want nil", err)
 	}
@@ -318,7 +316,7 @@ func TestExpiryRules(t *testing.T) {
 		time.Now().Add(-time.Hour).Format(time.RFC3339), "not-a-date", "2020-13-40T99:99",
 	} {
 		bad := s.fullInput()
-		bad.ExpiresAt = strPtr(raw)
+		bad.ExpiresAt = new(raw)
 		if _, err := s.svc.Create(s.ctx(), bad); !errors.Is(err, sharelinks.ErrInvalidExpiry) {
 			t.Fatalf("expiry %q err = %v, want ErrInvalidExpiry", raw, err)
 		}
@@ -351,7 +349,7 @@ func TestExpiredLinkEditCanKeepItsExpiry(t *testing.T) {
 	// down to the minute the form round-trips.
 	keep := s.fullInput()
 	keep.Title = "Renombrado"
-	keep.ExpiresAt = strPtr(past.Format(time.RFC3339))
+	keep.ExpiresAt = new(past.Format(time.RFC3339))
 	updated, err := s.svc.Update(s.ctx(), link, keep)
 	if err != nil {
 		t.Fatal(err)
@@ -362,14 +360,14 @@ func TestExpiredLinkEditCanKeepItsExpiry(t *testing.T) {
 
 	// A different past expiry is still rejected.
 	changed := s.fullInput()
-	changed.ExpiresAt = strPtr(past.Add(-time.Hour).Format(time.RFC3339))
+	changed.ExpiresAt = new(past.Add(-time.Hour).Format(time.RFC3339))
 	if _, err := s.svc.Update(s.ctx(), link, changed); !errors.Is(err, sharelinks.ErrInvalidExpiry) {
 		t.Fatalf("changed past expiry err = %v, want ErrInvalidExpiry", err)
 	}
 
 	// Moving it to a new future expiry works.
 	revived := s.fullInput()
-	revived.ExpiresAt = strPtr(time.Now().Add(time.Hour).Format(time.RFC3339))
+	revived.ExpiresAt = new(time.Now().Add(time.Hour).Format(time.RFC3339))
 	if _, err := s.svc.Update(s.ctx(), link, revived); err != nil {
 		t.Fatalf("future expiry err = %v, want nil", err)
 	}
@@ -380,7 +378,7 @@ func TestPINHashKeepSetAndClear(t *testing.T) {
 	ctx := s.ctx()
 
 	in := s.fullInput()
-	in.Pin = strPtr("2468")
+	in.Pin = new("2468")
 	link, err := s.svc.Create(s.ctx(), in)
 	if err != nil {
 		t.Fatal(err)
@@ -403,7 +401,7 @@ func TestPINHashKeepSetAndClear(t *testing.T) {
 		t.Fatalf("kept pin = %v, want the original hash", kept.PinHash)
 	}
 	empty := s.fullInput()
-	empty.Pin = strPtr("")
+	empty.Pin = new("")
 	kept, err = s.svc.Update(s.ctx(), link, empty)
 	if err != nil || kept.PinHash == nil || *kept.PinHash != original {
 		t.Fatalf("empty pin kept = %v, err %v, want the original hash kept", kept.PinHash, err)
@@ -411,7 +409,7 @@ func TestPINHashKeepSetAndClear(t *testing.T) {
 
 	// A new PIN replaces the hash.
 	reset := s.fullInput()
-	reset.Pin = strPtr("1357")
+	reset.Pin = new("1357")
 	changed, err := s.svc.Update(ctx, link, reset)
 	if err != nil {
 		t.Fatal(err)
@@ -488,7 +486,7 @@ func TestResolveAvailable(t *testing.T) {
 	// A link whose expiry is still ahead resolves; one already past it
 	// does not.
 	exp := s.fullInput()
-	exp.ExpiresAt = strPtr(time.Now().Add(time.Hour).Format(time.RFC3339))
+	exp.ExpiresAt = new(time.Now().Add(time.Hour).Format(time.RFC3339))
 	expiring, err := s.svc.Create(ctx, exp)
 	if err != nil {
 		t.Fatal(err)
@@ -610,7 +608,7 @@ func TestResolveAvailableLink(t *testing.T) {
 	}
 
 	exp := s.fullInput()
-	exp.ExpiresAt = strPtr(time.Now().Add(time.Hour).Format(time.RFC3339))
+	exp.ExpiresAt = new(time.Now().Add(time.Hour).Format(time.RFC3339))
 	expiring, err := s.svc.Create(ctx, exp)
 	if err != nil {
 		t.Fatal(err)

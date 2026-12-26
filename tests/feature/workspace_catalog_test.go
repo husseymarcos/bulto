@@ -233,11 +233,12 @@ func TestWorkspaceAccessMatrix(t *testing.T) {
 	for name, user := range map[string]models.User{
 		"admin": *admin.User, "rep": *rep.User, "other rep": *otherRep.User, "outsider": *outsider.User,
 	} {
-		got := client.ActingAs(&user).PutJSON(quoteURL, map[string]any{"status": "contacted"}).Status
+		want := http.StatusOK
 		if name == "other rep" || name == "outsider" {
-			if got != notFound {
-				t.Errorf("update quote as %s: status %d, want %d", name, got, notFound)
-			}
+			want = notFound
+		}
+		if got := client.ActingAs(&user).PutJSON(quoteURL, map[string]any{"status": "contacted"}).Status; got != want {
+			t.Errorf("update quote as %s: status %d, want %d", name, got, want)
 		}
 	}
 }

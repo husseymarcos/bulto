@@ -205,7 +205,8 @@ func canPassthroughWebP(data []byte, maxWidth int) bool {
 		return false
 	}
 	if hasEXIF {
-		if exif, err := webp.DecodeExif(bytes.NewReader(data)); err == nil && exif.Orientation > 1 {
+		exif, err := webp.DecodeExif(bytes.NewReader(data))
+		if err != nil || exif.Orientation > 1 {
 			return false
 		}
 	}

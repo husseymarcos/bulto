@@ -1,8 +1,9 @@
 import { Link } from '@inertiajs/react';
 import type { CSSProperties, ReactNode } from 'react';
 import { Logo } from '../components/Logo';
+import { focusRing } from '../lib/focus';
 
-export const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400';
+export const focus = focusRing;
 
 const looks = {
     primary: 'gloss-light text-neutral-950 hover:brightness-95',
@@ -91,6 +92,6 @@ export function Footer() {
 }
 
 /** Staggered hero entrance; app.css turns it off under reduced motion. */
-export function rise(step: number): { className: string; style: CSSProperties } {
-    return { className: 'landing-rise', style: { animationDelay: `${step * 70}ms` } };
+export function rise(step: number): { style: CSSProperties } {
+    return { style: { animationDelay: `${step * 70}ms` } };
 }

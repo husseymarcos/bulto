@@ -1,11 +1,12 @@
 import { Minus, Package, Plus, X } from 'lucide-react';
 import { memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { focusRing } from '../lib/focus';
 import { formatMoney } from '../lib/money';
 import { cardSizes, photoSrcSet } from '../lib/productPhoto';
 
 // Buyer catalog pieces (/c/{token}): the photo-first grid, the product and order sheets.
 
-export const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400';
+export const focus = focusRing;
 
 const stockDots: Record<string, string> = {
     in_stock: 'bg-emerald-400 shadow-[0_0_6px_var(--color-emerald-400)]',

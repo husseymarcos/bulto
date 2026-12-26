@@ -74,7 +74,26 @@ func newListSetup(t *testing.T) listSetup {
 
 func (s listSetup) ctx() context.Context { return s.client.Context() }
 
-func cents(value int64) *int64 { return &value }
+func bulkInsert(tb testing.TB, ctx context.Context, table, columns, row string, count int, args func(i int) []any) {
+	tb.Helper()
+	const batchSize = 400
+	for start := 1; start <= count; start += batchSize {
+		end := min(start+batchSize-1, count)
+		var sb strings.Builder
+		fmt.Fprintf(&sb, "INSERT INTO %s (%s) VALUES ", table, columns)
+		flat := make([]any, 0, (end-start+1)*8)
+		for i := start; i <= end; i++ {
+			if i > start {
+				sb.WriteByte(',')
+			}
+			sb.WriteString(row)
+			flat = append(flat, args(i)...)
+		}
+		if _, err := db.Exec(ctx, sb.String(), flat...); err != nil {
+			tb.Fatalf("insert into %s: %v", table, err)
+		}
+	}
+}
 
 func (s listSetup) create(t *testing.T, in pricelists.Input) models.PriceList {
 	t.Helper()
@@ -139,7 +158,7 @@ func TestUpdateLocksCurrencyWhilePricedAndSwitchesDefault(t *testing.T) {
 	other := s.create(t, pricelists.Input{Name: "Minorista", Currency: models.ARS, ShowPrices: true})
 	product := s.product(t, "SKU-UPD-1")
 	tier := s.tier(t, product, "Unidad", 1)
-	if err := s.svc.SetPrice(s.ctx(), list.ID, tier.ID, cents(500)); err != nil {
+	if err := s.svc.SetPrice(s.ctx(), list.ID, tier.ID, new(int64(500))); err != nil {
 		t.Fatal(err)
 	}
 
@@ -235,7 +254,7 @@ func TestPricesProjectsOnlyRequestedTiersOfTheList(t *testing.T) {
 		{otherList.ID, unidad.ID, 1200},
 		{otherList.ID, bulto.ID, 40000},
 	} {
-		if err := s.svc.SetPrice(s.ctx(), tc.listID, tc.tierID, cents(tc.cents)); err != nil {
+		if err := s.svc.SetPrice(s.ctx(), tc.listID, tc.tierID, new(tc.cents)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -272,34 +291,17 @@ func TestPricesBulkResolutionBeyondScanThreshold(t *testing.T) {
 	product := s.product(t, "SKU-BULK-1")
 
 	const tierCount = 1100 // past the scan threshold in prices.go
-	insert := func(table, columns, row string, args func(i int) []any) {
-		t.Helper()
-		for start := 1; start <= tierCount; start += 400 {
-			end := min(start+399, tierCount)
-			var sb strings.Builder
-			fmt.Fprintf(&sb, "INSERT INTO %s (%s) VALUES ", table, columns)
-			flat := []any{}
-			for i := start; i <= end; i++ {
-				if i > start {
-					sb.WriteString(",")
-				}
-				sb.WriteString(row)
-				flat = append(flat, args(i)...)
-			}
-			if _, err := db.Exec(s.ctx(), sb.String(), flat...); err != nil {
-				t.Fatalf("insert into %s: %v", table, err)
-			}
-		}
-	}
-	insert("packaging_tiers",
+	bulkInsert(t, s.ctx(), "packaging_tiers",
 		"id, workspace_id, product_id, label, units_per_pack, min_packs, sort_order, created_at, updated_at",
 		"(?,?,?,?,?,1,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+		tierCount,
 		func(i int) []any {
 			return []any{int64(i), s.workspace.ID, product.ID, fmt.Sprintf("Pack %d", i), int64(1), int64(i)}
 		})
-	insert("price_list_items",
+	bulkInsert(t, s.ctx(), "price_list_items",
 		"id, workspace_id, price_list_id, packaging_tier_id, unit_price_cents, created_at, updated_at",
 		"(?,?,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+		tierCount,
 		func(i int) []any { return []any{int64(i), s.workspace.ID, list.ID, int64(i), int64(1000 + i)} })
 	// The other list prices only the first ten tiers.
 	if _, err := db.Exec(s.ctx(),
@@ -360,7 +362,7 @@ func TestRegisterCountsDistinctPricedProductsAndLinks(t *testing.T) {
 	for _, tc := range []struct{ listID, tierID int64 }{
 		{aList.ID, t1.ID}, {aList.ID, t2.ID}, {bList.ID, t1.ID}, {bList.ID, t3.ID},
 	} {
-		if err := s.svc.SetPrice(s.ctx(), tc.listID, tc.tierID, cents(100)); err != nil {
+		if err := s.svc.SetPrice(s.ctx(), tc.listID, tc.tierID, new(int64(100))); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -398,10 +400,10 @@ func TestRegisterZeroCountsAndWorkspaceScoping(t *testing.T) {
 	p1 := s.product(t, "SKU-SCOPE-1")
 	t1 := s.tier(t, p1, "Unidad", 1)
 	t2 := s.tier(t, p1, "Caja x12", 12)
-	if err := s.svc.SetPrice(s.ctx(), pricedOnly.ID, t1.ID, cents(100)); err != nil {
+	if err := s.svc.SetPrice(s.ctx(), pricedOnly.ID, t1.ID, new(int64(100))); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.svc.SetPrice(s.ctx(), pricedOnly.ID, t2.ID, cents(1000)); err != nil {
+	if err := s.svc.SetPrice(s.ctx(), pricedOnly.ID, t2.ID, new(int64(1000))); err != nil {
 		t.Fatal(err)
 	}
 
@@ -428,7 +430,7 @@ func TestRegisterZeroCountsAndWorkspaceScoping(t *testing.T) {
 	})
 	otherTier := s.client.Create(factories.PackagingTier.Recycle(otherWS).
 		For("product", otherProduct).State(factories.Units("Unidad", 1, 1)))
-	if err := otherSvc.SetPrice(s.ctx(), otherList.ID, otherTier.ID, cents(200)); err != nil {
+	if err := otherSvc.SetPrice(s.ctx(), otherList.ID, otherTier.ID, new(int64(200))); err != nil {
 		t.Fatal(err)
 	}
 	otherMember := s.client.Create(factories.WorkspaceMember.Recycle(otherWS))
@@ -487,28 +489,7 @@ func BenchmarkRegister(b *testing.B) {
 		lists[i] = list
 	}
 
-	bulkInsert := func(table, columns, row string, count int, args func(i int) []any) {
-		b.Helper()
-		const batchSize = 400
-		for start := 1; start <= count; start += batchSize {
-			end := min(start+batchSize-1, count)
-			var sb strings.Builder
-			fmt.Fprintf(&sb, "INSERT INTO %s (%s) VALUES ", table, columns)
-			flat := make([]any, 0, (end-start+1)*8)
-			for i := start; i <= end; i++ {
-				if i > start {
-					sb.WriteByte(',')
-				}
-				sb.WriteString(row)
-				flat = append(flat, args(i)...)
-			}
-			if _, err := db.Exec(ctx, sb.String(), flat...); err != nil {
-				b.Fatalf("insert into %s: %v", table, err)
-			}
-		}
-	}
-
-	bulkInsert("products",
+	bulkInsert(b, ctx, "products",
 		"id, workspace_id, sku, name, stock_status, active, sort_order, created_at, updated_at",
 		"(?,?,?,?,'in_stock',1,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
 		numProducts,
@@ -517,7 +498,7 @@ func BenchmarkRegister(b *testing.B) {
 		})
 
 	totalTiers := numProducts * tiersPerProduct
-	bulkInsert("packaging_tiers",
+	bulkInsert(b, ctx, "packaging_tiers",
 		"id, workspace_id, product_id, label, units_per_pack, min_packs, sort_order, created_at, updated_at",
 		"(?,?,?,?,?,1,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
 		totalTiers,
@@ -544,7 +525,7 @@ func BenchmarkRegister(b *testing.B) {
 		}
 	}
 
-	bulkInsert("catalog_links",
+	bulkInsert(b, ctx, "catalog_links",
 		"workspace_id, created_by_member_id, price_list_id, token, title, scope, active, created_at, updated_at",
 		"(?,?,?,?,?,'full',1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
 		numLinks,
@@ -614,7 +595,7 @@ func TestEnsureDefaultCreatesOnceAndDefaultPricesReadsIt(t *testing.T) {
 		t.Fatalf("lists = %d, err %v, want exactly the ensured one", count, err)
 	}
 
-	if err := s.svc.SetPrice(s.ctx(), list.ID, tier.ID, cents(85000)); err != nil {
+	if err := s.svc.SetPrice(s.ctx(), list.ID, tier.ID, new(int64(85000))); err != nil {
 		t.Fatal(err)
 	}
 	prices, err = s.svc.DefaultPrices(s.ctx(), []int64{tier.ID})
@@ -649,13 +630,13 @@ func TestSharedPriceCapAppliesToEveryEntryPoint(t *testing.T) {
 		t.Fatalf("over-max cents err = %v, want ErrPriceTooLarge", err)
 	}
 
-	if err := s.svc.SetPrice(s.ctx(), list.ID, tier.ID, cents(500)); err != nil {
+	if err := s.svc.SetPrice(s.ctx(), list.ID, tier.ID, new(int64(500))); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.svc.SetPrice(s.ctx(), list.ID, tier.ID, cents(pricelists.MaxUnitPriceCents+1)); !errors.Is(err, pricelists.ErrPriceTooLarge) {
+	if err := s.svc.SetPrice(s.ctx(), list.ID, tier.ID, new(int64(pricelists.MaxUnitPriceCents+1))); !errors.Is(err, pricelists.ErrPriceTooLarge) {
 		t.Fatalf("over-max set err = %v, want ErrPriceTooLarge", err)
 	}
-	if err := s.svc.SetPrice(s.ctx(), list.ID, tier.ID, cents(-1)); !errors.Is(err, pricelists.ErrNegativePrice) {
+	if err := s.svc.SetPrice(s.ctx(), list.ID, tier.ID, new(int64(-1))); !errors.Is(err, pricelists.ErrNegativePrice) {
 		t.Fatalf("negative set err = %v, want ErrNegativePrice", err)
 	}
 	prices, err := s.svc.Prices(s.ctx(), list.ID, []int64{tier.ID})
@@ -673,10 +654,10 @@ func TestProductPricesGroupsTiersByProduct(t *testing.T) {
 	u1 := s.tier(t, p1, "Unidad", 1)
 	c1 := s.tier(t, p1, "Caja x12", 12)
 	u2 := s.tier(t, p2, "Unidad", 1)
-	if err := s.svc.SetPrice(s.ctx(), list.ID, u1.ID, cents(85000)); err != nil {
+	if err := s.svc.SetPrice(s.ctx(), list.ID, u1.ID, new(int64(85000))); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.svc.SetPrice(s.ctx(), list.ID, u2.ID, cents(0)); err != nil {
+	if err := s.svc.SetPrice(s.ctx(), list.ID, u2.ID, new(int64(0))); err != nil {
 		t.Fatal(err)
 	}
 
@@ -734,17 +715,17 @@ func TestProductPricesSingleQuerySortOrderAndIsolation(t *testing.T) {
 		pt.SortOrder = 0
 	})
 
-	if err := svc.SetPrice(ctx, list.ID, tFirst.ID, cents(85000)); err != nil {
+	if err := svc.SetPrice(ctx, list.ID, tFirst.ID, new(int64(85000))); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.SetPackPrice(ctx, list.ID, tSecond.ID, 12000); err != nil {
 		t.Fatal(err)
 	}
 	// Price tLate only in otherList so it must stay unpriced (nil) in list.
-	if err := svc.SetPrice(ctx, otherList.ID, tLate.ID, cents(99900)); err != nil {
+	if err := svc.SetPrice(ctx, otherList.ID, tLate.ID, new(int64(99900))); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.SetPrice(ctx, list.ID, tZero.ID, cents(0)); err != nil {
+	if err := svc.SetPrice(ctx, list.ID, tZero.ID, new(int64(0))); err != nil {
 		t.Fatal(err)
 	}
 
@@ -757,7 +738,7 @@ func TestProductPricesSingleQuerySortOrderAndIsolation(t *testing.T) {
 	}
 	foreignProduct := client.Create(factories.Product.Recycle(otherWS), func(p *models.Product) { p.SKU = "SKU-PPQ-FOREIGN" })
 	foreignTier := client.Create(factories.PackagingTier.Recycle(otherWS).For("product", foreignProduct).State(factories.Units("Unidad", 1, 1)))
-	if err := otherSvc.SetPrice(ctx, otherWSList.ID, foreignTier.ID, cents(500)); err != nil {
+	if err := otherSvc.SetPrice(ctx, otherWSList.ID, foreignTier.ID, new(int64(500))); err != nil {
 		t.Fatal(err)
 	}
 
@@ -852,7 +833,7 @@ func BenchmarkProductPrices(b *testing.B) {
 				pt.SortOrder = int64(tIdx)
 			})
 			if tIdx == 0 {
-				if err := svc.SetPrice(ctx, list.ID, tier.ID, cents(1000+int64(i))); err != nil {
+				if err := svc.SetPrice(ctx, list.ID, tier.ID, new(1000+int64(i))); err != nil {
 					b.Fatal(err)
 				}
 			} else if tIdx == 1 {
@@ -860,7 +841,7 @@ func BenchmarkProductPrices(b *testing.B) {
 					b.Fatal(err)
 				}
 			}
-			if err := svc.SetPrice(ctx, otherList.ID, tier.ID, cents(2000+int64(i))); err != nil {
+			if err := svc.SetPrice(ctx, otherList.ID, tier.ID, new(2000+int64(i))); err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -885,7 +866,7 @@ func TestSetPriceClearsResetsAndRefusesForeignRows(t *testing.T) {
 	product := s.product(t, "SKU-SET-1")
 	tier := s.tier(t, product, "Unidad", 1)
 
-	if err := s.svc.SetPrice(s.ctx(), list.ID, tier.ID, cents(500)); err != nil {
+	if err := s.svc.SetPrice(s.ctx(), list.ID, tier.ID, new(int64(500))); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.svc.SetPrice(s.ctx(), list.ID, tier.ID, nil); err != nil {
@@ -898,16 +879,16 @@ func TestSetPriceClearsResetsAndRefusesForeignRows(t *testing.T) {
 	if err := s.svc.SetPrice(s.ctx(), list.ID, tier.ID, nil); err != nil {
 		t.Fatalf("second clear: %v", err)
 	}
-	if err := s.svc.SetPrice(s.ctx(), list.ID, tier.ID, cents(700)); err != nil {
+	if err := s.svc.SetPrice(s.ctx(), list.ID, tier.ID, new(int64(700))); err != nil {
 		t.Fatal(err)
 	}
 
 	foreignList := s.client.Create(factories.PriceList)
-	if err := s.svc.SetPrice(s.ctx(), foreignList.ID, tier.ID, cents(1)); !errors.Is(err, pricelists.ErrListNotFound) {
+	if err := s.svc.SetPrice(s.ctx(), foreignList.ID, tier.ID, new(int64(1))); !errors.Is(err, pricelists.ErrListNotFound) {
 		t.Fatalf("foreign list err = %v, want ErrListNotFound", err)
 	}
 	foreignTier := s.client.Create(factories.PackagingTier)
-	if err := s.svc.SetPrice(s.ctx(), list.ID, foreignTier.ID, cents(1)); !errors.Is(err, pricelists.ErrTierNotFound) {
+	if err := s.svc.SetPrice(s.ctx(), list.ID, foreignTier.ID, new(int64(1))); !errors.Is(err, pricelists.ErrTierNotFound) {
 		t.Fatalf("foreign tier err = %v, want ErrTierNotFound", err)
 	}
 	foreignSvc := pricelists.New(foreignList.WorkspaceID)
@@ -924,7 +905,7 @@ func TestSetPriceForTierStoresClearsAndRefusesForeignRows(t *testing.T) {
 	product := s.product(t, "SKU-SET-LOADED")
 	tier := s.tier(t, product, "Caja x12", 12)
 
-	if err := s.svc.SetPriceForTier(s.ctx(), list, tier, cents(500)); err != nil {
+	if err := s.svc.SetPriceForTier(s.ctx(), list, tier, new(int64(500))); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.svc.SetPackPriceForTier(s.ctx(), list, tier, 12000); err != nil {
@@ -947,25 +928,25 @@ func TestSetPriceForTierStoresClearsAndRefusesForeignRows(t *testing.T) {
 	}
 
 	foreignList := s.client.Create(factories.PriceList)
-	if err := s.svc.SetPriceForTier(s.ctx(), foreignList, tier, cents(1)); !errors.Is(err, pricelists.ErrListNotFound) {
+	if err := s.svc.SetPriceForTier(s.ctx(), foreignList, tier, new(int64(1))); !errors.Is(err, pricelists.ErrListNotFound) {
 		t.Fatalf("foreign list err = %v, want ErrListNotFound", err)
 	}
 	if err := s.svc.SetPackPriceForTier(s.ctx(), foreignList, tier, 100); !errors.Is(err, pricelists.ErrListNotFound) {
 		t.Fatalf("foreign list pack err = %v, want ErrListNotFound", err)
 	}
 	foreignTier := s.client.Create(factories.PackagingTier)
-	if err := s.svc.SetPriceForTier(s.ctx(), list, foreignTier, cents(1)); !errors.Is(err, pricelists.ErrTierNotFound) {
+	if err := s.svc.SetPriceForTier(s.ctx(), list, foreignTier, new(int64(1))); !errors.Is(err, pricelists.ErrTierNotFound) {
 		t.Fatalf("foreign tier err = %v, want ErrTierNotFound", err)
 	}
 	if err := s.svc.SetPackPriceForTier(s.ctx(), list, foreignTier, 100); !errors.Is(err, pricelists.ErrTierNotFound) {
 		t.Fatalf("foreign tier pack err = %v, want ErrTierNotFound", err)
 	}
 	zeroList := models.PriceList{WorkspaceID: list.WorkspaceID}
-	if err := s.svc.SetPriceForTier(s.ctx(), zeroList, tier, cents(1)); !errors.Is(err, pricelists.ErrListNotFound) {
+	if err := s.svc.SetPriceForTier(s.ctx(), zeroList, tier, new(int64(1))); !errors.Is(err, pricelists.ErrListNotFound) {
 		t.Fatalf("zero list ID err = %v, want ErrListNotFound", err)
 	}
 	zeroTier := models.PackagingTier{WorkspaceID: tier.WorkspaceID}
-	if err := s.svc.SetPriceForTier(s.ctx(), list, zeroTier, cents(1)); !errors.Is(err, pricelists.ErrTierNotFound) {
+	if err := s.svc.SetPriceForTier(s.ctx(), list, zeroTier, new(int64(1))); !errors.Is(err, pricelists.ErrTierNotFound) {
 		t.Fatalf("zero tier ID err = %v, want ErrTierNotFound", err)
 	}
 }

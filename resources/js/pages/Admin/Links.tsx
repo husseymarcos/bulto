@@ -1,6 +1,6 @@
 import { Form, Link, router, usePage } from '@inertiajs/react';
 import { Link2, Plus, Tags } from 'lucide-react';
-import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
     AdminShell,
     CancelCreate,
@@ -17,7 +17,6 @@ import {
 import { ShareButtons } from '../../components/ShareButtons';
 import { Button, buttonClass, SearchInput, Select, StatusText, TextInput, type Tone } from '../../components/ui';
 import { formatDate, formatDateTime, fromDateTimeInput, toDateTimeInput } from '../../lib/dates';
-import { indexSearch, searchIndexed, searchText, searchWords } from '../../lib/search';
 
 type PriceList = { id: number; name: string; currency: string; show_prices: boolean };
 type Product = {
@@ -26,6 +25,16 @@ type Product = {
     sku: string;
     /** Picked before it was hidden. Buyers see it again once it is shown. */
     hidden?: boolean;
+};
+/** One server page of picker choices; picks ride along in full on every page. */
+type ProductPage = {
+    data: Product[];
+    picks: Product[];
+    query: string;
+    current_page: number;
+    per_page: number;
+    has_more: boolean;
+    next_page: number | null;
 };
 type CatalogLink = {
     id: number;
@@ -66,7 +75,7 @@ export default function Links({
     link_has_pin?: boolean;
     link_product_ids?: number[];
     lists: PriceList[];
-    products?: Product[];
+    products?: ProductPage;
 }) {
     const url = adminUrl(workspace, 'links');
     const isRep = usePage<{ member_role?: string }>().props.member_role === 'rep';
@@ -192,9 +201,11 @@ export const pickerPageSize = 50;
 
 export function CuratedProductPicker({
     products,
+    pickedProducts,
+    selectedProducts,
+    hasMore,
     selected,
     query,
-    limit,
     error,
     loadingProducts,
     productsError,
@@ -203,10 +214,15 @@ export function CuratedProductPicker({
     onShowMore,
     onToggle,
 }: {
+    /** Server pages accumulated so far, already narrowed by the server search. */
     products?: Product[];
+    /** The link's stored picks, in full on every page and search. */
+    pickedProducts?: Product[];
+    /** Selected products known from earlier pages or searches (create form). */
+    selectedProducts?: Product[];
+    hasMore?: boolean;
     selected: number[];
     query: string;
-    limit: number;
     error?: string;
     loadingProducts: boolean;
     productsError: boolean;
@@ -215,17 +231,17 @@ export function CuratedProductPicker({
     onShowMore: () => void;
     onToggle: (id: number, checked: boolean) => void;
 }) {
-    const deferredQuery = useDeferredValue(query);
-    const indexedProducts = useMemo(
-        () => (products ? indexSearch(products, (product) => searchText(product)) : []),
-        [products],
-    );
-    const matchedProducts = useMemo(
-        () => (products ? searchIndexed(products, indexedProducts, searchWords(deferredQuery)) : []),
-        [products, indexedProducts, deferredQuery],
-    );
     const selectedSet = useMemo(() => new Set(selected), [selected]);
-    const visibleProducts = matchedProducts.slice(0, limit);
+    // Picks and already-selected products stay listed whatever the search or
+    // page, so they remain removable; the rest is the server's current page.
+    const visibleProducts = useMemo(() => {
+        const byId = new Map<number, Product>();
+        for (const product of [...(products ?? []), ...(pickedProducts ?? []), ...(selectedProducts ?? [])]) {
+            byId.set(product.id, product);
+        }
+        return [...byId.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id - b.id));
+    }, [products, pickedProducts, selectedProducts]);
+    const searching = query.trim() !== '';
 
     return (
         <fieldset className="admin-picker">
@@ -240,13 +256,14 @@ export function CuratedProductPicker({
                         Reintentar
                     </Button>
                 </p>
-            ) : products.length === 0 ? (
+            ) : products.length === 0 && visibleProducts.length === 0 && !searching ? (
                 <p className="admin-empty">No hay productos activos para elegir.</p>
             ) : (
                 <>
                     <SearchInput
                         label="Buscar producto por nombre o SKU"
                         placeholder="Buscar por nombre o SKU"
+                        maxLength={100}
                         className="mb-1"
                         value={query}
                         onChange={(event) => onQueryChange(event.target.value)}
@@ -254,6 +271,9 @@ export function CuratedProductPicker({
                             if (event.key === 'Enter') event.preventDefault();
                         }}
                     />
+                    {products.length === 0 && searching && (
+                        <p className="admin-empty">Ningún producto coincide con la búsqueda.</p>
+                    )}
                     {visibleProducts.length > 0 ? (
                         <>
                             {visibleProducts.map((product) => (
@@ -269,14 +289,14 @@ export function CuratedProductPicker({
                                     </span>
                                 </label>
                             ))}
-                            {matchedProducts.length > limit && (
+                            {hasMore && (
                                 <Button
                                     type="button"
                                     size="sm"
                                     className="mt-1 justify-self-start"
                                     onClick={onShowMore}
                                 >
-                                    Mostrar más ({matchedProducts.length - limit})
+                                    Mostrar más
                                 </Button>
                             )}
                         </>
@@ -304,33 +324,71 @@ function LinkForm({
     linkHasPin?: boolean;
     linkProductIds?: number[];
     lists: PriceList[];
-    products?: Product[];
+    products?: ProductPage;
     /** There is no list beside it, so it can be closed at any width. */
     alone?: boolean;
     onClose: () => void;
 }) {
     const [scope, setScope] = useState<'full' | 'curated'>(link?.scope ?? 'full');
     const [selected, setSelected] = useState<number[]>(linkProductIds ?? []);
-    const [productQuery, setProductQuery] = useState('');
-    const [pickerLimit, setPickerLimit] = useState(pickerPageSize);
+    const [productQuery, setProductQuery] = useState(products?.query ?? '');
     const [loadingProducts, setLoadingProducts] = useState(false);
     const [productsError, setProductsError] = useState(false);
 
-    const loadProducts = () => {
+    // The server sends one page at a time: page 1 replaces what is shown,
+    // later pages append. Every product seen is remembered by id so a
+    // selection made on another page or search stays listed (and removable).
+    const [pageItems, setPageItems] = useState<Product[]>(products?.data ?? []);
+    const [knownProducts, setKnownProducts] = useState<Map<number, Product>>(
+        () => new Map([...(products?.data ?? []), ...(products?.picks ?? [])].map((product) => [product.id, product])),
+    );
+    const [seenProducts, setSeenProducts] = useState<ProductPage | undefined>(products);
+    if (products && products !== seenProducts) {
+        setSeenProducts(products);
+        setPageItems((current) => {
+            if (products.current_page <= 1) return products.data;
+            const byId = new Map(current.map((product) => [product.id, product]));
+            for (const product of products.data) byId.set(product.id, product);
+            return [...byId.values()];
+        });
+        setKnownProducts((current) => {
+            const next = new Map(current);
+            for (const product of [...products.data, ...products.picks]) next.set(product.id, product);
+            return next;
+        });
+    }
+    const selectedProducts = selected.flatMap((id) => {
+        const product = knownProducts.get(id);
+        return product ? [product] : [];
+    });
+
+    const loadPage = (query: string, page: number) => {
         setLoadingProducts(true);
         setProductsError(false);
         router.reload({
             only: ['products'],
+            data: { q: query, products_page: page },
             onError: () => setProductsError(true),
             onFinish: () => setLoadingProducts(false),
         });
     };
+    const loadProducts = () => loadPage(products?.query ?? '', 1);
 
     useEffect(() => {
         if (scope === 'curated' && products === undefined) {
             loadProducts();
         }
     }, [scope, products]);
+
+    // Search on the server as the member types, debounced like the products
+    // page search; the echo in each page stops the reload loop.
+    useEffect(() => {
+        if (!products) return;
+        const trimmed = productQuery.trim();
+        if (trimmed === products.query) return;
+        const timer = setTimeout(() => loadPage(trimmed, 1), 250);
+        return () => clearTimeout(timer);
+    }, [productQuery, products]);
 
     const moreSummary =
         [
@@ -357,7 +415,7 @@ function LinkForm({
                     setScope('full');
                     setSelected([]);
                     setProductQuery('');
-                    setPickerLimit(pickerPageSize);
+                    setPageItems(products?.data ?? []);
                     onClose();
                 }
             }}
@@ -429,19 +487,20 @@ function LinkForm({
                     </Field>
                     {scope === 'curated' && (
                         <CuratedProductPicker
-                            products={products}
+                            products={products ? pageItems : undefined}
+                            pickedProducts={products?.picks}
+                            selectedProducts={selectedProducts}
+                            hasMore={products?.has_more ?? false}
                             selected={selected}
                             query={productQuery}
-                            limit={pickerLimit}
                             error={errors.product_ids}
                             loadingProducts={loadingProducts}
-                            productsError={productsError}
+                            productsError={products === undefined && productsError}
                             onRetry={loadProducts}
-                            onQueryChange={(next) => {
-                                setProductQuery(next);
-                                setPickerLimit(pickerPageSize);
+                            onQueryChange={setProductQuery}
+                            onShowMore={() => {
+                                if (products) loadPage(products.query, products.next_page ?? products.current_page + 1);
                             }}
-                            onShowMore={() => setPickerLimit((value) => value + pickerPageSize)}
                             onToggle={toggle}
                         />
                     )}

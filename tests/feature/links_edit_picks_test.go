@@ -18,6 +18,28 @@ type linkChoiceRow struct {
 	Hidden bool   `json:"hidden"`
 }
 
+type linkChoicePage struct {
+	Data        []linkChoiceRow `json:"data"`
+	Picks       []linkChoiceRow `json:"picks"`
+	Query       string          `json:"query"`
+	CurrentPage int             `json:"current_page"`
+	PerPage     int             `json:"per_page"`
+	HasMore     bool            `json:"has_more"`
+	NextPage    *int            `json:"next_page"`
+}
+
+func assertChoiceRows(t *testing.T, label string, got, want []linkChoiceRow) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("%s = %+v, want %+v", label, got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("%s = %+v, want %+v", label, got, want)
+		}
+	}
+}
+
 func countCatalogLinkProductSelects(qs []string) []string {
 	var matched []string
 	for _, q := range qs {
@@ -111,15 +133,31 @@ func TestCuratedLinkEditDeduplicatesPicksQuery(t *testing.T) {
 		{ID: activeB.ID, Name: "Beta", SKU: "SKU-B", Hidden: false},
 		{ID: hiddenPicked.ID, Name: "Gamma Hidden Pick", SKU: "SKU-HIDDEN-PICK", Hidden: true},
 	}
-	gotChoices := curatedPage.Prop[[]linkChoiceRow]("products")
-	if len(gotChoices) != len(wantCuratedChoices) {
-		t.Fatalf("curated edit: products = %+v, want %+v", gotChoices, wantCuratedChoices)
+	gotChoices := curatedPage.Prop[linkChoicePage]("products")
+	assertChoiceRows(t, "curated edit: products.data", gotChoices.Data, wantCuratedChoices[:2])
+	assertChoiceRows(t, "curated edit: products.picks", gotChoices.Picks, wantCuratedChoices)
+	if gotChoices.HasMore || gotChoices.NextPage != nil || gotChoices.CurrentPage != 1 || gotChoices.Query != "" {
+		t.Fatalf("curated edit: products page = %+v, want first page without a next page", gotChoices)
 	}
-	for i := range wantCuratedChoices {
-		if gotChoices[i] != wantCuratedChoices[i] {
-			t.Fatalf("curated edit: products[%d] = %+v, want %+v", i, gotChoices[i], wantCuratedChoices[i])
-		}
+
+	// A search still carries every pick (hidden included), so the editor can
+	// remove them; the hidden pick matches by name but stays out of data
+	// because it is inactive.
+	searched := adminClient.Get(curatedEditURL + "?q=gamma").AssertOK().AssertInertia("Admin/Links")
+	searchedPage := searched.Prop[linkChoicePage]("products")
+	if len(searchedPage.Data) != 0 || searchedPage.Query != "gamma" {
+		t.Fatalf("curated edit search: products = %+v, want empty data for q=gamma", searchedPage)
 	}
+	assertChoiceRows(t, "curated edit search: products.picks", searchedPage.Picks, wantCuratedChoices)
+	bySKU := adminClient.Get(curatedEditURL + "?q=sku-a").AssertOK().AssertInertia("Admin/Links").Prop[linkChoicePage]("products")
+	assertChoiceRows(t, "curated edit search by SKU: products.data", bySKU.Data, wantCuratedChoices[:1])
+
+	// products_page walks the choices server-side; the picks ride along.
+	page2 := adminClient.Get(curatedEditURL + "?products_page=2").AssertOK().AssertInertia("Admin/Links").Prop[linkChoicePage]("products")
+	if page2.CurrentPage != 2 || len(page2.Data) != 0 {
+		t.Fatalf("curated edit page 2: products = %+v, want an empty second page", page2)
+	}
+	assertChoiceRows(t, "curated edit page 2: products.picks", page2.Picks, wantCuratedChoices)
 
 	// 2. Index (link == nil): initial visit skips products and picks; partial reload loads only active products without querying picks.
 	start()
@@ -139,14 +177,10 @@ func TestCuratedLinkEditDeduplicatesPicksQuery(t *testing.T) {
 		{ID: activeA.ID, Name: "Alpha", SKU: "SKU-A", Hidden: false},
 		{ID: activeB.ID, Name: "Beta", SKU: "SKU-B", Hidden: false},
 	}
-	gotIndexChoices := indexPartial.Prop[[]linkChoiceRow]("products")
-	if len(gotIndexChoices) != len(wantActiveChoices) {
-		t.Fatalf("index partial products = %+v, want %+v", gotIndexChoices, wantActiveChoices)
-	}
-	for i := range wantActiveChoices {
-		if gotIndexChoices[i] != wantActiveChoices[i] {
-			t.Fatalf("index partial products[%d] = %+v, want %+v", i, gotIndexChoices[i], wantActiveChoices[i])
-		}
+	gotIndexChoices := indexPartial.Prop[linkChoicePage]("products")
+	assertChoiceRows(t, "index partial products.data", gotIndexChoices.Data, wantActiveChoices)
+	if len(gotIndexChoices.Picks) != 0 {
+		t.Fatalf("index partial products.picks = %+v, want none on the create form", gotIndexChoices.Picks)
 	}
 
 	// 3. Full-scope link edit: initial visit omits products; partial reload for both products and link_product_ids queries picks once.
@@ -158,9 +192,10 @@ func TestCuratedLinkEditDeduplicatesPicksQuery(t *testing.T) {
 	if got := countCatalogLinkProductSelects(qs); len(got) != 1 {
 		t.Fatalf("full edit partial: catalog_link_products selects = %d, want 1\nqueries:\n%s", len(got), strings.Join(qs, "\n"))
 	}
-	gotFullChoices := fullPartial.Prop[[]linkChoiceRow]("products")
-	if len(gotFullChoices) != len(wantActiveChoices) {
-		t.Fatalf("full edit partial products = %+v, want %+v", gotFullChoices, wantActiveChoices)
+	gotFullChoices := fullPartial.Prop[linkChoicePage]("products")
+	assertChoiceRows(t, "full edit partial products.data", gotFullChoices.Data, wantActiveChoices)
+	if len(gotFullChoices.Picks) != 0 {
+		t.Fatalf("full edit partial products.picks = %+v, want none for a full link", gotFullChoices.Picks)
 	}
 }
 

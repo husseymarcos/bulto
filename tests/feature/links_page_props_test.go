@@ -19,11 +19,18 @@ type pickerRow struct {
 	SKU  string `json:"sku"`
 }
 
+type pickerPage struct {
+	Data    []pickerRow `json:"data"`
+	Picks   []pickerRow `json:"picks"`
+	HasMore bool        `json:"has_more"`
+}
+
 // The links page picker renders only id, name, and sku, so the products
-// prop must carry exactly those fields for this workspace's active
-// products, ordered by name then id. Index and full-link edit omit
-// products on initial visits and load them on partial reload; curated-link
-// edit sends them eagerly because its picker is open immediately.
+// prop must carry exactly those fields for one page of this workspace's
+// active products, ordered by name then id, with the link's picks alongside
+// in full. Index and full-link edit omit products on initial visits and load
+// them on partial reload; curated-link edit sends them eagerly because its
+// picker is open immediately.
 func TestLinksPagePickerPropsAreLeanScopedAndOrdered(t *testing.T) {
 	s := newLinksSetup(t)
 	ctx := s.client.Context()
@@ -75,19 +82,28 @@ func TestLinksPagePickerPropsAreLeanScopedAndOrdered(t *testing.T) {
 		{ID: betaSecond.ID, Name: "Beta", SKU: "SKU-BETA-2"},
 	}
 
-	assertPickerProducts := func(label string, res *webtest.Response) {
+	assertPickerProducts := func(label string, res *webtest.Response, wantPicks []pickerRow) {
 		t.Helper()
-		rows := res.Prop[[]pickerRow]("products")
+		page := res.Prop[pickerPage]("products")
+		rows := page.Data
 		if len(rows) != 9 {
-			t.Fatalf("%s: products = %d rows, want 9 active in-workspace products", label, len(rows))
+			t.Fatalf("%s: products.data = %d rows, want 9 active in-workspace products", label, len(rows))
 		}
 		for i, want := range wantOrder {
 			if rows[i] != want {
-				t.Fatalf("%s: products.%d = %+v, want %+v (name, id order)", label, i, rows[i], want)
+				t.Fatalf("%s: products.data.%d = %+v, want %+v (name, id order)", label, i, rows[i], want)
+			}
+		}
+		if len(page.Picks) != len(wantPicks) {
+			t.Fatalf("%s: products.picks = %+v, want %+v", label, page.Picks, wantPicks)
+		}
+		for i, want := range wantPicks {
+			if page.Picks[i] != want {
+				t.Fatalf("%s: products.picks.%d = %+v, want %+v", label, i, page.Picks[i], want)
 			}
 		}
 		for _, field := range []string{"description", "category_id", "stock_status", "active", "sort_order", "workspace_id", "created_at", "updated_at"} {
-			res.AssertPropMissing("products.0." + field)
+			res.AssertPropMissing("products.data.0." + field)
 		}
 	}
 
@@ -99,14 +115,17 @@ func TestLinksPagePickerPropsAreLeanScopedAndOrdered(t *testing.T) {
 		res := initial.ReloadOnly("products").AssertInertia("Admin/Links")
 		res.AssertPropMissing("links")
 		res.AssertPropMissing("lists")
-		assertPickerProducts(url+" partial", res)
+		assertPickerProducts(url+" partial", res, nil)
 	}
 
 	// Curated-link edit renders the picker immediately, so products and picks arrive together.
 	res := admin.Get(curatedEditURL).AssertInertia("Admin/Links").
 		AssertProp("link_product_ids.0", betaSecond.ID).
 		AssertProp("link_product_ids.1", alpha.ID)
-	assertPickerProducts(curatedEditURL, res)
+	assertPickerProducts(curatedEditURL, res, []pickerRow{
+		{ID: alpha.ID, Name: "Alpha", SKU: "SKU-ALPHA"},
+		{ID: betaSecond.ID, Name: "Beta", SKU: "SKU-BETA-2"},
+	})
 }
 
 // Both admin (workspace-wide) and rep (member-scoped) catalog_links listings

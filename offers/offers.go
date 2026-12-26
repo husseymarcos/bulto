@@ -79,6 +79,14 @@ type Product struct {
 	StockStatus string  `json:"stock_status"`
 	ThumbURL    *string `json:"thumb_url"`
 	Tiers       []Tier  `json:"tiers"`
+
+	// CategoryName and CategorySortOrder carry the product's category
+	// (workspace-scoped join hit) for callers that list categories beside
+	// the products. They are never serialized: the cached buyer payload
+	// stays byte-identical, and ProductsForIDs leaves both unset.
+	// CategoryName is nil when the product has no (visible) category.
+	CategoryName      *string `json:"-"`
+	CategorySortOrder int64   `json:"-"`
 }
 
 // Products returns the buyer view of this link: offered products in link
@@ -162,6 +170,7 @@ func (o Offer) buildProducts(ctx context.Context, rows []productRow, tiers []tie
 		product := Product{
 			ID: row.ProductID, CategoryID: row.CategoryID, SKU: row.SKU, Name: row.Name,
 			Description: row.Description, StockStatus: row.StockStatus, Tiers: []Tier{},
+			CategoryName: row.CategoryName, CategorySortOrder: row.CategorySortOrder,
 		}
 		if row.ImagePath != nil {
 			url, err := disk.URL(ctx, *row.ImagePath)
@@ -300,6 +309,10 @@ type productRow struct {
 	Description *string
 	StockStatus string
 	ImagePath   *string
+	// CategoryName/CategorySortOrder are set only by productRows (the
+	// whole-catalog scan); productRowsForIDs leaves both zero.
+	CategoryName      *string
+	CategorySortOrder int64
 }
 
 // productRows loads the offered products with their first images, in
@@ -310,7 +323,8 @@ func (o Offer) productRows(ctx context.Context) ([]productRow, error) {
 		select products.id, products.category_id, products.sku, products.name,
 			products.description, products.stock_status,
 			case when first_image.thumb_path is not null and first_image.thumb_path <> ''
-				then first_image.thumb_path else first_image.storage_path end
+				then first_image.thumb_path else first_image.storage_path end,
+			categories.name, categories.sort_order
 		from products`
 	args := []any{}
 	order := " order by products.sort_order asc, products.id asc"
@@ -324,6 +338,8 @@ func (o Offer) productRows(ctx context.Context) ([]productRow, error) {
 		order = " order by picks.sort_order asc, picks.id asc"
 	}
 	query += `
+		left join categories on categories.id = products.category_id
+			and categories.workspace_id = products.workspace_id
 		left join product_images as first_image on first_image.id = (
 			select id from product_images
 			where workspace_id = products.workspace_id and product_id = products.id
@@ -336,7 +352,7 @@ func (o Offer) productRows(ctx context.Context) ([]productRow, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	return scanProductRows(rows)
+	return scanProductRows(rows, true)
 }
 
 // productRowsForIDs loads the given offered products with their first
@@ -366,17 +382,26 @@ func (o Offer) productRowsForIDs(ctx context.Context, ids []int64) ([]productRow
 		return nil, err
 	}
 	defer rows.Close()
-	return scanProductRows(rows)
+	return scanProductRows(rows, false)
 }
 
-func scanProductRows(rows *sql.Rows) ([]productRow, error) {
+// scanProductRows scans productRows output; withCategory adds the trailing
+// categories.name/sort_order columns the whole-catalog scan selects.
+func scanProductRows(rows *sql.Rows, withCategory bool) ([]productRow, error) {
 	out := []productRow{}
 	var id int64
 	var categoryID sql.NullInt64
 	var sku, name, stock string
-	var description, imagePath sql.NullString
+	var description, imagePath, categoryName sql.NullString
+	var categorySort sql.NullInt64
 	for rows.Next() {
-		if err := rows.Scan(&id, &categoryID, &sku, &name, &description, &stock, &imagePath); err != nil {
+		var err error
+		if withCategory {
+			err = rows.Scan(&id, &categoryID, &sku, &name, &description, &stock, &imagePath, &categoryName, &categorySort)
+		} else {
+			err = rows.Scan(&id, &categoryID, &sku, &name, &description, &stock, &imagePath)
+		}
+		if err != nil {
 			return nil, err
 		}
 		row := productRow{ProductID: id, SKU: sku, Name: name, StockStatus: stock}
@@ -391,6 +416,11 @@ func scanProductRows(rows *sql.Rows) ([]productRow, error) {
 		if imagePath.Valid {
 			v := imagePath.String
 			row.ImagePath = &v
+		}
+		if withCategory && categoryName.Valid {
+			v := categoryName.String
+			row.CategoryName = &v
+			row.CategorySortOrder = categorySort.Int64
 		}
 		out = append(out, row)
 	}

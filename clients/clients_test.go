@@ -10,6 +10,7 @@ import (
 
 	"go.laravel.com"
 	"go.laravel.com/db"
+	"go.laravel.com/model"
 
 	"app/clients"
 	"app/database/factories"
@@ -203,58 +204,106 @@ func TestListUsesSingleQuery(t *testing.T) {
 	})
 }
 
+// BenchmarkList seeds 100k quotes folding to 10k clients over 50 links
+// (10 quotes per client, the same phone typed three ways, two currencies).
+// List is the unchanged fold; ListAndFirstPage adds the page's search and
+// slice, which must cost about the same — the win is the wire, not the fold.
 func BenchmarkList(b *testing.B) {
 	client := tests.New(b)
+	ctx := client.Context()
 	workspace := client.Create(factories.Workspace)
 	member := client.Create(factories.WorkspaceMember.Recycle(workspace))
 	list := client.Create(factories.PriceList.Recycle(workspace))
 
 	links := make([]models.CatalogLink, 50)
 	for i := range links {
-		var label *string
-		if i%2 == 0 {
-			label = new(fmt.Sprintf("Cliente %02d", i))
+		links[i] = client.Create(factories.CatalogLink.Recycle(workspace).Recycle(member).Recycle(list))
+	}
+
+	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	err := db.Transaction(ctx, func(txCtx context.Context) error {
+		batch := make([]models.QuoteRequest, 0, 500)
+		flush := func() error {
+			if len(batch) == 0 {
+				return nil
+			}
+			if err := model.InsertMany(txCtx, batch); err != nil {
+				return err
+			}
+			batch = batch[:0]
+			return nil
 		}
-		links[i] = client.Create(factories.CatalogLink.Recycle(workspace).Recycle(member).Recycle(list),
-			func(l *models.CatalogLink) { l.ClientLabel = label })
-	}
-	// Extra labeled links with zero quotes to reflect workspaces with many share links.
-	for i := range 100 {
-		label := fmt.Sprintf("Unused %03d", i)
-		client.Create(factories.CatalogLink.Recycle(workspace).Recycle(member).Recycle(list),
-			func(l *models.CatalogLink) { l.ClientLabel = &label })
+		for n := range 100_000 {
+			ci, seq := n/10, n%10
+			national := fmt.Sprintf("11%08d", ci)
+			var phone string
+			switch seq % 3 {
+			case 0:
+				phone = "549" + national
+			case 1:
+				phone = "+54 9 11 " + national[2:6] + "-" + national[6:]
+			default:
+				phone = "11 " + national[2:6] + " " + national[6:]
+			}
+			currency := models.ARS
+			if seq == 0 {
+				currency = models.USD
+			}
+			cents := int64((seq + 1) * 100)
+			if seq%5 == 4 {
+				cents = 0
+			}
+			at := start.Add(time.Duration(n) * time.Minute)
+			q := models.QuoteRequest{
+				WorkspaceID:   workspace.ID,
+				CatalogLinkID: links[ci%len(links)].ID,
+				RepMemberID:   member.ID,
+				BuyerName:     fmt.Sprintf("Buyer %d", ci),
+				BuyerPhone:    phone,
+				Currency:      currency,
+				TotalCents:    cents,
+				Status:        models.QuoteNew,
+				CreatedAt:     at,
+				UpdatedAt:     at,
+			}
+			q.Items.V = []models.QuoteItem{}
+			batch = append(batch, q)
+			if len(batch) >= 500 {
+				if err := flush(); err != nil {
+					return err
+				}
+			}
+		}
+		return flush()
+	})
+	if err != nil {
+		b.Fatal(err)
 	}
 
-	start := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	for n := range 600 {
-		l := links[n%len(links)]
-		client.Create(factories.QuoteRequest.For("catalog_link", l), func(q *models.QuoteRequest) {
-			if n%3 == 0 {
-				q.BuyerName = ""
-				q.BuyerPhone = fmt.Sprintf("549115555%04d", n%40)
-			} else if n%3 == 1 {
-				q.BuyerName = fmt.Sprintf("Buyer %02d", n%30)
-				q.BuyerPhone = ""
-			} else {
-				q.BuyerName = ""
-				q.BuyerPhone = ""
-			}
-			if n%4 == 0 {
-				q.Currency = models.USD
-			} else {
-				q.Currency = models.ARS
-			}
-			q.TotalCents = int64((n % 5) * 100)
-			q.CreatedAt = start.Add(time.Duration(n) * time.Minute)
-		})
+	all, err := clients.List(ctx, workspace.ID)
+	if err != nil {
+		b.Fatal(err)
+	}
+	if len(all) != 10_000 {
+		b.Fatalf("seeded %d clients, want 10000", len(all))
 	}
 
-	ctx := client.Context()
 	b.ReportAllocs()
-	b.ResetTimer()
-	for b.Loop() {
-		if _, err := clients.List(ctx, workspace.ID); err != nil {
-			b.Fatal(err)
+	b.Run("List", func(b *testing.B) {
+		for b.Loop() {
+			if _, err := clients.List(ctx, workspace.ID); err != nil {
+				b.Fatal(err)
+			}
 		}
-	}
+	})
+	b.Run("ListAndFirstPage", func(b *testing.B) {
+		for b.Loop() {
+			all, err := clients.List(ctx, workspace.ID)
+			if err != nil {
+				b.Fatal(err)
+			}
+			page := clients.SearchClients(all, "buyer 999", clients.OrderFrequent)
+			_ = page[:min(50, len(page))]
+		}
+	})
 }

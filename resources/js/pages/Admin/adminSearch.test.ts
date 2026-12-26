@@ -1,32 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test } from 'vitest';
-import { normalize } from '../../lib/search';
 import { CuratedProductPicker } from './Links';
-import { filterIndexedClients, indexClients, orderClients } from './clientSearch';
-
-const clients = [
-    { key: '1', name: 'Ferretería San Martín', phone_display: '+54 9 11 4555-0101', orders: 3 },
-    { key: '2', name: 'Corralón Ñandú', phone_display: '+54 9 351 600-2200', orders: 12 },
-    { key: '3', name: 'Pinturería Norte', phone_display: '+54 9 11 4999-8877', orders: 7 },
-];
-
-test('indexClients + filterIndexedClients matches accents and formatted phone digits', () => {
-    const indexed = indexClients(clients);
-    expect(filterIndexedClients(clients, indexed, '')).toBe(clients);
-    expect(filterIndexedClients(clients, indexed, normalize('ferreteria')).map((c) => c.key)).toEqual(['1']);
-    expect(filterIndexedClients(clients, indexed, normalize('nandu')).map((c) => c.key)).toEqual(['2']);
-    expect(filterIndexedClients(clients, indexed, normalize('351-600')).map((c) => c.key)).toEqual(['2']);
-    expect(filterIndexedClients(clients, indexed, normalize('+54 9 11')).map((c) => c.key)).toEqual(['1', '3']);
-});
-
-test('orderClients sorts without mutating the filtered array', () => {
-    const snapshot = [...clients];
-    expect(orderClients(clients, 'recent')).toBe(clients);
-    expect(orderClients(clients, 'quiet').map((c) => c.key)).toEqual(['3', '2', '1']);
-    expect(orderClients(clients, 'frequent').map((c) => c.key)).toEqual(['2', '3', '1']);
-    expect(clients).toEqual(snapshot);
-});
 
 test('CuratedProductPicker shows one server page of 50 checkboxes with a Mostrar más button', () => {
     // The server sends a single page; the picker no longer holds the catalog.
@@ -73,7 +48,6 @@ test('CuratedProductPicker keeps picks and selections listed whatever the server
             productsError: false,
             onRetry: () => {},
             onQueryChange: () => {},
-            onShowMore: () => {},
             onToggle: () => {},
         }),
     );
@@ -95,8 +69,6 @@ test('CuratedProductPicker keeps picks and selections listed whatever the server
             productsError: false,
             onRetry: () => {},
             onQueryChange: () => {},
-            onShowMore: () => {},
-            onToggle: () => {},
         }),
     );
 

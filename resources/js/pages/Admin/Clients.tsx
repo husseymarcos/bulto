@@ -1,13 +1,11 @@
-import { Link } from '@inertiajs/react';
+import { Link, router } from '@inertiajs/react';
 import { Contact, Link2 } from 'lucide-react';
-import { useDeferredValue, useMemo, useState } from 'react';
-import { AdminShell, EmptyState, adminUrl, type Workspace } from '../../components/Admin';
+import { useEffect, useRef, useState } from 'react';
+import { AdminShell, EmptyState, Pagination, adminUrl, type Page, type Workspace } from '../../components/Admin';
 import { WhatsAppIcon } from '../../components/Catalog';
-import { Button, SearchInput, Select, buttonClass } from '../../components/ui';
+import { SearchInput, Select, buttonClass } from '../../components/ui';
 import { ago } from '../../lib/dates';
 import { formatMoney } from '../../lib/money';
-import { normalize } from '../../lib/search';
-import { filterIndexedClients, indexClients, orderClients, type ClientOrder } from './clientSearch';
 
 type Client = {
     key: string;
@@ -20,7 +18,7 @@ type Client = {
     unpriced: number;
 };
 
-const pageSize = 50;
+type ClientOrder = 'recent' | 'quiet' | 'frequent';
 
 function ClientRow({ client }: { client: Client }) {
     const label = client.name || client.phone_display;
@@ -60,21 +58,61 @@ function ClientRow({ client }: { client: Client }) {
     );
 }
 
-export default function Clients({ workspace, clients }: { workspace: Workspace; clients: Client[] }) {
-    const [query, setQuery] = useState('');
-    const [order, setOrder] = useState<ClientOrder>('recent');
-    const [limit, setLimit] = useState(pageSize);
-    const needle = normalize(useDeferredValue(query).trim());
-    const indexedClients = useMemo(() => indexClients(clients), [clients]);
-    const filtered = useMemo(
-        () => filterIndexedClients(clients, indexedClients, needle),
-        [clients, indexedClients, needle],
-    );
-    const matches = useMemo(() => orderClients(filtered, order), [filtered, order]);
+export default function Clients({
+    workspace,
+    clients,
+    search,
+    order,
+    total_clients,
+}: {
+    workspace: Workspace;
+    clients: Page<Client>;
+    search: string;
+    order: ClientOrder;
+    total_clients: number;
+}) {
+    const url = adminUrl(workspace, 'clients');
+    const [query, setQuery] = useState(search);
+    const lastSent = useRef<string | null>(null);
+
+    useEffect(() => {
+        if (lastSent.current !== null && search.trim() === lastSent.current) {
+            lastSent.current = null;
+            return;
+        }
+        lastSent.current = null;
+        setQuery(search);
+    }, [search]);
+
+    useEffect(() => {
+        const trimmed = query.trim();
+        if (trimmed === search.trim()) return;
+        const timer = setTimeout(() => {
+            lastSent.current = trimmed;
+            router.get(url, trimmed ? { q: trimmed, order } : { order }, {
+                only: ['clients', 'search', 'order', 'total_clients'],
+                preserveState: true,
+                preserveScroll: true,
+                replace: true,
+            });
+        }, 250);
+        return () => clearTimeout(timer);
+    }, [url, query, search, order]);
+
+    const changeOrder = (next: ClientOrder) => {
+        const trimmed = query.trim();
+        lastSent.current = trimmed;
+        router.get(url, trimmed ? { q: trimmed, order: next } : { order: next }, {
+            only: ['clients', 'search', 'order', 'total_clients'],
+            preserveState: true,
+            preserveScroll: true,
+            replace: true,
+        });
+    };
 
     return (
         <AdminShell workspace={workspace} section="clients" title="Clientes">
-            {clients.length === 0 ? (
+            {total_clients === 0 ? (
                 <EmptyState
                     icon={Contact}
                     title="Todavía no tenés clientes"
@@ -92,40 +130,32 @@ export default function Clients({ workspace, clients }: { workspace: Workspace; 
                         <SearchInput
                             label="Buscar por nombre o teléfono"
                             placeholder="Buscar por nombre o teléfono"
+                            maxLength={255}
                             className="min-w-56 flex-1 max-lg:h-11 max-lg:text-base!"
                             value={query}
-                            onChange={(event) => {
-                                setQuery(event.target.value);
-                                setLimit(pageSize);
-                            }}
+                            onChange={(event) => setQuery(event.target.value)}
                         />
                         <Select
                             className="w-full sm:w-60"
                             aria-label="Ordenar clientes"
                             value={order}
-                            onChange={(event) => setOrder(event.target.value as ClientOrder)}
+                            onChange={(event) => changeOrder(event.target.value as ClientOrder)}
                         >
                             <option value="recent">Pidieron hace poco</option>
                             <option value="quiet">Hace más que no piden</option>
                             <option value="frequent">Más pedidos</option>
                         </Select>
                     </div>
-                    {matches.length > 0 ? (
+                    {clients.data.length > 0 ? (
                         <ul className="admin-register" aria-label="Clientes">
-                            {matches.slice(0, limit).map((client) => (
+                            {clients.data.map((client) => (
                                 <ClientRow key={client.key} client={client} />
                             ))}
                         </ul>
                     ) : (
                         <p className="admin-empty">Ningún cliente coincide con la búsqueda.</p>
                     )}
-                    {matches.length > limit && (
-                        <div className="mt-4 flex justify-center">
-                            <Button onClick={() => setLimit((value) => value + pageSize)}>
-                                Mostrar más ({matches.length - limit})
-                            </Button>
-                        </div>
-                    )}
+                    <Pagination page={clients} />
                 </>
             )}
         </AdminShell>

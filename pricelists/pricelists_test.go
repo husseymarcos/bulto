@@ -348,7 +348,7 @@ func TestPricesBulkResolutionBeyondScanThreshold(t *testing.T) {
 func TestRegisterCountsDistinctPricedProductsAndLinks(t *testing.T) {
 	s := newListSetup(t)
 	empty, err := s.svc.Register(s.ctx())
-	if err != nil || len(empty) != 0 {
+	if err != nil || empty == nil || len(empty) != 0 {
 		t.Fatalf("empty register = %v, err %v", empty, err)
 	}
 

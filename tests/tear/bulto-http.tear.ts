@@ -194,7 +194,8 @@ class BultoServerHost {
             stderr: 'ignore',
         });
 
-        const workerProc = Bun.spawn([bin, 'queue:work'], {
+        // One priority worker for every lane (see config/deploy.yml).
+        const workerProc = Bun.spawn([bin, 'queue:work', '--queue=mail,imports,images,default', '--sleep=1'], {
             cwd: dir,
             env,
             stdout: 'ignore',

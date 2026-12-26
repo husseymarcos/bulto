@@ -162,3 +162,11 @@ func TestHandleIgnoresMismatchedParsedSheetPath(t *testing.T) {
 		t.Fatalf("import outcome = %+v, want completed 2 imported", got)
 	}
 }
+
+// Imports ride their own queue lane (see config/deploy.yml), ahead of photo
+// jobs but behind mail, worked by one writer-bound worker.
+func TestImportCatalogRunsOnTheImportsQueue(t *testing.T) {
+	if got := (catalogimport.ImportCatalog{}).JobOptions().Queue; got != "imports" {
+		t.Fatalf("JobOptions().Queue = %q, want %q", got, "imports")
+	}
+}

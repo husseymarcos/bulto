@@ -14,9 +14,21 @@ servers:
     worker:
         hosts:
             - bulbasaur
-        # An idle worker looks for jobs once per --sleep seconds. The default
-        # of 3 made imports wait far longer than they take to run.
-        cmd: '/app/app queue:work --sleep 1'
+        # Latency-sensitive lane: mail first, then writer-bound imports
+        # (concurrency 1 — SQLite takes one writer at a time anyway), then
+        # `default` so jobs queued before the lanes existed, and any job
+        # dispatched without an explicit queue, still run. An idle worker
+        # looks for jobs once per --sleep seconds; the default of 3 made
+        # imports wait far longer than they take to run.
+        cmd: '/app/app queue:work --queue=mail,imports,default --concurrency=1 --sleep 1'
+        stop_timeout: 30
+    images:
+        hosts:
+            - bulbasaur
+        # Photo lane: CPU-bound thumbnail jobs, several at a time, in their
+        # own process so a burst (e.g. photos:resize after a deploy) cannot
+        # delay mail or imports queued behind it.
+        cmd: '/app/app queue:work --queue=images --concurrency=3 --sleep 1'
         stop_timeout: 30
 
 proxy:
@@ -78,6 +90,8 @@ env:
         INERTIA_SSR: 'false'
         FILESYSTEM_DISK: local
         MAIL_MAILER: resend
+        # Queued mail rides the worker role's mail lane, ahead of imports.
+        MAIL_QUEUE: mail
         MAIL_FROM_ADDRESS: no-reply@mail.bulto.click
         MAIL_FROM_NAME: Bulto
         # Public number for the landing's WhatsApp buttons, digits only.

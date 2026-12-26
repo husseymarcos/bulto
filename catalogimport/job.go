@@ -10,6 +10,7 @@ import (
 
 	"go.laravel.com/db"
 	"go.laravel.com/model"
+	"go.laravel.com/queue"
 	"go.laravel.com/storage"
 
 	"app/catalogwrite"
@@ -35,6 +36,10 @@ type ImportCatalog struct {
 }
 
 func (ImportCatalog) JobName() string { return "import-catalog" }
+
+// JobOptions routes imports to their own lane (config/deploy.yml): one
+// writer-bound worker, so an import never waits behind photo jobs.
+func (ImportCatalog) JobOptions() queue.Options { return queue.Options{Queue: "imports"} }
 
 func (j ImportCatalog) Handle(ctx context.Context) error {
 	imp, err := model.Find[models.CatalogImport](ctx, j.ImportID)

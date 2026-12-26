@@ -335,3 +335,11 @@ func near(a, b color.RGBA, by int) bool {
 	apart := func(x, y uint8) bool { return max(x, y)-min(x, y) > uint8(by) }
 	return !apart(a.R, b.R) && !apart(a.G, b.G) && !apart(a.B, b.B)
 }
+
+// Photo jobs ride their own queue lane (see config/deploy.yml), worked by a
+// separate high-concurrency worker, so they cannot delay imports or mail.
+func TestOptimizeProductImageRunsOnTheImagesQueue(t *testing.T) {
+	if got := (OptimizeProductImage{}).JobOptions().Queue; got != "images" {
+		t.Fatalf("JobOptions().Queue = %q, want %q", got, "images")
+	}
+}

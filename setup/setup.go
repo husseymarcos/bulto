@@ -169,7 +169,7 @@ func (s Setup) SaveProduct(ctx context.Context, in Product) error {
 		return err
 	}
 	for i, tier := range saved {
-		if err := pricelists.New(s.workspace.ID).SetPrice(ctx, list.ID, tier.ID, prices[i]); err != nil {
+		if err := pricelists.New(s.workspace.ID).SetPriceForTier(ctx, list, tier, prices[i]); err != nil {
 			return err
 		}
 	}

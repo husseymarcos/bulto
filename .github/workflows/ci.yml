@@ -71,7 +71,7 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                shard: [feature, unit-1, unit-2]
+                shard: [feature, unit-1, unit-2, unit-3, unit-4]
         env:
             DATABASE_URL: sqlite:storage/database.sqlite
             BULTO_REQUIRE_NATIVE_WEBP: '1'
@@ -157,10 +157,16 @@ jobs:
                       pkgs="./tests/feature"
                       ;;
                     unit-1)
-                      pkgs=$(go list ./... | grep -v '^app/tests/feature$' | awk 'NR % 2 == 1')
+                      pkgs=$(go list ./... | grep -v '^app/tests/feature$' | awk 'NR % 4 == 1')
                       ;;
                     unit-2)
-                      pkgs=$(go list ./... | grep -v '^app/tests/feature$' | awk 'NR % 2 == 0')
+                      pkgs=$(go list ./... | grep -v '^app/tests/feature$' | awk 'NR % 4 == 2')
+                      ;;
+                    unit-3)
+                      pkgs=$(go list ./... | grep -v '^app/tests/feature$' | awk 'NR % 4 == 3')
+                      ;;
+                    unit-4)
+                      pkgs=$(go list ./... | grep -v '^app/tests/feature$' | awk 'NR % 4 == 0')
                       ;;
                   esac
                   echo "Shard ${{ matrix.shard }} packages:"

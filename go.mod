@@ -5,6 +5,7 @@ go 1.27
 ignore ./node_modules
 
 require (
+	github.com/andybalholm/brotli v1.2.1
 	github.com/gen2brain/webp v0.6.4
 	github.com/mattn/go-sqlite3 v1.14.55
 	github.com/xuri/excelize/v2 v2.10.1

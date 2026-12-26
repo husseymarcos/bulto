@@ -55,6 +55,14 @@ func resizeToWidth(src image.Image, maxWidth int) image.Image {
 	return dst
 }
 
+// ResizeToWidth downscales src to at most maxWidth pixels wide,
+// preserving aspect ratio, and never scales up. It is resizeToWidth for
+// callers that already hold a decoded image and need further sizes from
+// it without decoding again.
+func ResizeToWidth(src image.Image, maxWidth int) image.Image {
+	return resizeToWidth(src, maxWidth)
+}
+
 // ToRGBA converts any image to RGBA, large ones in parallel strips.
 func ToRGBA(src image.Image) *image.RGBA {
 	if rgba, ok := src.(*image.RGBA); ok {

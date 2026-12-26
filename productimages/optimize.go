@@ -81,7 +81,7 @@ func (j OptimizeProductImage) Handle(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("read original: %w", err)
 	}
-	thumbBytes, err := optimizeImage(data, thumbWidth)
+	variants, err := optimizeVariants(data)
 	if err != nil {
 		if errors.Is(err, errDecodeOriginal) {
 			// Bytes no decoder can read will never decode on a retry, so
@@ -92,16 +92,12 @@ func (j OptimizeProductImage) Handle(ctx context.Context) error {
 	}
 	// The small ones go first: a recorded thumb_path promises all of them.
 	for _, width := range smallWidths {
-		small, err := optimizeImage(thumbBytes, width)
-		if err != nil {
-			return fmt.Errorf("shrink thumbnail to %d: %w", width, err)
-		}
-		if err := storage.Use("public").Put(ctx, thumbPath(row, width), small); err != nil {
+		if err := storage.Use("public").Put(ctx, thumbPath(row, width), variants[width]); err != nil {
 			return fmt.Errorf("store %s: %w", thumbPath(row, width), err)
 		}
 	}
 	largest := ThumbPath(row)
-	if err := storage.Use("public").Put(ctx, largest, thumbBytes); err != nil {
+	if err := storage.Use("public").Put(ctx, largest, variants[thumbWidth]); err != nil {
 		return fmt.Errorf("store %s: %w", largest, err)
 	}
 	updated, err := model.Query[models.ProductImage]().WhereEq("id", row.ID).
@@ -115,6 +111,57 @@ func (j OptimizeProductImage) Handle(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// optimizeVariants returns the WebP bytes for thumbWidth and each small
+// width. The original is decoded once, at thumbWidth; the small variants
+// are resized from that decoded image instead of decoding the encoded
+// thumbnail again, so they skip one lossy WebP round-trip. A small WebP
+// that passes through at thumbWidth still passes through unchanged at
+// every width it fits, and the original is decoded only when some
+// smaller width actually needs it.
+func optimizeVariants(data []byte) (map[int][]byte, error) {
+	out := make(map[int][]byte, len(smallWidths)+1)
+	if canPassthroughWebP(data, thumbWidth) {
+		out[thumbWidth] = data
+		var img image.Image
+		for _, width := range smallWidths {
+			if canPassthroughWebP(data, width) {
+				out[width] = data
+				continue
+			}
+			if img == nil {
+				decoded, err := imaging.Read(data, imaging.Limits{Pixels: maxPixels, Width: thumbWidth})
+				if err != nil {
+					return nil, fmt.Errorf("shrink thumbnail to %d: %w", width, err)
+				}
+				img = decoded
+			}
+			small, err := encodeVariant(imaging.ResizeToWidth(img, width))
+			if err != nil {
+				return nil, fmt.Errorf("shrink thumbnail to %d: %w", width, err)
+			}
+			out[width] = small
+		}
+		return out, nil
+	}
+	img, err := imaging.Read(data, imaging.Limits{Pixels: maxPixels, Width: thumbWidth})
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errDecodeOriginal, err)
+	}
+	thumb, err := encodeVariant(img)
+	if err != nil {
+		return nil, err
+	}
+	out[thumbWidth] = thumb
+	for _, width := range smallWidths {
+		small, err := encodeVariant(imaging.ResizeToWidth(img, width))
+		if err != nil {
+			return nil, fmt.Errorf("shrink thumbnail to %d: %w", width, err)
+		}
+		out[width] = small
+	}
+	return out, nil
 }
 
 // optimizeImage returns data as a WebP at most width pixels wide.

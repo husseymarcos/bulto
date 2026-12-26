@@ -116,6 +116,14 @@ func ResizeOld(ctx context.Context) (int, error) {
 // file nor a queued job behind. See the package doc for what happens
 // when the post-commit work itself fails.
 func (s Service) Attach(ctx context.Context, product models.Product, upload Upload) (models.ProductImage, error) {
+	return s.attach(ctx, product, upload, nil)
+}
+
+// attach stores one uploaded photo, at sortOrder when given or one past
+// the product's highest existing sort order when nil. The upload bytes
+// are buffered now but reach the public disk — and OptimizeProductImage
+// is dispatched — only once the surrounding transaction commits.
+func (s Service) attach(ctx context.Context, product models.Product, upload Upload, sortOrder *int64) (models.ProductImage, error) {
 	data, err := readUpload(upload)
 	if err != nil {
 		return models.ProductImage{}, err
@@ -128,19 +136,23 @@ func (s Service) Attach(ctx context.Context, product models.Product, upload Uplo
 	disk := storage.Use("public")
 	workspaceID := s.workspaceID
 	return db.TransactionValue(ctx, func(tx context.Context) (models.ProductImage, error) {
-		last, err := s.scoped().WhereEq("product_id", product.ID).
-			OrderByDesc("sort_order").OrderByDesc("id").First(tx)
-		sortOrder := int64(0)
-		switch {
-		case err == nil:
-			sortOrder = last.SortOrder + 1
-		case db.IsNotFound(err):
-		default:
-			return models.ProductImage{}, err
+		order := int64(0)
+		if sortOrder != nil {
+			order = *sortOrder
+		} else {
+			last, err := s.scoped().WhereEq("product_id", product.ID).
+				OrderByDesc("sort_order").OrderByDesc("id").First(tx)
+			switch {
+			case err == nil:
+				order = last.SortOrder + 1
+			case db.IsNotFound(err):
+			default:
+				return models.ProductImage{}, err
+			}
 		}
 		image := models.ProductImage{
 			WorkspaceID: s.workspaceID, ProductID: product.ID,
-			StoragePath: storagePath, SortOrder: sortOrder,
+			StoragePath: storagePath, SortOrder: order,
 		}
 		if err := model.Create(tx, &image); err != nil {
 			return models.ProductImage{}, err
@@ -182,14 +194,18 @@ func (s Service) ReplaceCover(ctx context.Context, product models.Product, uploa
 			return models.ProductImage{}, err
 		}
 		replacing := err == nil
-		image, err := s.Attach(tx, product, upload)
+		// Insert where the cover was: one below its sort order. Another
+		// photo may share that order, and ties go to the lowest ID, but the
+		// new row has the highest ID either way, so no follow-up update is
+		// needed. Without a cover there are no photos yet, so order 0 —
+		// the value Attach's last-row lookup would have derived.
+		order := int64(0)
+		if replacing {
+			order = cover.SortOrder - 1
+		}
+		image, err := s.attach(tx, product, upload, &order)
 		if err != nil || !replacing {
 			return image, err
-		}
-		// One below the old cover: another photo may share its sort order,
-		// and ties go to the lowest ID.
-		if err := model.Update(tx, &image, db.Values{"sort_order": cover.SortOrder - 1}); err != nil {
-			return models.ProductImage{}, err
 		}
 		return image, db.AfterCommit(tx, func(ctx context.Context) error { return s.Remove(ctx, cover) })
 	})

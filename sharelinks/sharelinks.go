@@ -158,19 +158,29 @@ type Choice struct {
 // Choices lists the products a link can pick, by name: the active ones and,
 // for an existing link, the hidden ones it already has.
 func (s Service) Choices(ctx context.Context, link *models.CatalogLink) ([]Choice, error) {
-	type row struct {
-		ID     int64  `db:"id"`
-		Name   string `db:"name"`
-		SKU    string `db:"sku"`
-		Active bool   `db:"active"`
-	}
-	picks := []int64{}
+	var picks []int64
 	if link != nil {
 		stored, err := s.Picks(ctx, link.ID)
 		if err != nil {
 			return nil, err
 		}
 		picks = stored
+	}
+	return s.ChoicesWithPicks(ctx, picks)
+}
+
+// ChoicesWithPicks lists the products a link can pick, by name: the active
+// ones and any hidden products already in picks. Passing nil or an empty
+// slice returns only active products.
+func (s Service) ChoicesWithPicks(ctx context.Context, picks []int64) ([]Choice, error) {
+	type row struct {
+		ID     int64  `db:"id"`
+		Name   string `db:"name"`
+		SKU    string `db:"sku"`
+		Active bool   `db:"active"`
+	}
+	if picks == nil {
+		picks = []int64{}
 	}
 	rows, err := db.Table("products").Select("id", "name", "sku", "active").
 		WhereEq("workspace_id", s.workspaceID).

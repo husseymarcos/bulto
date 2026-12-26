@@ -3,6 +3,7 @@ package links
 import (
 	"context"
 	"errors"
+	"sync"
 
 	"go.laravel.com/hash"
 	"go.laravel.com/inertia"
@@ -167,6 +168,7 @@ func invalidFor(err error) error {
 
 func page(access admin.Access, link *models.CatalogLink, links inertia.Func) *web.Response {
 	workspace := access.Workspace
+	svc := sharelinks.New(workspace.ID)
 	loadLists := inertia.Func(func(ctx context.Context) (any, error) {
 		return admin.Scoped[models.PriceList](access).OrderBy("name").OrderBy("id").Get(ctx)
 	})
@@ -174,8 +176,28 @@ func page(access admin.Access, link *models.CatalogLink, links inertia.Func) *we
 		"workspace": workspace,
 		"lists":     loadLists,
 	}
+
+	var (
+		picksOnce sync.Once
+		picks     []int64
+		picksErr  error
+	)
+	loadPicks := func(ctx context.Context) ([]int64, error) {
+		picksOnce.Do(func() {
+			picks, picksErr = svc.Picks(ctx, link.ID)
+		})
+		return picks, picksErr
+	}
+
 	choices := func(ctx context.Context) (any, error) {
-		return sharelinks.New(workspace.ID).Choices(ctx, link)
+		if link == nil {
+			return svc.ChoicesWithPicks(ctx, nil)
+		}
+		stored, err := loadPicks(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return svc.ChoicesWithPicks(ctx, stored)
 	}
 	if link != nil && link.Scope == models.ScopeCurated {
 		props["products"] = inertia.Func(choices)
@@ -189,7 +211,7 @@ func page(access admin.Access, link *models.CatalogLink, links inertia.Func) *we
 		props["link"] = *link
 		props["link_has_pin"] = link.PinHash != nil
 		props["link_product_ids"] = inertia.Func(func(ctx context.Context) (any, error) {
-			return sharelinks.New(workspace.ID).Picks(ctx, link.ID)
+			return loadPicks(ctx)
 		})
 	}
 	return inertia.Render("Admin/Links", props)

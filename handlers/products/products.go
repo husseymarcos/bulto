@@ -8,8 +8,8 @@ import (
 	"net/url"
 
 	"go.laravel.com/inertia"
-	"go.laravel.com/model"
 	"go.laravel.com/pagination"
+	"go.laravel.com/storage"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -64,11 +64,17 @@ func (f *tierForm) Rules() validation.Rules {
 	)
 }
 
-// productRow is one index row: the product plus the URL of its first
-// photo's thumbnail (nil when it has none), used by the grid view.
-type productRow struct {
+// Row adds the first public thumbnail and, on the products index, the category name.
+type Row struct {
 	models.Product
-	ThumbURL *string `json:"thumb_url"`
+	ThumbPath    *string       `json:"-"`
+	ThumbURL     *string       `json:"thumb_url" db:"-"`
+	CategoryName *string       `json:"-"`
+	Category     *categoryName `json:"category,omitempty" db:"-"`
+}
+
+type categoryName struct {
+	Name string `json:"name"`
 }
 
 func Index(r *web.Request) *web.Response {
@@ -77,21 +83,10 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	workspace := access.Workspace
-	search, products, err := Page(r, access, admin.Scoped[models.Product](access).With("category"))
+	search, rows, err := Page(r, access, true)
 	if err != nil {
 		return web.Fail(err)
 	}
-	ids := make([]int64, 0, len(products.Items()))
-	for _, product := range products.Items() {
-		ids = append(ids, product.ID)
-	}
-	thumbs, err := productimages.New(workspace.ID).FirstThumbs(r, ids)
-	if err != nil {
-		return web.Fail(err)
-	}
-	rows := products.Map(func(product models.Product) productRow {
-		return productRow{Product: product, ThumbURL: thumbs[product.ID]}
-	})
 	return inertia.Render("Admin/Products", inertia.Props{"workspace": workspace, "products": rows, "search": search})
 }
 
@@ -105,18 +100,44 @@ func (f *searchFilter) Rules() validation.Rules {
 
 // Page is one page of the workspace's products by name, narrowed by what the
 // member typed in the page's search box, which it also returns.
-func Page(r *web.Request, access admin.Access, query *model.Builder[models.Product]) (string, *pagination.SimplePaginator[models.Product], error) {
+func Page(r *web.Request, access admin.Access, withCategory bool) (string, *pagination.SimplePaginator[Row], error) {
 	var filter searchFilter
 	if err := r.QueryInto(&filter); err != nil {
 		return "", nil, err
 	}
-	query, err := catalogsearch.Filter(r, query, access.Workspace.ID, filter.Query)
+	query, err := catalogsearch.Filter(r, admin.Scoped[models.Product](access), access.Workspace.ID, filter.Query)
 	if err != nil {
 		return "", nil, err
 	}
-	products, err := query.OrderBy("name").OrderBy("id").SimplePaginate(r, r.Page(30))
+	rows := query.OrderBy("name").OrderBy("id").
+		Select("id", "workspace_id", "category_id", "sku", "name", "description", "stock_status", "active", "sort_order", "created_at", "updated_at").
+		SelectRaw(`(select coalesce(nullif(thumb_path, ''), storage_path)
+			from product_images
+			where product_images.workspace_id = products.workspace_id
+			  and product_images.product_id = products.id
+			order by sort_order, id limit 1) as thumb_path`)
+	if withCategory {
+		rows = rows.SelectRaw(`(select name from categories
+			where categories.workspace_id = products.workspace_id
+			  and categories.id = products.category_id) as category_name`)
+	}
+	products, err := rows.SimplePaginate[Row](r, r.Page(30))
 	if err != nil {
 		return "", nil, err
+	}
+	disk := storage.Use("public")
+	for i := range products.Items() {
+		row := &products.Items()[i]
+		if row.CategoryName != nil {
+			row.Category = &categoryName{Name: *row.CategoryName}
+		}
+		if row.ThumbPath != nil {
+			thumb, err := disk.URL(r, *row.ThumbPath)
+			if err != nil {
+				return "", nil, err
+			}
+			row.ThumbURL = &thumb
+		}
 	}
 	return filter.Query, products.Appends(url.Values{"q": {filter.Query}}), nil
 }

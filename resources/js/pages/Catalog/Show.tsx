@@ -1,6 +1,6 @@
 import { Form } from '@inertiajs/react';
 import { Check, Plus, Search } from 'lucide-react';
-import { memo, useCallback, useDeferredValue, useMemo, useState } from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
     BuyerProductCard,
     CloseButton,
@@ -54,9 +54,8 @@ type Category = { id: number; name: string };
 
 type Receipt = { id: number; whatsapp_url: string | null };
 
-/** What a card shows of its product, computed once per catalog. */
-type CardSummary = {
-    text: SearchText;
+/** What a card shows of its product. Computed only when a card renders. */
+type CardDisplay = {
     price: string | number | null;
     perUnit: boolean;
     /** The line above the price: its presentations, when they say more than the price does. */
@@ -65,7 +64,7 @@ type CardSummary = {
 
 const isPlainUnit = (tier: Tier) => tier.units_per_pack === 1 && /^unidad$/i.test(tier.label.trim());
 
-function summarize(product: Product, category: string, currency: string): CardSummary {
+function cardDisplay(product: Product, currency: string): CardDisplay {
     const { tiers } = product;
     let labels = tiers.map((tier) => tier.label);
     if (tiers.length === 1) {
@@ -76,7 +75,6 @@ function summarize(product: Product, category: string, currency: string): CardSu
     const prices = countPrices(product);
     if (prices > 1) labels = [`${prices} precios desde`];
     return {
-        text: searchText(product, category),
         price: bestPrice(product),
         perUnit: tiers.some((tier) => tier.units_per_pack > 1),
         tiers: labels,
@@ -87,7 +85,7 @@ const cardAction = `h-11 w-full cursor-pointer rounded-lg text-sm font-medium tr
 
 const ProductGridItem = memo(function ProductGridItem({
     product,
-    summary,
+    display,
     reserveTiers,
     currency,
     packs,
@@ -96,7 +94,7 @@ const ProductGridItem = memo(function ProductGridItem({
     onRegisterCard,
 }: {
     product: Product;
-    summary: CardSummary;
+    display: CardDisplay;
     reserveTiers: boolean;
     currency: string;
     /** In the cart, over all its presentations. */
@@ -115,9 +113,9 @@ const ProductGridItem = memo(function ProductGridItem({
                 name={product.name}
                 stockStatus={product.stock_status}
                 thumbUrl={product.thumb_url}
-                tierLabels={summary.tiers}
-                priceCents={summary.price}
-                perUnit={summary.perUnit}
+                tierLabels={display.tiers}
+                priceCents={display.price}
+                perUnit={display.perUnit}
                 reserveTiers={reserveTiers}
                 currency={currency}
                 inCart={only ? 0 : packs}
@@ -293,20 +291,90 @@ export default function Show({
     const [categoriesOpen, setCategoriesOpen] = useState(false);
     const [receipt, setReceipt] = useState<Receipt | null>(null);
 
-    // Per-product derived data, computed once per catalog instead of on every
-    // keystroke/render: search text, presentations, cheapest price.
-    const summaries = useMemo(() => {
-        const names = new Map(cats.map((category) => [category.id, category.name]));
-        return new Map(
-            all.map((product) => [product.id, summarize(product, names.get(product.category_id ?? 0) ?? '', currency)]),
-        );
-    }, [all, cats, currency]);
-    const reserveTiers = useMemo(() => [...summaries.values()].some((card) => card.tiers.length > 0), [summaries]);
-
-    const found = useMemo(
-        () => search(all, searchWords(deferredQuery), (product) => summaries.get(product.id)!.text),
-        [all, deferredQuery, summaries],
+    // What each card shows is computed only for products that reach the
+    // screen — the grid windows to a few dozen — and cached per catalog.
+    // Mounting a large catalog then costs no per-product work at all.
+    const displayCache = useMemo(() => new Map<number, CardDisplay>(), [all, currency]);
+    const displayOf = (product: Product): CardDisplay => {
+        let display = displayCache.get(product.id);
+        if (!display) {
+            display = cardDisplay(product, currency);
+            displayCache.set(product.id, display);
+        }
+        return display;
+    };
+    // Same answer as "some card shows tier labels", from tier counts alone:
+    // labels are empty only for zero tiers or a lone plain unit.
+    const reserveTiers = useMemo(
+        () =>
+            all.some(
+                (product) => product.tiers.length > 1 || (product.tiers.length === 1 && !isPlainUnit(product.tiers[0])),
+            ),
+        [all],
     );
+
+    // Normalized search text for the whole catalog is the expensive part
+    // (two NFKD passes per product), so it is built lazily: on the first
+    // non-empty query, in idle slices of a few milliseconds. Until the
+    // build finishes the unfiltered list stays on screen and typing never
+    // blocks; the filtered results land when the last slice does. Built
+    // prefixes are kept if the query clears mid-build.
+    const categoryNames = useMemo(() => new Map(cats.map((category) => [category.id, category.name])), [cats]);
+    const searchCacheRef = useRef<{
+        all: Product[];
+        names: Map<number, string>;
+        texts: Map<number, SearchText>;
+        built: number;
+    }>({
+        all,
+        names: categoryNames,
+        texts: new Map(),
+        built: 0,
+    });
+    if (searchCacheRef.current.all !== all || searchCacheRef.current.names !== categoryNames) {
+        searchCacheRef.current = { all, names: categoryNames, texts: new Map(), built: 0 };
+    }
+    const [searchVersion, setSearchVersion] = useState(0);
+    const words = useMemo(() => searchWords(deferredQuery), [deferredQuery]);
+    const searching = words.length > 0;
+    const searchReady = !searching || searchCacheRef.current.built >= searchCacheRef.current.all.length;
+
+    useEffect(() => {
+        if (!searching || searchCacheRef.current.built >= searchCacheRef.current.all.length) return;
+        let cancelled = false;
+        const ric = (window as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number })
+            .requestIdleCallback;
+        const schedule = (cb: () => void) => (ric ? ric(cb, { timeout: 200 }) : window.setTimeout(cb, 0));
+        const step = () => {
+            if (cancelled) return;
+            const cache = searchCacheRef.current;
+            const deadline = performance.now() + 8;
+            while (cache.built < cache.all.length) {
+                const product = cache.all[cache.built];
+                cache.texts.set(product.id, searchText(product, cache.names.get(product.category_id ?? 0) ?? ''));
+                cache.built++;
+                if (cache.built % 100 === 0 && performance.now() >= deadline) break;
+            }
+            setSearchVersion((version) => version + 1);
+            if (cache.built < cache.all.length) schedule(step);
+        };
+        schedule(step);
+        return () => {
+            cancelled = true;
+        };
+    }, [searching, all]);
+
+    const found = useMemo(() => {
+        if (!searching || !searchReady) return all;
+        const cache = searchCacheRef.current;
+        return search(all, words, (product) => {
+            const text = cache.texts.get(product.id);
+            if (text) return text;
+            const built = searchText(product, cache.names.get(product.category_id ?? 0) ?? '');
+            cache.texts.set(product.id, built);
+            return built;
+        });
+    }, [all, words, searching, searchReady, searchVersion]);
     const visible = useMemo(
         () => (categoryID === 0 ? found : found.filter((product) => product.category_id === categoryID)),
         [found, categoryID],
@@ -478,7 +546,7 @@ export default function Show({
                                             <ProductGridItem
                                                 key={product.id}
                                                 product={product}
-                                                summary={summaries.get(product.id)!}
+                                                display={displayOf(product)}
                                                 reserveTiers={reserveTiers}
                                                 currency={currency}
                                                 packs={productPacks.get(product.id) ?? 0}

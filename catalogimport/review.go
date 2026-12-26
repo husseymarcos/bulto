@@ -186,10 +186,6 @@ func Summarize(ctx context.Context, review models.ImportReview) (Summary, error)
 	if err != nil {
 		return Summary{}, err
 	}
-	lists, err := listNames(ctx, review.WorkspaceID)
-	if err != nil {
-		return Summary{}, err
-	}
 
 	summary := Summary{
 		Products: len(plan.Products),
@@ -208,6 +204,7 @@ func Summarize(ctx context.Context, review models.ImportReview) (Summary, error)
 		}
 	}
 	summary.Inactive = listed(inactive)
+	var lists map[int64]ListName
 	var changes []PriceChange
 	for _, price := range plan.Prices {
 		if price.From == nil {
@@ -220,6 +217,12 @@ func Summarize(ctx context.Context, review models.ImportReview) (Summary, error)
 			Permille: permille(price.From.UnitCents, price.To.UnitCents),
 		}
 		if price.PriceListID != review.PriceListID {
+			if lists == nil {
+				lists, err = listNames(ctx, review.WorkspaceID)
+				if err != nil {
+					return Summary{}, err
+				}
+			}
 			list := lists[price.PriceListID]
 			change.List = &list
 		}
@@ -254,14 +257,21 @@ func permille(from, to int64) int64 {
 	return (to - from) * 1000 / from
 }
 
+type storedPriceList struct {
+	ID       int64  `db:"id"`
+	Name     string `db:"name"`
+	Currency string `db:"currency"`
+}
+
 func listNames(ctx context.Context, workspaceID int64) (map[int64]ListName, error) {
-	lists, err := model.Query[models.PriceList]().WhereEq("workspace_id", workspaceID).Get(ctx)
+	lists, err := db.Table("price_lists").Select("id", "name", "currency").
+		WhereEq("workspace_id", workspaceID).Get[storedPriceList](ctx)
 	if err != nil {
 		return nil, err
 	}
 	names := make(map[int64]ListName, len(lists))
 	for _, list := range lists {
-		names[list.ID] = ListName{Name: list.Name, Currency: string(list.Currency)}
+		names[list.ID] = ListName{Name: list.Name, Currency: list.Currency}
 	}
 	return names, nil
 }

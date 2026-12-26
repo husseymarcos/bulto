@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"go.laravel.com"
 	"go.laravel.com/db"
@@ -948,5 +949,82 @@ func TestSetPriceForTierStoresClearsAndRefusesForeignRows(t *testing.T) {
 	zeroTier := models.PackagingTier{WorkspaceID: tier.WorkspaceID}
 	if err := s.svc.SetPriceForTier(s.ctx(), list, zeroTier, new(int64(1))); !errors.Is(err, pricelists.ErrTierNotFound) {
 		t.Fatalf("zero tier ID err = %v, want ErrTierNotFound", err)
+	}
+}
+
+func TestStoreLoadedSingleStatementCatalogVersionAndTimestamps(t *testing.T) {
+	rec := &queryRecorder{}
+	client := tests.New(t, rec)
+	ctx := client.Context()
+	workspace := client.Create(factories.Workspace)
+	svc := pricelists.New(workspace.ID)
+
+	list, err := svc.Create(ctx, pricelists.Input{Name: "Mayorista", Currency: models.ARS, ShowPrices: true, IsDefault: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	product := client.Create(factories.Product.Recycle(workspace), func(p *models.Product) { p.SKU = "SKU-SINGLE-STMT" })
+	tier := client.Create(factories.PackagingTier.Recycle(workspace).For("product", product).State(factories.Units("Caja x12", 12, 1)))
+
+	catalogVersion := func() int64 {
+		t.Helper()
+		ws, err := model.Find[models.Workspace](ctx, workspace.ID)
+		if err != nil {
+			t.Fatalf("read workspace catalog_version: %v", err)
+		}
+		return ws.CatalogVersion
+	}
+
+	write := func(name string, cents *int64, bump int64) {
+		t.Helper()
+		before := catalogVersion()
+		queries := rec.record(func() {
+			if err := svc.SetPriceForTier(ctx, list, tier, cents); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if len(queries) != 1 {
+			t.Errorf("%s ran %d queries, want 1", name, len(queries))
+		}
+		if delta := catalogVersion() - before; delta != bump {
+			t.Errorf("%s changed catalog version by %d, want %d", name, delta, bump)
+		}
+	}
+
+	write("insert", new(int64(500)), 1)
+	// Backdate both columns so the update can be checked without sleeping.
+	past := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
+	if _, err := db.Exec(ctx, "UPDATE price_list_items SET created_at = ?, updated_at = ? WHERE price_list_id = ?", past, past, list.ID); err != nil {
+		t.Fatal(err)
+	}
+	write("update", new(int64(750)), 1)
+	item, err := model.Query[models.PriceListItem]().WhereEq("price_list_id", list.ID).First(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !item.CreatedAt.Equal(past) || !item.UpdatedAt.After(past) || item.UnitPriceCents != 750 {
+		t.Fatalf("unexpected updated item: %+v", item)
+	}
+	write("clear", nil, 1)
+	write("clear absent", nil, 0)
+}
+
+func TestPriceConflictCannotUpdateAnotherWorkspace(t *testing.T) {
+	s := newListSetup(t)
+	list := s.create(t, pricelists.Input{Name: "Mayorista", Currency: models.ARS, ShowPrices: true, IsDefault: true})
+	tier := s.tier(t, s.product(t, "SKU-CONFLICT"), "Unidad", 1)
+	if err := s.svc.SetPriceForTier(s.ctx(), list, tier, new(int64(500))); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate incorrectly scoped loaded models. The unique key excludes workspace_id.
+	other := s.client.Create(factories.Workspace)
+	list.WorkspaceID, tier.WorkspaceID = other.ID, other.ID
+	if err := pricelists.New(other.ID).SetPriceForTier(s.ctx(), list, tier, new(int64(100))); err == nil {
+		t.Fatal("foreign price conflict unexpectedly succeeded")
+	}
+	prices, err := s.svc.Prices(s.ctx(), list.ID, []int64{tier.ID})
+	if err != nil || prices[tier.ID] != 500 {
+		t.Fatalf("original price changed: %v, err %v", prices, err)
 	}
 }

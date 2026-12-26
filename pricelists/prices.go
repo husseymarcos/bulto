@@ -3,6 +3,7 @@ package pricelists
 import (
 	"context"
 	"strconv"
+	"time"
 
 	"go.laravel.com/db"
 	"go.laravel.com/model"
@@ -261,23 +262,30 @@ func (s Service) storeLoaded(ctx context.Context, list models.PriceList, tier mo
 	if tier.ID == 0 || tier.WorkspaceID != s.workspaceID {
 		return ErrTierNotFound
 	}
-	item, err := s.scopedItems().
-		WhereEq("price_list_id", list.ID).WhereEq("packaging_tier_id", tier.ID).First(ctx)
-	if err == nil {
-		if price == nil {
-			return model.Delete(ctx, &item)
-		}
-		return model.Update(ctx, &item, db.Values{"unit_price_cents": price.UnitCents, "pack_price_cents": price.PackCents})
-	}
-	if !db.IsNotFound(err) {
+	if price == nil {
+		_, err := s.scopedItems().
+			WhereEq("price_list_id", list.ID).WhereEq("packaging_tier_id", tier.ID).Delete(ctx)
 		return err
 	}
-	if price == nil {
-		return nil
+
+	// The unique key excludes workspace_id. A conflicting row must still
+	// belong to this workspace before we can change its price.
+	now := time.Now().UTC()
+	result, err := db.Exec(ctx, `INSERT INTO price_list_items
+		(workspace_id, price_list_id, packaging_tier_id, unit_price_cents, pack_price_cents, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (price_list_id, packaging_tier_id) DO UPDATE SET
+			unit_price_cents = excluded.unit_price_cents,
+			pack_price_cents = excluded.pack_price_cents,
+			updated_at = excluded.updated_at
+		WHERE price_list_items.workspace_id = excluded.workspace_id`,
+		s.workspaceID, list.ID, tier.ID, price.UnitCents, price.PackCents, now, now)
+	if err != nil {
+		return err
 	}
-	item = models.PriceListItem{
-		WorkspaceID: s.workspaceID, PriceListID: list.ID,
-		PackagingTierID: tier.ID, UnitPriceCents: price.UnitCents, PackPriceCents: price.PackCents,
+	n, err := result.RowsAffected()
+	if err == nil && n == 0 {
+		return ErrListNotFound
 	}
-	return model.Create(ctx, &item)
+	return err
 }

@@ -14,7 +14,6 @@ import (
 	"app/httperr"
 	"app/models"
 	"app/pricelists"
-	"app/productimages"
 )
 
 // priceForm accepts one price, per unit or for the whole pack, in major units
@@ -35,28 +34,25 @@ func Index(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	search, products, err := products.Page(r, access, admin.Scoped[models.Product](access))
+	search, page, err := products.Page(r, access, false)
 	if err != nil {
 		return web.Fail(err)
 	}
-	productIDs := make([]int64, 0, len(products.Items()))
-	for _, product := range products.Items() {
+	productIDs := make([]int64, 0, len(page.Items()))
+	photos := make(map[int64]string)
+	for _, product := range page.Items() {
 		productIDs = append(productIDs, product.ID)
+		if product.ThumbURL != nil {
+			photos[product.ID] = *product.ThumbURL
+		}
 	}
 	prices, err := pricelists.New(workspace.ID).ProductPrices(r, list.ID, productIDs)
 	if err != nil {
 		return web.Fail(err)
 	}
-	thumbs, err := productimages.New(access.Workspace.ID).FirstThumbs(r, productIDs)
-	if err != nil {
-		return web.Fail(err)
-	}
-	photos := make(map[int64]string, len(thumbs))
-	for productID, url := range thumbs {
-		photos[productID] = *url
-	}
+	items := page.Map(func(row products.Row) models.Product { return row.Product })
 	return inertia.Render("Admin/Prices", inertia.Props{
-		"workspace": workspace, "list": list, "products": products, "prices": prices, "photos": photos, "search": search,
+		"workspace": workspace, "list": list, "products": items, "prices": prices, "photos": photos, "search": search,
 	})
 }
 

@@ -171,8 +171,9 @@ func TestQuotesIndexDeduplicatesNewQuotesQuery(t *testing.T) {
 	}
 
 	// 1. Admin full visit: counts.new = 3, new_quotes = 3.
-	// Expect 2 quote_requests SELECTs: Counts (GROUP BY) + page with joined details.
-	// No extra Unanswered COUNT(*) query from bootstrap.share.
+	// Expect 3 quote_requests mentions: Counts (GROUP BY) + page with joined
+	// details + the combined badge scalar from bootstrap.share (one trip for
+	// both badges; no separate Unanswered COUNT(*) query).
 	adminAuthed := client.ActingAs(adminMember.User).WithoutRedirects()
 	startCapture()
 	adminResp := adminAuthed.Get(url).AssertOK().AssertInertia("Admin/Quotes")
@@ -182,8 +183,8 @@ func TestQuotesIndexDeduplicatesNewQuotesQuery(t *testing.T) {
 	adminResp.
 		AssertProp("counts.new", 3).
 		AssertProp("new_quotes", 3)
-	if got := countTableSelects(adminQueries, "quote_requests"); got != 2 {
-		t.Errorf("admin full GET /quotes queried quote_requests %d times, want 2 (Counts + page with joined details, no duplicate Unanswered)\nqueries:\n%s",
+	if got := countTableSelects(adminQueries, "quote_requests"); got != 3 {
+		t.Errorf("admin full GET /quotes queried quote_requests %d times, want 3 (Counts + page + combined badge scalar, no duplicate Unanswered)\nqueries:\n%s",
 			got, strings.Join(adminQueries, "\n"))
 	}
 
@@ -212,8 +213,9 @@ func TestQuotesIndexDeduplicatesNewQuotesQuery(t *testing.T) {
 	}
 
 	// 3. Rep full visit: counts.new = 2, new_quotes = 2.
-	// Expect 2 quote_requests SELECTs: Counts (GROUP BY) + SimplePaginate.
-	// No extra Unanswered COUNT(*) query from bootstrap.share.
+	// Expect 3 quote_requests mentions: Counts (GROUP BY) + SimplePaginate +
+	// the combined badge scalar (one trip for both badges, no separate
+	// Unanswered COUNT(*) query from bootstrap.share).
 	repAuthed := client.ActingAs(repMember.User).WithoutRedirects()
 	startCapture()
 	repResp := repAuthed.Get(url).AssertOK().AssertInertia("Admin/Quotes")
@@ -223,8 +225,8 @@ func TestQuotesIndexDeduplicatesNewQuotesQuery(t *testing.T) {
 	repResp.
 		AssertProp("counts.new", 2).
 		AssertProp("new_quotes", 2)
-	if got := countTableSelects(repQueries, "quote_requests"); got != 2 {
-		t.Errorf("rep full GET /quotes queried quote_requests %d times, want 2 (Counts + SimplePaginate, no duplicate Unanswered)\nqueries:\n%s",
+	if got := countTableSelects(repQueries, "quote_requests"); got != 3 {
+		t.Errorf("rep full GET /quotes queried quote_requests %d times, want 3 (Counts + SimplePaginate + combined badge scalar, no duplicate Unanswered)\nqueries:\n%s",
 			got, strings.Join(repQueries, "\n"))
 	}
 

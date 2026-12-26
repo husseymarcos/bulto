@@ -1,4 +1,4 @@
-import { Ellipsis } from 'lucide-react';
+import { Ellipsis } from './icons';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { WhatsAppIcon } from './Catalog';
 import { Button, TextInput, buttonClass } from './ui';

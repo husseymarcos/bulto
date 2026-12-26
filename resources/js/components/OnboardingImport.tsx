@@ -1,5 +1,5 @@
 import { Link, useForm, usePoll } from '@inertiajs/react';
-import { ArrowRight, Check, LoaderCircle } from 'lucide-react';
+import { ArrowRight, Check, LoaderCircle } from './icons';
 import { OnboardingActions } from './OnboardingLayout';
 import { SpreadsheetDrop, SpreadsheetHelp } from './SpreadsheetUpload';
 import { Button, buttonClass } from './ui';

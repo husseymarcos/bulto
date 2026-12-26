@@ -1,5 +1,5 @@
 import { Form, Link } from '@inertiajs/react';
-import { FolderTree, Plus } from 'lucide-react';
+import { FolderTree, Plus } from '../../components/icons';
 import {
     AdminShell,
     CancelCreate,

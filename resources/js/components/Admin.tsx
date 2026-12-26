@@ -21,7 +21,7 @@ import {
     Upload,
     Users,
     type LucideIcon,
-} from 'lucide-react';
+} from './icons';
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { FeedbackDialog } from './FeedbackDialog';
 import { InstallButton } from './InstallButton';

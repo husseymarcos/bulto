@@ -1,5 +1,5 @@
 import { Link, useForm } from '@inertiajs/react';
-import { ArrowLeft, Eye, EyeOff } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff } from './icons';
 import { useEffect, useRef, useState, type InputHTMLAttributes, type SyntheticEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { checkAnswer, clearDraft, openingStep, readDraft, saveDraft, type AuthField } from '../lib/authDraft';

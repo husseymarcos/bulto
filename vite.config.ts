@@ -1,72 +1,77 @@
-import inertia from '@inertiajs/vite';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import laravel from 'laravel-vite-plugin';
+import { loadEnv, type Plugin } from 'vite';
 import { defineConfig, lazyPlugins } from 'vite-plus';
 
-// lucide-react's barrel re-exports ~1700 icons; rewriting named imports to the
-// per-icon modules keeps Rolldown from transforming the whole icon set on every
-// build. Non-icon exports stay on the barrel; an icon without a per-icon file
-// fails the build loudly at resolve time instead of silently bundling wrong.
-function lucideIconPath(name: string): string {
-    const kebab = name
-        .replace(/([A-Z]+)([A-Z][a-z])/g, '$1-$2')
-        .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
-        .replace(/([A-Za-z])([0-9])/g, '$1-$2')
-        .replace(/([0-9])([A-Za-z])/g, '$1-$2')
-        .toLowerCase();
-    return `lucide-react/dist/esm/icons/${kebab}.js`;
+// Writes public/hot while the dev server runs so the Go views load modules
+// from Vite, and removes it when Vite exits so production tags return.
+function appAssets(): Plugin {
+    const hotFile = 'public/hot';
+    const clean = () => {
+        try {
+            rmSync(hotFile, { force: true });
+        } catch {
+            // The directory may already be gone during shutdown.
+        }
+    };
+    let signalsBound = false;
+    return {
+        name: 'app-assets',
+        configureServer(server) {
+            server.httpServer?.once('listening', () => {
+                const url = (server.resolvedUrls?.local[0] ?? 'http://localhost:5173/').replace(/\/+$/, '');
+                mkdirSync('public', { recursive: true });
+                writeFileSync(hotFile, url);
+            });
+            server.httpServer?.once('close', clean);
+            if (!signalsBound) {
+                signalsBound = true;
+                process.on('exit', clean);
+                process.on('SIGINT', () => process.exit());
+                process.on('SIGTERM', () => process.exit());
+                process.on('SIGHUP', () => process.exit());
+            }
+        },
+    };
 }
 
-const lucideDirectIcons = {
-    name: 'lucide-direct-icons',
-    enforce: 'pre' as const,
-    transform(code: string, id: string) {
-        if (!/\.[tj]sx?$/.test(id.split('?')[0]) || !code.includes('lucide-react')) return;
-        return code.replace(/import\s*\{([^}]+)\}\s*from\s*(['"])lucide-react\2;?/g, (statement, names: string) => {
-            const direct: string[] = [];
-            const barrel: string[] = [];
-            for (const raw of names.split(',')) {
-                const specifier = raw.trim();
-                if (!specifier || specifier.startsWith('type ')) continue;
-                const [imported, alias] = specifier.split(/\s+as\s+/).map((part) => part.trim());
-                if (!/^[A-Z]/.test(imported) || (imported.endsWith('Icon') && !alias)) {
-                    barrel.push(specifier);
-                    continue;
-                }
-                direct.push(`import ${alias ?? imported} from '${lucideIconPath(imported)}';`);
-            }
-            const fallback = barrel.length > 0 ? `import { ${barrel.join(', ')} } from 'lucide-react';` : '';
-            return [...direct, fallback].filter(Boolean).join('\n') || statement;
-        });
-    },
-};
-
-export default defineConfig(({ isSsrBuild }) => ({
-    build: { manifest: !isSsrBuild, reportCompressedSize: false },
-    lint: {
-        ignorePatterns: ['public/**', 'bootstrap/ssr/**', 'storage/**', 'design-lock.spec.ts', 'tests/tear/**'],
-        options: { denyWarnings: true, typeAware: true, typeCheck: true },
-    },
-    fmt: {
-        printWidth: 120,
-        tabWidth: 4,
-        singleQuote: true,
-        ignorePatterns: ['**/*.md', 'resources/views/**'],
-    },
-    plugins: lazyPlugins(() => [
-        lucideDirectIcons,
-        laravel({
-            input: ['resources/css/app.css', 'resources/js/app.tsx'],
-            refresh: false,
-            detectTls: false,
-        }),
-        inertia(),
-        react(),
-        tailwindcss(),
-    ]),
-    server: {
-        host: 'localhost',
-        watch: { ignored: ['**/storage/**'] },
-    },
-}));
+export default defineConfig(({ command, mode, isSsrBuild }) => {
+    const env = loadEnv(mode, process.cwd(), '');
+    const assetUrl = (env.ASSET_URL ?? '').replace(/\/$/, '');
+    return {
+        base: command === 'build' ? `${assetUrl}/build/` : '',
+        publicDir: false,
+        build: {
+            manifest: !isSsrBuild,
+            ssrManifest: isSsrBuild ? 'ssr-manifest.json' : false,
+            outDir: isSsrBuild ? 'bootstrap/ssr' : 'public/build',
+            reportCompressedSize: false,
+            assetsInlineLimit: 0,
+            rolldownOptions: {
+                input: isSsrBuild ? 'resources/js/ssr.tsx' : ['resources/css/app.css', 'resources/js/app.tsx'],
+                ...(isSsrBuild ? { output: { entryFileNames: 'app.js' } } : {}),
+            },
+        },
+        lint: {
+            ignorePatterns: ['public/**', 'bootstrap/ssr/**', 'storage/**', 'design-lock.spec.ts', 'tests/tear/**'],
+            options: { denyWarnings: true, typeAware: true, typeCheck: true },
+        },
+        fmt: {
+            printWidth: 120,
+            tabWidth: 4,
+            singleQuote: true,
+            ignorePatterns: ['**/*.md', 'resources/views/**'],
+        },
+        plugins: lazyPlugins(() => [appAssets(), react(), tailwindcss()]),
+        server: {
+            host: 'localhost',
+            watch: { ignored: ['**/storage/**'] },
+        },
+        resolve: {
+            alias: {
+                '@': '/resources/js',
+            },
+        },
+    };
+});

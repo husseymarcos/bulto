@@ -1,5 +1,5 @@
 import { Link, useForm } from '@inertiajs/react';
-import { Building2, ChevronUp, Ellipsis, LogOut, MessageSquare, Plus, type LucideIcon } from 'lucide-react';
+import { Building2, ChevronUp, Ellipsis, LogOut, MessageSquare, Plus, type LucideIcon } from './icons';
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode, type Ref, type RefObject } from 'react';
 import { InstallButton } from './InstallButton';
 import { ThemePicker } from './ThemePicker';

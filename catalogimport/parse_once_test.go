@@ -1,13 +1,11 @@
 package catalogimport_test
 
 import (
-	"bytes"
 	"fmt"
 	"net/url"
 	"strings"
 	"testing"
 
-	"github.com/xuri/excelize/v2"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
 	"go.laravel.com/queuetest"
@@ -17,6 +15,7 @@ import (
 	"app/catalogimport"
 	"app/database/factories"
 	"app/internal/spreadsheet"
+	"app/internal/xlsxtest"
 	"app/models"
 )
 
@@ -32,33 +31,16 @@ func sheetCSV(n int) []byte {
 
 func sheetXLSX(t *testing.T, n int) []byte {
 	t.Helper()
-	f := excelize.NewFile()
-	defer f.Close()
-	sheet := f.GetSheetName(0)
-	sw, err := f.NewStreamWriter(sheet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := sw.SetRow("A1", []any{"sku", "nombre", "categoria", "presentacion", "unidades", "precio"}); err != nil {
-		t.Fatal(err)
+	wb := xlsxtest.New()
+	for col, value := range []string{"sku", "nombre", "categoria", "presentacion", "unidades", "precio"} {
+		wb.SetCell("Sheet1", xlsxtest.CellName(col+1, 1), value)
 	}
 	for i := 0; i < n; i++ {
-		cell, err := excelize.CoordinatesToCellName(1, i+2)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := sw.SetRow(cell, []any{fmt.Sprintf("SKU-%06d", i), fmt.Sprintf("Producto %d", i), fmt.Sprintf("Cat %d", i%8), "Unidad", 1, "10,00"}); err != nil {
-			t.Fatal(err)
+		for col, value := range []any{fmt.Sprintf("SKU-%06d", i), fmt.Sprintf("Producto %d", i), fmt.Sprintf("Cat %d", i%8), "Unidad", 1, "10,00"} {
+			wb.SetCell("Sheet1", xlsxtest.CellName(col+1, i+2), value)
 		}
 	}
-	if err := sw.Flush(); err != nil {
-		t.Fatal(err)
-	}
-	var buf bytes.Buffer
-	if err := f.Write(&buf); err != nil {
-		t.Fatal(err)
-	}
-	return buf.Bytes()
+	return wb.Bytes()
 }
 
 func uploadReviewFile(client *laraveltest.Client, base string, listID int64, filename string, data []byte) *webtest.Response {

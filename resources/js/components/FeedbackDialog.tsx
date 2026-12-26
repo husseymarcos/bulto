@@ -1,5 +1,5 @@
 import { useForm, usePage } from '@inertiajs/react';
-import { Bug, Check, CircleHelp, Sparkles, X } from 'lucide-react';
+import { Bug, Check, CircleHelp, Sparkles, X } from './icons';
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from 'react';
 import { Button, Textarea } from './ui';
 import type { Shared, Workspace } from './Admin';

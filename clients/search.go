@@ -5,8 +5,9 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
-	"golang.org/x/text/unicode/norm"
+	"go.laravel.com/str"
 )
 
 // Order is how the clients page sorts its rows. Recent is the order List
@@ -107,9 +108,9 @@ var typedSymbols = strings.NewReplacer(
 )
 
 // normalizeSearch mirrors normalize in resources/js/lib/search.ts: spell
-// the typed symbols, decompose (NFKD) and drop the marks, spell again,
-// lowercase. Spaces and punctuation stay, so matching is a plain substring
-// test over both sides folded the same way.
+// the typed symbols, decompose accents and compatibility forms, drop the
+// marks, spell again, lowercase. Spaces and punctuation stay, so matching is
+// a plain substring test over both sides folded the same way.
 func normalizeSearch(text string) string {
 	// ASCII text has no typed symbols and decomposes to itself, so the
 	// full fold is just a lowercase.
@@ -124,11 +125,22 @@ func normalizeSearch(text string) string {
 		return strings.ToLower(text)
 	}
 	spelled := typedSymbols.Replace(strings.ToLower(text))
-	decomposed := norm.NFKD.String(spelled)
 	var b strings.Builder
-	b.Grow(len(decomposed))
-	for _, r := range decomposed {
+	b.Grow(len(spelled))
+	for _, r := range spelled {
 		if unicode.In(r, unicode.Mn, unicode.Mc, unicode.Me) {
+			continue
+		}
+		if r < utf8.RuneSelf {
+			b.WriteRune(r)
+			continue
+		}
+		if folded := str.ASCII(string(r)); folded != "" {
+			b.WriteString(folded)
+			continue
+		}
+		if r >= 0xff01 && r <= 0xff5e {
+			b.WriteRune(r - 0xfee0)
 			continue
 		}
 		b.WriteRune(r)

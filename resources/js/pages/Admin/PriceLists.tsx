@@ -1,5 +1,5 @@
 import { Form, Link } from '@inertiajs/react';
-import { Plus, Tags } from 'lucide-react';
+import { Plus, Tags } from '../../components/icons';
 import {
     AdminShell,
     CancelCreate,

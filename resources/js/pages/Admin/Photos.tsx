@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { AdminShell, adminUrl, type Workspace } from '../../components/Admin';
 import { Button, buttonClass } from '../../components/ui';
 import { shrinkPhoto } from '../../lib/photo';
-import { matchPhotos } from '../../lib/photoMatch';
+import { buildPhotoIndex, matchPhotosWithIndex } from '../../lib/photoMatch';
 
 type Product = { id: number; sku: string; has_photo: boolean };
 type Upload = { file: File; product: Product };
@@ -51,7 +51,14 @@ export default function Photos({ workspace, products }: { workspace: Workspace; 
     const url = adminUrl(workspace, 'photos');
     const [files, setFiles] = useState<File[]>([]);
     const [progress, setProgress] = useState<Progress | null>(null);
-    const { matched, repeated, unmatched } = useMemo(() => matchPhotos(files, products), [files, products]);
+    // The index normalizes every SKU, so build it only once photos are picked,
+    // and only rebuild it when the product list itself changes.
+    const hasFiles = files.length > 0;
+    const photoIndex = useMemo(() => (hasFiles ? buildPhotoIndex(products) : null), [hasFiles, products]);
+    const { matched, repeated, unmatched } = useMemo(
+        () => (photoIndex ? matchPhotosWithIndex(files, photoIndex) : { matched: [], repeated: [], unmatched: [] }),
+        [files, photoIndex],
+    );
     const replaced = matched.filter(({ product }) => product.has_photo).length;
     const uploading = progress !== null && !progress.finished;
 

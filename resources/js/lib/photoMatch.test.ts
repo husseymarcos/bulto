@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { matchPhotos } from './photoMatch';
+import { buildPhotoIndex, matchPhotos, matchPhotosWithIndex } from './photoMatch';
 
 const products = [{ sku: 'FOC-001' }, { sku: 'A.1' }, { sku: 'A-1' }, { sku: 'Caño 20' }, { sku: 'B1' }, { sku: 'b1' }];
 const match = (...names: string[]) => {
@@ -30,6 +30,20 @@ test('keeps the first photo of a product and reports its copies', () => {
         matched: [['FOC-001.jpg', 'FOC-001']],
         repeated: ['FOC-001 (2).jpg'],
     });
+});
+
+test('an empty pick matches nothing, with or without products', () => {
+    expect(matchPhotos([], products)).toEqual({ matched: [], repeated: [], unmatched: [] });
+    expect(matchPhotos([], [])).toEqual({ matched: [], repeated: [], unmatched: [] });
+    expect(matchPhotos([{ name: 'FOC-001.jpg' }], []).unmatched.map((file) => file.name)).toEqual(['FOC-001.jpg']);
+});
+
+test('matching against a prebuilt index gives the same result as matchPhotos', () => {
+    const files = ['a1.jpg', 'A-1.jpg', 'B1.jpg', 'b1.jpg', 'foc-001.jpg', 'FOC-001 (2).jpg'].map((name) => ({ name }));
+    const index = buildPhotoIndex(products);
+    expect(matchPhotosWithIndex(files, index)).toEqual(matchPhotos(files, products));
+    // The index is reusable for a second pick without rebuilding it.
+    expect(matchPhotosWithIndex(files, index)).toEqual(matchPhotos(files, products));
 });
 
 test('never guesses between SKUs that only differ in punctuation or case', () => {

@@ -719,3 +719,109 @@ func TestEditingKeepsPicksHiddenSince(t *testing.T) {
 		t.Fatalf("picking it again while hidden: err = %v, want ErrPicksUnavailable", err)
 	}
 }
+
+func choiceIDs(choices []sharelinks.Choice) []int64 {
+	ids := make([]int64, 0, len(choices))
+	for _, choice := range choices {
+		ids = append(ids, choice.ID)
+	}
+	return ids
+}
+
+func TestChoicesPagePagesSearchesAndAlwaysReturnsPicks(t *testing.T) {
+	s := newLinkSetup(t)
+	ctx := s.ctx()
+
+	active := make([]models.Product, 0, 55)
+	for i := range 55 {
+		active = append(active, s.client.Create(factories.Product.Recycle(s.workspace), func(p *models.Product) {
+			p.SKU = fmt.Sprintf("TORN-%03d", i+1)
+			p.Name = fmt.Sprintf("Tornillo %03d", i+1)
+			p.Active = true
+		}))
+	}
+	hiddenPick := s.client.Create(factories.Product.Recycle(s.workspace), func(p *models.Product) {
+		p.SKU = "TOR-HIDDEN"
+		p.Name = "Tornillo oculto"
+		p.Active = false
+	})
+	inactive := s.client.Create(factories.Product.Recycle(s.workspace), func(p *models.Product) {
+		p.SKU = "TOR-INACTIVE"
+		p.Name = "Tornillo inactivo"
+		p.Active = false
+	})
+	foreign := s.client.Create(factories.Product, func(p *models.Product) {
+		p.SKU = "TOR-FOREIGN"
+		p.Name = "Tornillo ajeno"
+		p.Active = true
+	})
+	// A pick on the last page and a hidden pick: both must ride along on
+	// every page and search, or the editor could not remove them.
+	picks := []int64{active[54].ID, hiddenPick.ID, foreign.ID}
+
+	page1, err := s.svc.ChoicesPage(ctx, picks, "", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page1.Data) != sharelinks.ChoicePageSize || !page1.HasMore ||
+		page1.NextPage == nil || *page1.NextPage != 2 || page1.CurrentPage != 1 ||
+		page1.PerPage != sharelinks.ChoicePageSize || page1.Query != "" {
+		t.Fatalf("page1 = %+v, want a full first page with a next page", page1)
+	}
+	assertIDs(t, choiceIDs(page1.Data), idsOf(active[:50]))
+	// Picks are name-ordered and workspace-scoped: the foreign pick is out.
+	if len(page1.Picks) != 2 || page1.Picks[0].ID != active[54].ID || page1.Picks[1].ID != hiddenPick.ID ||
+		page1.Picks[0].Hidden || !page1.Picks[1].Hidden {
+		t.Fatalf("page1 picks = %+v, want the last-page pick and the hidden pick", page1.Picks)
+	}
+
+	page2, err := s.svc.ChoicesPage(ctx, picks, "", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page2.Data) != 5 || page2.HasMore || page2.NextPage != nil {
+		t.Fatalf("page2 = %+v, want the last 5 rows and no next page", page2)
+	}
+	assertIDs(t, choiceIDs(page2.Data), idsOf(active[50:]))
+	assertIDs(t, choiceIDs(page2.Picks), choiceIDs(page1.Picks))
+
+	// Page 0 reads as page 1, and a page past the end is empty, not an error.
+	page0, err := s.svc.ChoicesPage(ctx, nil, "", 0)
+	if err != nil || page0.CurrentPage != 1 || len(page0.Data) != 50 {
+		t.Fatalf("page0 = %+v, err %v, want page 1", page0, err)
+	}
+	pastEnd, err := s.svc.ChoicesPage(ctx, picks, "", 99)
+	if err != nil || len(pastEnd.Data) != 0 || len(pastEnd.Picks) != 2 {
+		t.Fatalf("pastEnd = %+v, err %v, want no rows but the picks", pastEnd, err)
+	}
+
+	// Every whitespace term must hit name or SKU, case-insensitively.
+	found, err := s.svc.ChoicesPage(ctx, picks, "tornillo 003", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertIDs(t, choiceIDs(found.Data), []int64{active[2].ID})
+	if found.Query != "tornillo 003" {
+		t.Fatalf("query echo = %q, want the trimmed search", found.Query)
+	}
+	bySKU, err := s.svc.ChoicesPage(ctx, nil, "torn-004", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertIDs(t, choiceIDs(bySKU.Data), []int64{active[3].ID})
+
+	// A search with no hits still returns the picks, so they stay removable;
+	// inactive and foreign products never appear anywhere.
+	none, err := s.svc.ChoicesPage(ctx, picks, "inexistente", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(none.Data) != 0 || len(none.Picks) != 2 {
+		t.Fatalf("no-hit page = %+v, want empty data and both picks", none)
+	}
+	for _, choice := range append(append([]sharelinks.Choice{}, page1.Data...), page1.Picks...) {
+		if choice.ID == inactive.ID || choice.ID == foreign.ID {
+			t.Fatalf("choice %+v must never be listed", choice)
+		}
+	}
+}

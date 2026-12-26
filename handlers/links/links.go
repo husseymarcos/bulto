@@ -67,7 +67,7 @@ func Index(r *web.Request) *web.Response {
 		return access.Links().With("price_list").With("created_by_member").
 			OrderByDesc("created_at").OrderByDesc("id").SimplePaginate(r.WithContext(ctx), pageNum)
 	})
-	return page(access, nil, loadLinks)
+	return page(r, access, nil, loadLinks)
 }
 
 func Edit(r *web.Request) *web.Response {
@@ -79,7 +79,7 @@ func Edit(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	return page(access, &link, nil)
+	return page(r, access, &link, nil)
 }
 
 // Destroy revokes the link through the sharelinks module: it stays in the
@@ -166,7 +166,26 @@ func invalidFor(err error) error {
 	return err
 }
 
-func page(access admin.Access, link *models.CatalogLink, links inertia.Func) *web.Response {
+// choicesFilter is the picker search the editor drives by partial reload:
+// q narrows the page of choices and products_page walks it. products_page
+// is its own parameter so it never collides with the links list's page.
+type choicesFilter struct {
+	Query string `json:"q"`
+	Page  int    `json:"products_page"`
+}
+
+func (f *choicesFilter) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Query, rule.Max(sharelinks.MaxChoiceQueryLength)),
+		rule.Field(&f.Page, rule.Min(0)),
+	)
+}
+
+func page(r *web.Request, access admin.Access, link *models.CatalogLink, links inertia.Func) *web.Response {
+	var filter choicesFilter
+	if err := r.QueryInto(&filter); err != nil {
+		return web.Fail(err)
+	}
 	workspace := access.Workspace
 	svc := sharelinks.New(workspace.ID)
 	loadLists := inertia.Func(func(ctx context.Context) (any, error) {
@@ -191,13 +210,13 @@ func page(access admin.Access, link *models.CatalogLink, links inertia.Func) *we
 
 	choices := func(ctx context.Context) (any, error) {
 		if link == nil {
-			return svc.ChoicesWithPicks(ctx, nil)
+			return svc.ChoicesPage(ctx, nil, filter.Query, filter.Page)
 		}
 		stored, err := loadPicks(ctx)
 		if err != nil {
 			return nil, err
 		}
-		return svc.ChoicesWithPicks(ctx, stored)
+		return svc.ChoicesPage(ctx, stored, filter.Query, filter.Page)
 	}
 	if link != nil && link.Scope == models.ScopeCurated {
 		props["products"] = inertia.Func(choices)

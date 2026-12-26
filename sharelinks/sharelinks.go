@@ -18,11 +18,13 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"go.laravel.com/db"
 	"go.laravel.com/hash"
 	"go.laravel.com/model"
+	"go.laravel.com/pagination"
 
 	"app/models"
 	"app/tokens"
@@ -172,13 +174,11 @@ func (s Service) Choices(ctx context.Context, link *models.CatalogLink) ([]Choic
 // ChoicesWithPicks lists the products a link can pick, by name: the active
 // ones and any hidden products already in picks. Passing nil or an empty
 // slice returns only active products.
+//
+// It loads every matching product, so it is only for small callers (tests);
+// the links editor pages through ChoicesPage instead of shipping the whole
+// catalog on every open.
 func (s Service) ChoicesWithPicks(ctx context.Context, picks []int64) ([]Choice, error) {
-	type row struct {
-		ID     int64  `db:"id"`
-		Name   string `db:"name"`
-		SKU    string `db:"sku"`
-		Active bool   `db:"active"`
-	}
 	if picks == nil {
 		picks = []int64{}
 	}
@@ -188,15 +188,112 @@ func (s Service) ChoicesWithPicks(ctx context.Context, picks []int64) ([]Choice,
 			return q.WhereEq("active", true).
 				OrWhereGroup(func(q *db.Query) *db.Query { return q.WhereIn("id", picks) })
 		}).
-		OrderBy("name").OrderBy("id").Get[row](ctx)
+		OrderBy("name").OrderBy("id").Get[choiceRow](ctx)
 	if err != nil {
 		return nil, err
 	}
+	return choicesOf(rows), nil
+}
+
+type choiceRow struct {
+	ID     int64  `db:"id"`
+	Name   string `db:"name"`
+	SKU    string `db:"sku"`
+	Active bool   `db:"active"`
+}
+
+func choicesOf(rows []choiceRow) []Choice {
 	choices := make([]Choice, 0, len(rows))
 	for _, product := range rows {
 		choices = append(choices, Choice{ID: product.ID, Name: product.Name, SKU: product.SKU, Hidden: !product.Active})
 	}
-	return choices, nil
+	return choices
+}
+
+// ChoicePageSize is how many products one picker page carries.
+const ChoicePageSize = 50
+
+// MaxChoiceQueryLength caps a picker search, as catalogsearch caps member
+// searches.
+const MaxChoiceQueryLength = 100
+
+// ChoicePage is one page of picker choices plus the link's current picks
+// in full, so a pick stays visible and removable whatever the search or
+// page. Data holds only active products matching the query, ordered by
+// (name, id) as ChoicesWithPicks ordered them; Picks holds every picked
+// product of this workspace (hidden ones flagged), likewise ordered.
+type ChoicePage struct {
+	Data        []Choice `json:"data"`
+	Picks       []Choice `json:"picks"`
+	Query       string   `json:"query"`
+	CurrentPage int      `json:"current_page"`
+	PerPage     int      `json:"per_page"`
+	HasMore     bool     `json:"has_more"`
+	NextPage    *int     `json:"next_page"`
+}
+
+// ChoicesPage returns one page of ChoicesPageSize active products matching
+// query, plus every product in picks. Page is 1-based; values below 1 read
+// as page 1.
+//
+// Search semantics are deliberately simpler than catalogsearch and the
+// picker's old client-side filter: the query is split on whitespace and
+// every term must occur, as a case-insensitive substring (SQL LIKE
+// "%term%"), in the product's name or SKU. There is no accent folding and
+// no plural stemming, and a "%" or "_" typed by the member keeps its LIKE
+// wildcard meaning. Picker search is best-effort filtering; the picks are
+// always returned in full alongside it. One extra row is fetched to tell
+// whether a next page exists, avoiding a COUNT over the catalog (the
+// SimplePaginate trade-off).
+func (s Service) ChoicesPage(ctx context.Context, picks []int64, query string, page int) (ChoicePage, error) {
+	query = strings.TrimSpace(query)
+	if page < 1 {
+		page = 1
+	}
+	pageReq := pagination.Page{Number: page, Size: ChoicePageSize}
+
+	queryDB := db.Table("products").Select("id", "name", "sku", "active").
+		WhereEq("workspace_id", s.workspaceID).WhereEq("active", true)
+	for _, term := range strings.Fields(query) {
+		pattern := "%" + term + "%"
+		queryDB = queryDB.WhereGroup(func(q *db.Query) *db.Query {
+			return q.WhereLike("name", pattern, false).OrWhereLike("sku", pattern, false)
+		})
+	}
+	rows, err := queryDB.OrderBy("name").OrderBy("id").
+		Offset(pageReq.Offset()).Limit(ChoicePageSize + 1).Get[choiceRow](ctx)
+	if err != nil {
+		return ChoicePage{}, err
+	}
+	hasMore := len(rows) > ChoicePageSize
+	if hasMore {
+		rows = rows[:ChoicePageSize]
+	}
+
+	pageOut := ChoicePage{
+		Data:        choicesOf(rows),
+		Picks:       []Choice{},
+		Query:       query,
+		CurrentPage: page,
+		PerPage:     ChoicePageSize,
+		HasMore:     hasMore,
+	}
+	if hasMore {
+		next := page + 1
+		pageOut.NextPage = &next
+	}
+
+	if len(picks) == 0 {
+		return pageOut, nil
+	}
+	pickRows, err := db.Table("products").Select("id", "name", "sku", "active").
+		WhereEq("workspace_id", s.workspaceID).WhereIn("id", picks).
+		OrderBy("name").OrderBy("id").Get[choiceRow](ctx)
+	if err != nil {
+		return ChoicePage{}, err
+	}
+	pageOut.Picks = choicesOf(pickRows)
+	return pageOut, nil
 }
 
 // EnsureDefault returns the first link buyers can open, and opens the

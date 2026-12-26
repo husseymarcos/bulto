@@ -34,23 +34,39 @@ const (
 
 // CachedPage is the pre-encoded catalog payload for one visit. When
 // Locked is true, ProductsJSON, CategoriesJSON, and CoverImage are
-// always empty.
+// always empty. ProductsJSON is the buyer page's payload: it leaves
+// every product's description out, because buyers fetch descriptions on
+// demand (a sheet open, the first search) instead of paying for all of
+// them on the first load. [CachedPage.ProductsWithDescriptions] is the
+// same payload with descriptions, for the member price book, whose
+// search still reads them from the initial load.
 type CachedPage struct {
 	Locked       bool
 	ProductsJSON jsontext.Value
 	// ProductsDeflated is ProductsJSON compressed, see [CachedPage.Products].
 	ProductsDeflated []byte
 	products         compress.Chunk
+	fullProducts     compress.Chunk
 	CategoriesJSON   jsontext.Value
 	CoverImage       string
 }
 
-// Products is the products prop, ready to go into a page.
+// Products is the products prop for the buyer page, ready to go into a
+// page: no descriptions.
 func (p CachedPage) Products() compress.Chunk {
 	if len(p.products.Deflated) > 0 {
 		return p.products
 	}
 	return compress.Chunk{Raw: p.ProductsJSON, Deflated: p.ProductsDeflated}
+}
+
+// ProductsWithDescriptions is the products prop with descriptions,
+// ready to go into a page.
+func (p CachedPage) ProductsWithDescriptions() compress.Chunk {
+	if len(p.fullProducts.Deflated) > 0 {
+		return p.fullProducts
+	}
+	return p.Products()
 }
 
 // pageCacheKey has linkID 0 for full-catalog links and price book pages,
@@ -69,12 +85,15 @@ type cachedPayload struct {
 	productsJSON     jsontext.Value
 	productsDeflated []byte
 	products         compress.Chunk
+	fullProductsJSON jsontext.Value
+	fullProducts     compress.Chunk
 	categoriesJSON   jsontext.Value
 	coverImage       string
 }
 
 func (p cachedPayload) sizeBytes() int {
-	return len(p.productsJSON) + len(p.productsDeflated) + len(p.categoriesJSON) + len(p.coverImage)
+	return len(p.productsJSON) + len(p.productsDeflated) + len(p.fullProductsJSON) +
+		len(p.fullProducts.Deflated) + len(p.categoriesJSON) + len(p.coverImage)
 }
 
 type cacheEntry struct {
@@ -294,6 +313,7 @@ func (p cachedPayload) toCachedPage() CachedPage {
 		ProductsJSON:     p.productsJSON,
 		ProductsDeflated: p.productsDeflated,
 		products:         p.products,
+		fullProducts:     p.fullProducts,
 		CategoriesJSON:   p.categoriesJSON,
 		CoverImage:       p.coverImage,
 	}
@@ -320,7 +340,18 @@ func loadEncodedPage(ctx context.Context, v Visit) (cachedPayload, error) {
 	if err != nil {
 		return cachedPayload{}, err
 	}
-	productsJSON, err := json.Marshal(page.Products, json.Deterministic(true), jsontext.EscapeForHTML(true))
+	fullJSON, err := json.Marshal(page.Products, json.Deterministic(true), jsontext.EscapeForHTML(true))
+	if err != nil {
+		return cachedPayload{}, err
+	}
+	// The buyer payload drops descriptions entirely; the full payload
+	// keeps them for the member price book. Both come from the one load.
+	stripped := make([]offers.Product, len(page.Products))
+	copy(stripped, page.Products)
+	for i := range stripped {
+		stripped[i].Description = nil
+	}
+	productsJSON, err := json.Marshal(stripped, json.Deterministic(true), jsontext.EscapeForHTML(true))
 	if err != nil {
 		return cachedPayload{}, err
 	}
@@ -332,10 +363,16 @@ func loadEncodedPage(ctx context.Context, v Visit) (cachedPayload, error) {
 	if err != nil {
 		return cachedPayload{}, err
 	}
+	fullProducts, err := compress.NewChunk(fullJSON)
+	if err != nil {
+		return cachedPayload{}, err
+	}
 	return cachedPayload{
 		productsJSON:     jsontext.Value(productsJSON),
 		productsDeflated: products.Deflated,
 		products:         products,
+		fullProductsJSON: jsontext.Value(fullJSON),
+		fullProducts:     fullProducts,
 		categoriesJSON:   jsontext.Value(categoriesJSON),
 		coverImage:       page.CoverImage,
 	}, nil

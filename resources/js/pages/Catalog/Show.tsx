@@ -44,7 +44,8 @@ type Product = {
     category_id: number | null;
     sku: string;
     name: string;
-    description: string | null;
+    /** Left out of the first payload; fetched on sheet open or first search. Present on /demo. */
+    description?: string | null;
     stock_status: string;
     thumb_url: string | null;
     tiers: Tier[];
@@ -287,6 +288,14 @@ export default function Show({
     const registerCard = useBuyerIntent({ token: demo ? null : link.token, locked, query, productPacks });
     const [selected, setSelected] = useState<Product | null>(null);
     const [productOpen, setProductOpen] = useState(false);
+    // Descriptions arrive after the first payload: one per sheet open, all
+    // of them on the first search. Until then search reads names, SKUs, and
+    // categories only, and recomputes once they land.
+    const [descriptions, setDescriptions] = useState<ReadonlyMap<number, string | null>>(new Map());
+    const [descriptionFailed, setDescriptionFailed] = useState<ReadonlySet<number>>(new Set());
+    const loadedDescriptions = useRef(new Set<number>());
+    const descriptionFetches = useRef(new Set<number>());
+    const bulkDescriptions = useRef<'idle' | 'loading' | 'loaded' | 'failed'>('idle');
     const [cartOpen, setCartOpen] = useState(false);
     const [categoriesOpen, setCategoriesOpen] = useState(false);
     const [receipt, setReceipt] = useState<Receipt | null>(null);
@@ -368,13 +377,19 @@ export default function Show({
         if (!searching || !searchReady) return all;
         const cache = searchCacheRef.current;
         return search(all, words, (product) => {
+            // Descriptions fetched after the first payload supersede the
+            // (absent) inline one: rebuild that product's text once they land.
+            const fetched = descriptions.get(product.id);
             const text = cache.texts.get(product.id);
-            if (text) return text;
-            const built = searchText(product, cache.names.get(product.category_id ?? 0) ?? '');
+            if (text && fetched === undefined) return text;
+            const built = searchText(
+                fetched === undefined ? product : { ...product, description: fetched },
+                cache.names.get(product.category_id ?? 0) ?? '',
+            );
             cache.texts.set(product.id, built);
             return built;
         });
-    }, [all, words, searching, searchReady, searchVersion]);
+    }, [all, words, searching, searchReady, searchVersion, descriptions]);
     const visible = useMemo(
         () => (categoryID === 0 ? found : found.filter((product) => product.category_id === categoryID)),
         [found, categoryID],
@@ -384,11 +399,61 @@ export default function Show({
         setCategoryID(id);
         window.scrollTo(0, 0);
     };
+    const loadDescription = useCallback(
+        (productId: number) => {
+            if (demo || locked || descriptionFetches.current.has(productId)) return;
+            descriptionFetches.current.add(productId);
+            setDescriptionFailed((prev) => {
+                if (!prev.has(productId)) return prev;
+                const failed = new Set(prev);
+                failed.delete(productId);
+                return failed;
+            });
+            fetch(`/c/${link.token}/descriptions/${productId}`, { headers: { Accept: 'application/json' } })
+                .then((res) => {
+                    if (!res.ok) throw new Error(`description ${res.status}`);
+                    return res.json() as Promise<{ description: string | null }>;
+                })
+                .then(({ description }) => {
+                    loadedDescriptions.current.add(productId);
+                    setDescriptions((prev) => new Map(prev).set(productId, description));
+                })
+                .catch(() => setDescriptionFailed((prev) => new Set(prev).add(productId)))
+                .finally(() => descriptionFetches.current.delete(productId));
+        },
+        [demo, locked, link.token],
+    );
+
+    const loadAllDescriptions = useCallback(() => {
+        if (demo || locked || bulkDescriptions.current === 'loading' || bulkDescriptions.current === 'loaded') return;
+        bulkDescriptions.current = 'loading';
+        fetch(`/c/${link.token}/descriptions`, { headers: { Accept: 'application/json' } })
+            .then((res) => {
+                if (!res.ok) throw new Error(`descriptions ${res.status}`);
+                return res.json() as Promise<[number, string][]>;
+            })
+            .then((pairs) => {
+                bulkDescriptions.current = 'loaded';
+                setDescriptions((prev) => {
+                    const next = new Map(prev);
+                    for (const [id, text] of pairs) {
+                        next.set(id, text);
+                        loadedDescriptions.current.add(id);
+                    }
+                    return next;
+                });
+            })
+            .catch(() => {
+                bulkDescriptions.current = 'failed';
+            });
+    }, [demo, locked, link.token]);
+
     const changeQuery = (next: string) => {
         // A search looks at the whole catalog; the buyer can narrow it afterwards.
         if (query.trim() === '' && next.trim() !== '') setCategoryID(0);
         setQuery(next);
         window.scrollTo(0, 0);
+        if (next.trim() !== '') loadAllDescriptions();
     };
 
     const { listRef, padding: gridPadding, items: windowedProducts } = useVisibleRows(visible, !locked);
@@ -410,13 +475,20 @@ export default function Show({
 
     const total = show_prices ? formatMoney(cartCentsTotal, currency, false) : 'A cotizar';
 
-    const openProduct = useCallback((product: Product) => {
-        setSelected(product);
-        setProductOpen(true);
-    }, []);
+    const openProduct = useCallback(
+        (product: Product) => {
+            setSelected(product);
+            setProductOpen(true);
+            if (!loadedDescriptions.current.has(product.id)) loadDescription(product.id);
+        },
+        [loadDescription],
+    );
     const closeProduct = useCallback(() => setProductOpen(false), []);
     const closeCart = useCallback(() => setCartOpen(false), []);
     const closeCategories = useCallback(() => setCategoriesOpen(false), []);
+
+    const selectedDescription = selected ? (descriptions.get(selected.id) ?? selected.description ?? null) : null;
+    const selectedDescriptionFailed = selected ? descriptionFailed.has(selected.id) : false;
 
     return (
         <div className="min-h-dvh bg-neutral-950 pb-28 text-neutral-100" lang="es-AR">
@@ -600,9 +672,20 @@ export default function Show({
                                     <h2 className="mt-0.5 text-lg leading-6 font-semibold text-white">
                                         {selected.name}
                                     </h2>
-                                    {selected.description && (
-                                        <p className="mt-1 text-sm text-neutral-400">{selected.description}</p>
-                                    )}
+                                    {selectedDescription ? (
+                                        <p className="mt-1 text-sm text-neutral-400">{selectedDescription}</p>
+                                    ) : selectedDescriptionFailed ? (
+                                        <p className="mt-1 text-sm text-neutral-400">
+                                            No pudimos cargar la descripción.{' '}
+                                            <button
+                                                type="button"
+                                                onClick={() => loadDescription(selected.id)}
+                                                className={`cursor-pointer font-medium text-neutral-200 underline underline-offset-4 ${focus}`}
+                                            >
+                                                Reintentar
+                                            </button>
+                                        </p>
+                                    ) : null}
                                     <div className="mt-2">
                                         <StockTag status={selected.stock_status} />
                                     </div>

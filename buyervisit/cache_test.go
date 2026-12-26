@@ -18,6 +18,7 @@ import (
 	"app/database/factories"
 	"app/intent"
 	"app/models"
+	"app/offers"
 	"app/tests"
 )
 
@@ -38,6 +39,8 @@ func TestPageCacheHitsAndVersionInvalidation(t *testing.T) {
 		p.SKU = "SKU-HTML"
 		p.Name = `Lámpara <script>&"100W"</script>`
 		p.CategoryID = &cat.ID
+		desc := "Descripción que no viaja en la primera carga"
+		p.Description = &desc
 	})
 	tier := client.Create(factories.PackagingTier.Recycle(ws).
 		For("product", prod).State(factories.Units("Caja x12", 12, 1)))
@@ -78,8 +81,25 @@ func TestPageCacheHitsAndVersionInvalidation(t *testing.T) {
 	if cache.Len() != 1 {
 		t.Fatalf("cache.Len() = %d, want 1", cache.Len())
 	}
-	if !bytes.Equal(got1.ProductsJSON, wantProducts) {
-		t.Fatalf("products JSON mismatch:\ngot:  %s\nwant: %s", got1.ProductsJSON, wantProducts)
+	// The buyer payload leaves descriptions out; the full payload (price
+	// book) keeps them and matches the direct encoding.
+	if bytes.Contains(got1.ProductsJSON, []byte("Descripción que no viaja")) {
+		t.Fatalf("buyer products JSON carries a description: %s", got1.ProductsJSON)
+	}
+	stripped := make([]offers.Product, len(rawPage.Products))
+	copy(stripped, rawPage.Products)
+	for i := range stripped {
+		stripped[i].Description = nil
+	}
+	wantStripped, err := json.Marshal(stripped, json.Deterministic(true), jsontext.EscapeForHTML(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got1.ProductsJSON, wantStripped) {
+		t.Fatalf("buyer products JSON mismatch:\ngot:  %s\nwant: %s", got1.ProductsJSON, wantStripped)
+	}
+	if full := got1.ProductsWithDescriptions(); !bytes.Equal(full.Raw, wantProducts) {
+		t.Fatalf("full products JSON mismatch:\ngot:  %s\nwant: %s", full.Raw, wantProducts)
 	}
 	if !bytes.Equal(got1.CategoriesJSON, wantCategories) {
 		t.Fatalf("categories JSON mismatch:\ngot:  %s\nwant: %s", got1.CategoriesJSON, wantCategories)
@@ -94,7 +114,7 @@ func TestPageCacheHitsAndVersionInvalidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(got2.ProductsJSON, wantProducts) {
+	if !bytes.Equal(got2.ProductsJSON, wantStripped) {
 		t.Fatalf("expected cache hit with original bytes, got %s", got2.ProductsJSON)
 	}
 

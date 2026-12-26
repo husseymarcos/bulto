@@ -1,7 +1,10 @@
 package feature_test
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"math/rand"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +14,7 @@ import (
 	"go.laravel.com/model"
 
 	"app/database/factories"
+	"app/internal/compress"
 	"app/models"
 	"app/tests"
 )
@@ -157,5 +161,172 @@ func BenchmarkPublicCatalogShow(b *testing.B) {
 				guest.Get("/c/" + token).AssertOK()
 			}
 		})
+	}
+}
+
+// BenchmarkPublicCatalogPayload pins the buyer page's wire size at catalog
+// scale: it logs the identity and gzip body lengths of one /c/{token} load
+// and how many of those bytes the product descriptions account for, then
+// runs the usual request loop. Run it alone, e.g.
+//
+//	go test -trimpath -run '^$' -bench BenchmarkPublicCatalogPayload -benchtime=1x -v ./tests/feature/
+func BenchmarkPublicCatalogPayload(b *testing.B) {
+	const count = 20000
+	client := tests.New(b)
+	token := seedCatalogProducts(b, client, count)
+	url := "/c/" + token
+
+	identity := client.NewBrowser().WithHeader("Accept-Encoding", "identity")
+	plainBody := identity.Get(url).AssertOK().Body
+	gzipped := client.NewBrowser().WithHeader("Accept-Encoding", "gzip")
+	gzipBody := gzipped.Get(url).AssertOK().Body
+
+	_, rest, _ := strings.Cut(plainBody, `type="application/json">`)
+	encoded, _, _ := strings.Cut(rest, "</script>")
+	var page struct {
+		Props struct {
+			Products json.RawMessage `json:"products"`
+		} `json:"props"`
+	}
+	if err := json.Unmarshal([]byte(encoded), &page); err != nil {
+		b.Fatalf("page JSON: %v in %.200s", err, encoded)
+	}
+	var products []struct {
+		ID          int64   `json:"id"`
+		Description *string `json:"description"`
+	}
+	if err := json.Unmarshal(page.Props.Products, &products); err != nil {
+		b.Fatal(err)
+	}
+	var asMaps []map[string]json.RawMessage
+	if err := json.Unmarshal(page.Props.Products, &asMaps); err != nil {
+		b.Fatal(err)
+	}
+
+	withDesc := 0
+	for _, p := range products {
+		if p.Description != nil {
+			withDesc++
+		}
+	}
+
+	// Bulk-format candidates and description totals come from the stored
+	// rows, so they stay comparable before and after the buyer payload
+	// stops carrying descriptions.
+	stored, err := model.Query[models.Product]().OrderBy("sort_order").OrderBy("id").Get(client.Context())
+	if err != nil {
+		b.Fatal(err)
+	}
+	descFieldBytes, descTextBytes := 0, 0
+	aligned := make([]*string, len(stored))
+	pairs := make([]any, 0, len(stored))
+	byID := make(map[string]*string, len(stored))
+	for i, p := range stored {
+		aligned[i] = p.Description
+		if p.Description == nil {
+			continue
+		}
+		escaped, _ := json.Marshal(*p.Description)
+		descTextBytes += len(*p.Description)
+		descFieldBytes += len(`"description":`) + len(escaped) + 1 // key, value, comma
+		pairs = append(pairs, []any{p.ID, *p.Description})
+		byID[fmt.Sprint(p.ID)] = p.Description
+	}
+
+	strip := func(maps []map[string]json.RawMessage) []byte {
+		for _, m := range maps {
+			delete(m, "description")
+		}
+		raw, err := json.Marshal(maps)
+		if err != nil {
+			b.Fatal(err)
+		}
+		return raw
+	}
+	gzipLen := func(raw []byte) int {
+		out, err := compress.Gzip(raw)
+		if err != nil {
+			b.Fatal(err)
+		}
+		return len(out)
+	}
+	measure := func(label string, maps []map[string]json.RawMessage) {
+		full, _ := json.Marshal(maps)
+		stripped := strip(maps)
+		b.Logf("%s products_raw=%d stripped_raw=%d raw_saved=%d (%.1f%%) gzip_full=%d gzip_stripped=%d gzip_saved=%d (%.1f%%)",
+			label, len(full), len(stripped), len(full)-len(stripped),
+			float64(len(full)-len(stripped))/float64(len(full))*100,
+			gzipLen(full), gzipLen(stripped), gzipLen(full)-gzipLen(stripped),
+			float64(gzipLen(full)-gzipLen(stripped))/float64(gzipLen(full))*100)
+	}
+	measure("seed:", asMaps)
+
+	// The seed descriptions differ only in their number, so they gzip far
+	// better than a real catalog's. Re-measure with same-length descriptions
+	// of unrelated words for a realistic compressed share.
+	words := []string{"tornillo", "acero", "inoxidable", "caja", "plastico", "reforzado", "mediano", "industrial", "garantia", "extendida", "liquido", "concentrado", "neutro", "suave", "extra", "fuerte", "importado", "nacional", "premium", "clasico"}
+	rng := rand.New(rand.NewSource(1))
+	diverse := make([]map[string]json.RawMessage, len(asMaps))
+	for i, m := range asMaps {
+		cp := make(map[string]json.RawMessage, len(m))
+		for k, v := range m {
+			cp[k] = v
+		}
+		var sb strings.Builder
+		for sb.Len() < 55 {
+			if sb.Len() > 0 {
+				sb.WriteByte(' ')
+			}
+			sb.WriteString(words[rng.Intn(len(words))])
+		}
+		raw, _ := json.Marshal(sb.String())
+		cp["description"] = raw
+		diverse[i] = cp
+	}
+	measure("diverse-sim:", diverse)
+
+	for _, candidate := range []struct {
+		label string
+		value any
+	}{
+		{"aligned-array", aligned},
+		{"id-desc-pairs", pairs},
+		{"id-keyed-object", byID},
+	} {
+		raw, err := json.Marshal(candidate.value)
+		if err != nil {
+			b.Fatal(err)
+		}
+		b.Logf("bulk %s raw=%d gzip=%d", candidate.label, len(raw), gzipLen(raw))
+	}
+
+	// A compact search-only copy inside the initial payload (bare aligned
+	// array) against dropping the field entirely.
+	b.Logf("payload products=%d with_description=%d identity_body=%d gzip_body=%d products_raw=%d desc_text_bytes=%d desc_field_bytes=%d",
+		len(products), withDesc, len(plainBody), len(gzipBody), len(page.Props.Products), descTextBytes, descFieldBytes)
+	if !bytes.Contains(page.Props.Products, []byte(`"description":`)) {
+		b.Log("payload carries no description field")
+	}
+
+	// On-demand description endpoints: server time and wire size for the
+	// sheet-open (one product) and first-search (all products) fetches.
+	firstID := int64(0)
+	if len(stored) > 0 {
+		firstID = stored[0].ID
+	}
+	for _, target := range []string{
+		fmt.Sprintf("/c/%s/descriptions/%d", token, firstID),
+		"/c/" + token + "/descriptions",
+	} {
+		start := time.Now()
+		resp := gzipped.Get(target).AssertOK()
+		b.Logf("endpoint %s body=%d gzip=%v elapsed=%s",
+			target, len(resp.Body), resp.Header.Get("Content-Encoding") == "gzip", time.Since(start))
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		gzipped.Get(url).AssertOK()
 	}
 }

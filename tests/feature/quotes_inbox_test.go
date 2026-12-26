@@ -78,6 +78,10 @@ func TestQuotesIndexAdminPagesMergeStatusesInOrder(t *testing.T) {
 	page1 := s.client.ActingAs(s.admin.User).Get(url).AssertOK().AssertInertia("Admin/Quotes").
 		AssertProp("counts.all", 35).
 		AssertProp("quotes.data.0.id", ids[34]).
+		AssertProp("quotes.data.0.catalog_link.title", link.Title).
+		AssertProp("quotes.data.0.rep_member.user.name", s.rep.User.Name).
+		AssertPropMissing("quotes.data.0.catalog_link.token").
+		AssertPropMissing("quotes.data.0.rep_member.user.email").
 		AssertProp("quotes.data.0.status", cycle[34%len(cycle)]).
 		AssertProp("quotes.data.29.id", ids[5])
 	if got := fmt.Sprint(page1.Prop[int]("quotes.data.1.id")); got != fmt.Sprint(ids[33]) {
@@ -167,7 +171,7 @@ func TestQuotesIndexDeduplicatesNewQuotesQuery(t *testing.T) {
 	}
 
 	// 1. Admin full visit: counts.new = 3, new_quotes = 3.
-	// Expect 3 quote_requests SELECTs: Counts (GROUP BY) + mergedPage UNION + mergedPage hydrate.
+	// Expect 2 quote_requests SELECTs: Counts (GROUP BY) + page with joined details.
 	// No extra Unanswered COUNT(*) query from bootstrap.share.
 	adminAuthed := client.ActingAs(adminMember.User).WithoutRedirects()
 	startCapture()
@@ -178,8 +182,8 @@ func TestQuotesIndexDeduplicatesNewQuotesQuery(t *testing.T) {
 	adminResp.
 		AssertProp("counts.new", 3).
 		AssertProp("new_quotes", 3)
-	if got := countTableSelects(adminQueries, "quote_requests"); got != 3 {
-		t.Errorf("admin full GET /quotes queried quote_requests %d times, want 3 (Counts + mergedPage union + hydrate, no duplicate Unanswered)\nqueries:\n%s",
+	if got := countTableSelects(adminQueries, "quote_requests"); got != 2 {
+		t.Errorf("admin full GET /quotes queried quote_requests %d times, want 2 (Counts + page with joined details, no duplicate Unanswered)\nqueries:\n%s",
 			got, strings.Join(adminQueries, "\n"))
 	}
 
@@ -202,8 +206,8 @@ func TestQuotesIndexDeduplicatesNewQuotesQuery(t *testing.T) {
 	if got := string(adminPartial.Props["new_quotes"]); got != "3" {
 		t.Errorf("admin partial new_quotes = %s, want 3", got)
 	}
-	if got := countTableSelects(adminPartialQueries, "quote_requests"); got != 3 {
-		t.Errorf("admin partial reload (new_quotes) queried quote_requests %d times, want 3 (no duplicate Unanswered)\nqueries:\n%s",
+	if got := countTableSelects(adminPartialQueries, "quote_requests"); got != 2 {
+		t.Errorf("admin partial reload (new_quotes) queried quote_requests %d times, want 2 (no duplicate Unanswered)\nqueries:\n%s",
 			got, strings.Join(adminPartialQueries, "\n"))
 	}
 

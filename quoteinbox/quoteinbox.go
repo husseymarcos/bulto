@@ -7,7 +7,6 @@ package quoteinbox
 import (
 	"cmp"
 	"context"
-	"time"
 
 	"go.laravel.com/db"
 	"go.laravel.com/model"
@@ -138,25 +137,73 @@ func (i Inbox) LatestUnansweredForLinks(ctx context.Context, limit int, links []
 	return quotes, nil
 }
 
+// PageQuote includes just the link and seller details shown in the inbox.
+type PageQuote struct {
+	Quote
+	CatalogLink *linkSummary `json:"catalog_link,omitzero"`
+	RepMember   *repSummary  `json:"rep_member,omitzero"`
+}
+
+type linkSummary struct {
+	ID    int64  `json:"id"`
+	Title string `json:"title"`
+}
+
+type repSummary struct {
+	ID   int64        `json:"id"`
+	User *userSummary `json:"user,omitzero"`
+}
+
+type userSummary struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
 // Page returns one page of quotes, newest first, with their link and rep. An
 // empty status lists them all.
-func (i Inbox) Page(ctx context.Context, status models.QuoteStatus, page pagination.Page) (*pagination.SimplePaginator[Quote], error) {
-	var rows *pagination.SimplePaginator[models.QuoteRequest]
-	var err error
+func (i Inbox) Page(ctx context.Context, status models.QuoteStatus, page pagination.Page) (*pagination.SimplePaginator[PageQuote], error) {
+	query := db.Table("quote_requests").WhereEq("quote_requests.workspace_id", i.member.WorkspaceID)
 	if status == "" && i.member.IsAdmin() {
-		rows, err = i.mergedPage(ctx, page)
+		query = query.JoinSub(i.pageKeys(page), "page_keys", "quote_requests.id", "=", "page_keys.id")
 	} else {
-		query := i.visible()
-		if status != "" {
-			query = query.WhereEq("status", status)
+		if !i.member.IsAdmin() {
+			query = query.WhereEq("quote_requests.rep_member_id", i.member.ID)
 		}
-		rows, err = query.With("catalog_link", "rep_member.user").
-			OrderByDesc("created_at").OrderByDesc("id").SimplePaginate(ctx, page)
+		if status != "" {
+			query = query.WhereEq("quote_requests.status", status)
+		}
+		query = query.Limit(max(page.Size, 1) + 1).Offset(page.Offset())
 	}
+	raw, err := query.
+		LeftJoinOn("catalog_links", func(q *db.Query) *db.Query {
+			return q.WhereColumn("catalog_links.id", "=", "quote_requests.catalog_link_id").
+				WhereColumn("catalog_links.workspace_id", "=", "quote_requests.workspace_id")
+		}).
+		LeftJoinOn("workspace_members", func(q *db.Query) *db.Query {
+			return q.WhereColumn("workspace_members.id", "=", "quote_requests.rep_member_id").
+				WhereColumn("workspace_members.workspace_id", "=", "quote_requests.workspace_id")
+		}).
+		LeftJoin("users", "users.id", "=", "workspace_members.user_id").
+		Select("quote_requests.*", "catalog_links.title as link_title", "catalog_links.client_label as link_client_label",
+			"workspace_members.user_id as rep_user_id", "users.name as rep_user_name").
+		OrderByDesc("quote_requests.created_at").OrderByDesc("quote_requests.id").
+		Get[pageRow](ctx)
 	if err != nil {
 		return nil, err
 	}
-	return rows.Map(read), nil
+	return pagination.NewSimple(raw, page).Map(func(row pageRow) PageQuote {
+		item := PageQuote{Quote: readWithLabel(row.QuoteRequest, row.LinkClientLabel)}
+		if row.LinkTitle != nil {
+			item.CatalogLink = &linkSummary{ID: row.CatalogLinkID, Title: *row.LinkTitle}
+		}
+		if row.RepUserID != nil {
+			item.RepMember = &repSummary{ID: row.RepMemberID}
+			if row.RepUserName != nil {
+				item.RepMember.User = &userSummary{ID: *row.RepUserID, Name: *row.RepUserName}
+			}
+		}
+		return item
+	}), nil
 }
 
 func (i Inbox) visible() *model.Builder[models.QuoteRequest] {
@@ -168,6 +215,10 @@ func read(quote models.QuoteRequest) Quote {
 	if quote.CatalogLink != nil {
 		clientLabel = quote.CatalogLink.ClientLabel
 	}
+	return readWithLabel(quote, clientLabel)
+}
+
+func readWithLabel(quote models.QuoteRequest, clientLabel *string) Quote {
 	display, link := phone.DisplayAndURL(quote.BuyerPhone)
 	return Quote{
 		QuoteRequest:      quote,
@@ -178,21 +229,18 @@ func read(quote models.QuoteRequest) Quote {
 	}
 }
 
-// mergedPage loads one unfiltered inbox page for an admin. Ordering the
-// whole workspace by created_at in SQL cannot use the
-// (workspace_id, status, created_at) index — status is not pinned — so
-// the database sorts every quote row before applying the page limit.
-// Instead one UNION ALL statement walks each status through that index
-// newest-first, stopping each walk after offset+page+1 rows, and the
-// outer order and limit apply the page. Sharing one statement gives the
-// walks one snapshot on SQLite and PostgreSQL alike, so a quote that
-// changes status while the page loads can neither appear twice nor
-// vanish, exactly as with the single query this replaces. The page's
-// ids then eager-load with their relations and restore the statement's
-// order. Filtered and rep listings keep the single-query path: the
-// status filter pins the same index, and a rep's scope pins
-// (workspace_id, rep_member_id, created_at) instead.
-func (i Inbox) mergedPage(ctx context.Context, page pagination.Page) (*pagination.SimplePaginator[models.QuoteRequest], error) {
+type pageRow struct {
+	models.QuoteRequest
+	LinkTitle       *string `db:"link_title"`
+	LinkClientLabel *string `db:"link_client_label"`
+	RepUserID       *int64  `db:"rep_user_id"`
+	RepUserName     *string `db:"rep_user_name"`
+}
+
+// pageKeys bounds the unfiltered admin page before joining the quote details.
+// Each status walks the (workspace_id, status, created_at) index newest first.
+// UNION ALL keeps all walks in one snapshot if a quote changes status.
+func (i Inbox) pageKeys(page pagination.Page) *db.Query {
 	size := max(page.Size, 1)
 	bound := page.Offset() + size + 1
 	var walks *db.Query
@@ -211,36 +259,7 @@ func (i Inbox) mergedPage(ctx context.Context, page pagination.Page) (*paginatio
 			walks = walks.UnionAll(branch)
 		}
 	}
-	type pageRow struct {
-		ID        int64     `db:"id"`
-		CreatedAt time.Time `db:"created_at"`
-	}
-	keys, err := walks.OrderByDesc("created_at").OrderByDesc("id").
-		Limit(size + 1).Offset(page.Offset()).Get[pageRow](ctx)
-	if err != nil {
-		return nil, err
-	}
-	if len(keys) == 0 {
-		return pagination.NewSimple([]models.QuoteRequest{}, page), nil
-	}
-	ids := make([]int64, len(keys))
-	for i, key := range keys {
-		ids[i] = key.ID
-	}
-	rows, err := i.visible().WhereIn("id", ids).
-		With("catalog_link", "rep_member.user").Get(ctx)
-	if err != nil {
-		return nil, err
-	}
-	byID := make(map[int64]models.QuoteRequest, len(rows))
-	for _, row := range rows {
-		byID[row.ID] = row
-	}
-	ordered := make([]models.QuoteRequest, 0, len(ids))
-	for _, id := range ids {
-		if row, ok := byID[id]; ok {
-			ordered = append(ordered, row)
-		}
-	}
-	return pagination.NewSimple(ordered, page), nil
+	return walks.
+		OrderByDesc("created_at").OrderByDesc("id").
+		Limit(size + 1).Offset(page.Offset())
 }

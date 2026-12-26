@@ -105,6 +105,52 @@ func (o Offer) Products(ctx context.Context) ([]Product, error) {
 	if err != nil {
 		return nil, err
 	}
+	return o.buildProducts(ctx, rows, tiers, prices)
+}
+
+// ProductsForIDs is [Offer.Products] for the given products of a full-scope
+// offer, in the given order: the same rows, shown tiers, and prices, loaded
+// for just those products. The price book pages through a catalog with it,
+// so a page pays for one page of products instead of the whole catalog.
+// Ids that are not offered (inactive, another workspace's) are skipped.
+func (o Offer) ProductsForIDs(ctx context.Context, ids []int64) ([]Product, error) {
+	if len(ids) == 0 {
+		return []Product{}, nil
+	}
+	rows, err := o.productRowsForIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return []Product{}, nil
+	}
+	if _, err := pricing.ParseCurrency(string(o.priceList.Currency)); err != nil {
+		return nil, err
+	}
+	tiers, prices, err := o.pickedTierRows(ctx, rows)
+	if err != nil {
+		return nil, err
+	}
+	built, err := o.buildProducts(ctx, rows, tiers, prices)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[int64]Product, len(built))
+	for _, product := range built {
+		byID[product.ID] = product
+	}
+	ordered := make([]Product, 0, len(ids))
+	for _, id := range ids {
+		if product, offered := byID[id]; offered {
+			ordered = append(ordered, product)
+		}
+	}
+	return ordered, nil
+}
+
+// buildProducts assembles priced products from their rows and the tiers
+// with their prices, dropping tiers a shown list does not price.
+func (o Offer) buildProducts(ctx context.Context, rows []productRow, tiers []tierRow, prices map[int64]pricing.TierPrice) ([]Product, error) {
 	disk := storage.Use("public")
 	out := make([]Product, 0, len(rows))
 	index := make(map[int64]int, len(rows))
@@ -209,6 +255,40 @@ func (o Offer) productRows(ctx context.Context) ([]productRow, error) {
 		return nil, err
 	}
 	defer rows.Close()
+	return scanProductRows(rows)
+}
+
+// productRowsForIDs loads the given offered products with their first
+// images, as productRows does for a whole full-scope catalog.
+func (o Offer) productRowsForIDs(ctx context.Context, ids []int64) ([]productRow, error) {
+	placeholders := make([]string, len(ids))
+	args := []any{o.link.WorkspaceID, true}
+	for i, id := range ids {
+		placeholders[i] = "?"
+		args = append(args, id)
+	}
+	query := `
+		select products.id, products.category_id, products.sku, products.name,
+			products.description, products.stock_status,
+			case when first_image.thumb_path is not null and first_image.thumb_path <> ''
+				then first_image.thumb_path else first_image.storage_path end
+		from products
+		left join product_images as first_image on first_image.id = (
+			select id from product_images
+			where workspace_id = products.workspace_id and product_id = products.id
+			order by sort_order asc, id asc limit 1)
+		where products.workspace_id = ? and products.active = ?
+			and products.id in (` + strings.Join(placeholders, ", ") + `)
+		order by products.sort_order asc, products.id asc`
+	rows, err := pageQuery(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanProductRows(rows)
+}
+
+func scanProductRows(rows *sql.Rows) ([]productRow, error) {
 	out := []productRow{}
 	var id int64
 	var categoryID sql.NullInt64

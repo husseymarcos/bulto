@@ -1,11 +1,10 @@
 import { router } from '@inertiajs/react';
 import { Boxes } from 'lucide-react';
-import { useDeferredValue, useMemo, useState } from 'react';
-import { AdminShell, EmptyState, adminUrl, type Workspace } from '../../components/Admin';
+import { useEffect, useRef, useState } from 'react';
+import { AdminShell, EmptyState, Pagination, adminUrl, type Page, type Workspace } from '../../components/Admin';
 import { ProductImage, stockLabels, type StockStatus } from '../../components/Catalog';
-import { Button, SearchInput, Select, StatusText } from '../../components/ui';
+import { SearchInput, Select, StatusText } from '../../components/ui';
 import { formatMoney } from '../../lib/money';
-import { indexSearch, searchIndexed, searchText, searchWords } from '../../lib/search';
 import { packCents } from '../Catalog/cart';
 
 type PriceList = { id: number; name: string; currency: string; show_prices: boolean };
@@ -25,8 +24,6 @@ type Product = {
     thumb_url: string | null;
     tiers: Tier[];
 };
-
-const pageSize = 50;
 
 function TierPrice({ tier, currency }: { tier: Tier; currency: string }) {
     const pack = tier.unit_price_cents === null ? null : packCents(tier);
@@ -53,48 +50,82 @@ export default function PriceBook({
     lists,
     list,
     products,
+    search,
 }: {
     workspace: Workspace;
     lists: PriceList[];
     list: PriceList | null;
-    products: Product[];
+    products: Page<Product>;
+    search: string;
 }) {
-    const [query, setQuery] = useState('');
-    const [limit, setLimit] = useState(pageSize);
-    const deferredQuery = useDeferredValue(query);
-    const indexedProducts = useMemo(() => indexSearch(products, (product) => searchText(product)), [products]);
-    const matches = useMemo(
-        () => searchIndexed(products, indexedProducts, searchWords(deferredQuery)),
-        [products, indexedProducts, deferredQuery],
-    );
+    const url = adminUrl(workspace, 'price-book');
+    const [query, setQuery] = useState(search);
+    const lastSent = useRef<string | null>(null);
+    const hasProducts = products.data.length > 0 || search !== '' || products.prev_page_url !== null;
+
+    // Keep the box in step when the server query changes under us (a
+    // pagination link or back/forward), except for answers to our own
+    // sends, as in ProductSearch.
+    useEffect(() => {
+        if (lastSent.current !== null && search.trim() === lastSent.current) {
+            lastSent.current = null;
+            return;
+        }
+        lastSent.current = null;
+        setQuery(search);
+    }, [search]);
+
+    // Search on the server as the member types, like ProductSearch does on
+    // the products page: the server folds accents and words the same way
+    // the buyer catalog does, and only one page of products comes back.
+    useEffect(() => {
+        const trimmed = query.trim();
+        if (!list || trimmed === search.trim()) return;
+        const timer = setTimeout(() => {
+            lastSent.current = trimmed;
+            router.get(
+                url,
+                { price_list_id: list.id, q: trimmed ? trimmed : undefined },
+                { only: ['products', 'search'], preserveState: true, preserveScroll: true, replace: true },
+            );
+        }, 250);
+        return () => clearTimeout(timer);
+    }, [url, query, search, list]);
 
     return (
         <AdminShell workspace={workspace} section="price-book" title="Productos">
-            {list && products.length > 0 ? (
+            {list && hasProducts ? (
                 <>
                     <div className="mb-4 flex flex-wrap gap-3">
                         <SearchInput
                             label="Buscar por nombre o SKU"
                             placeholder="Buscar por nombre o SKU"
+                            maxLength={100}
                             className="min-w-56 flex-1"
                             value={query}
-                            onChange={(event) => {
-                                setQuery(event.target.value);
-                                setLimit(pageSize);
-                            }}
+                            onChange={(event) => setQuery(event.target.value)}
                         />
                         {lists.length > 1 && (
                             <Select
                                 className="w-full sm:w-56"
                                 aria-label="Lista de precios"
                                 value={list.id}
-                                onChange={(event) =>
+                                onChange={(event) => {
+                                    lastSent.current = query.trim();
                                     router.get(
-                                        adminUrl(workspace, 'price-book'),
-                                        { price_list_id: event.target.value },
-                                        { preserveState: true, preserveScroll: true, replace: true },
-                                    )
-                                }
+                                        url,
+                                        {
+                                            price_list_id: event.target.value,
+                                            q: query.trim() ? query.trim() : undefined,
+                                        },
+                                        {
+                                            only: ['products', 'list', 'search'],
+                                            preserveState: true,
+                                            preserveScroll: true,
+                                            replace: true,
+                                        },
+                                    );
+                                }}
                             >
                                 {lists.map((option) => (
                                     <option key={option.id} value={option.id}>
@@ -104,9 +135,9 @@ export default function PriceBook({
                             </Select>
                         )}
                     </div>
-                    {matches.length > 0 ? (
+                    {products.data.length > 0 ? (
                         <ul className="admin-register" aria-label="Productos">
-                            {matches.slice(0, limit).map((product) => (
+                            {products.data.map((product) => (
                                 <li key={product.id} className="flex-wrap">
                                     <div className="flex min-w-56 flex-1 items-center gap-3">
                                         <ProductImage
@@ -142,13 +173,7 @@ export default function PriceBook({
                     ) : (
                         <p className="admin-empty">Ningún producto coincide con la búsqueda.</p>
                     )}
-                    {matches.length > limit && (
-                        <div className="mt-4 flex justify-center">
-                            <Button type="button" onClick={() => setLimit((value) => value + pageSize)}>
-                                Mostrar más ({matches.length - limit})
-                            </Button>
-                        </div>
-                    )}
+                    <Pagination page={products} />
                 </>
             ) : (
                 <EmptyState icon={Boxes} title="Todavía no hay productos">

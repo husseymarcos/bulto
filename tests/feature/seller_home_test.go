@@ -83,22 +83,22 @@ func TestPriceBookShowsRepsActiveProductsPricedByTheChosenList(t *testing.T) {
 
 	get := func(query string) *webtest.Response {
 		return s.repClient().Get(url+query).AssertOK().AssertInertia("Admin/PriceBook").
-			AssertProp("products.0.sku", product.SKU).
-			AssertProp("products.0.tiers.0.id", unit.ID)
+			AssertProp("products.data.0.sku", product.SKU).
+			AssertProp("products.data.0.tiers.0.id", unit.ID)
 	}
 	mayorista := get(fmt.Sprintf("?price_list_id=%d", s.list.ID)).
 		AssertProp("list.id", s.list.ID).
-		AssertProp("products.0.tiers.0.unit_price_cents", "1000").
-		AssertProp("products.0.tiers.1.id", box.ID).
-		AssertProp("products.0.tiers.1.unit_price_cents", "900").
-		AssertPropMissing(fmt.Sprintf("products.%d", len(s.products)))
+		AssertProp("products.data.0.tiers.0.unit_price_cents", "1000").
+		AssertProp("products.data.0.tiers.1.id", box.ID).
+		AssertProp("products.data.0.tiers.1.unit_price_cents", "900").
+		AssertPropMissing(fmt.Sprintf("products.data.%d", len(s.products)))
 	if strings.Contains(mayorista.Body, hidden.Name) {
 		t.Error("price book lists the inactive product")
 	}
 	get(fmt.Sprintf("?price_list_id=%d", second.ID)).
 		AssertProp("list.id", second.ID).
-		AssertProp("products.0.tiers.0.unit_price_cents", "1500").
-		AssertPropMissing("products.0.tiers.1")
+		AssertProp("products.data.0.tiers.0.unit_price_cents", "1500").
+		AssertPropMissing("products.data.0.tiers.1")
 
 	if err := model.Update(s.client.Context(), &second, db.Values{"is_default": true}); err != nil {
 		t.Fatal(err)

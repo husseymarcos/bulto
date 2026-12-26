@@ -7,6 +7,7 @@ package catalogimport
 import (
 	"context"
 	"log/slog"
+	"sync"
 
 	"go.laravel.com/db"
 	"go.laravel.com/model"
@@ -40,6 +41,47 @@ func parsedSheetFrom(ctx context.Context, path string) (parsedSheet, bool) {
 		return parsedSheet{}, false
 	}
 	return sheet, true
+}
+
+// sheetCache retains the parsed sheets of reviews still awaiting a decision,
+// so showing and confirming a review do not read and parse the same file
+// again. Storage paths are unique per upload and the file at a path is never
+// rewritten, so a hit is always the sheet that was uploaded. An entry leaves
+// when its review is confirmed or discarded. The cache is process-local
+// only: a miss, or another process, simply reads the file as before.
+var sheetCache = struct {
+	sync.Mutex
+	sheets map[string]parsedSheet
+}{sheets: map[string]parsedSheet{}}
+
+// maxCachedSheets bounds retained sheets. Beyond it the cache starts over
+// rather than growing without bound; an evicted review is re-parsed on its
+// next read, which is always correct.
+const maxCachedSheets = 128
+
+func cachedSheet(path string) (parsedSheet, bool) {
+	sheetCache.Lock()
+	defer sheetCache.Unlock()
+	sheet, ok := sheetCache.sheets[path]
+	return sheet, ok
+}
+
+func cacheSheet(sheet parsedSheet) {
+	if sheet.path == "" || sheet.err != nil {
+		return
+	}
+	sheetCache.Lock()
+	defer sheetCache.Unlock()
+	if _, ok := sheetCache.sheets[sheet.path]; !ok && len(sheetCache.sheets) >= maxCachedSheets {
+		clear(sheetCache.sheets)
+	}
+	sheetCache.sheets[sheet.path] = sheet
+}
+
+func evictCachedSheet(path string) {
+	sheetCache.Lock()
+	defer sheetCache.Unlock()
+	delete(sheetCache.sheets, path)
 }
 
 // MaxKilobytes caps an uploaded spreadsheet.

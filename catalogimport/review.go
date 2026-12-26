@@ -110,7 +110,8 @@ func Upload(r *web.Request, member models.WorkspaceMember, priceListID int64, fi
 		WorkspaceID: member.WorkspaceID, PriceListID: priceListID, UploadedByMemberID: member.ID,
 		Filename: file.Name, StoragePath: storagePath,
 	}
-	if _, _, err := readSheet(r, storagePath); err != nil {
+	rows, unread, err := readSheet(r, storagePath)
+	if err != nil {
 		_ = storage.Delete(r, storagePath)
 		return models.ImportReview{}, err
 	}
@@ -123,6 +124,9 @@ func Upload(r *web.Request, member models.WorkspaceMember, priceListID int64, fi
 		_ = storage.Delete(r, storagePath)
 		return models.ImportReview{}, err
 	}
+	// Only a committed review warms the cache: a request that dies before
+	// this leaves neither a review nor a retained sheet behind.
+	cacheSheet(parsedSheet{path: storagePath, rows: rows, unread: unread})
 	for _, old := range previous {
 		if err := Discard(r, old); err != nil {
 			return models.ImportReview{}, err
@@ -136,6 +140,7 @@ func Discard(ctx context.Context, review models.ImportReview) error {
 	if err := model.Delete(ctx, &review); err != nil {
 		return err
 	}
+	evictCachedSheet(review.StoragePath)
 	_ = storage.Delete(ctx, review.StoragePath)
 	return nil
 }
@@ -157,7 +162,7 @@ func Confirm(ctx context.Context, member models.WorkspaceMember, review models.I
 		ids := db.NewJSON(summary.missingIDs)
 		hidden = &ids
 	}
-	return run(ctx, models.CatalogImport{
+	ended, err = run(ctx, models.CatalogImport{
 		WorkspaceID: review.WorkspaceID, PriceListID: review.PriceListID, ImportedByMemberID: member.ID,
 		Filename: review.Filename, StoragePath: review.StoragePath, HideProductIDs: hidden,
 	}, summary.sheet, func(ctx context.Context) error {
@@ -168,16 +173,23 @@ func Confirm(ctx context.Context, member models.WorkspaceMember, review models.I
 		}
 		return err
 	})
+	if err == nil || errors.Is(err, ErrReviewGone) {
+		// The review is spent. A queued import re-reads its file in the
+		// worker, which may run in another process.
+		evictCachedSheet(review.StoragePath)
+	}
+	return ended, err
 }
 
 // Summarize compares a reviewed file with the stored catalog. The catalog
 // writer says what each row would do, as it will when the file is imported.
 // It writes nothing.
 func Summarize(ctx context.Context, review models.ImportReview) (Summary, error) {
-	rows, unread, err := readSheet(ctx, review.StoragePath)
+	sheet, err := sheetFor(ctx, review.StoragePath)
 	if err != nil {
 		return Summary{}, err
 	}
+	rows, unread := sheet.rows, sheet.unread
 	plan, err := catalogwrite.New(review.WorkspaceID).Plan(ctx, review.PriceListID, writerRows(rows))
 	if err != nil {
 		return Summary{}, err
@@ -189,7 +201,7 @@ func Summarize(ctx context.Context, review models.ImportReview) (Summary, error)
 
 	summary := Summary{
 		Products: len(plan.Products),
-		sheet:    parsedSheet{path: review.StoragePath, rows: rows, unread: unread},
+		sheet:    sheet,
 	}
 	rejected := append(slices.Clone(unread), rejections(ctx, rows, plan.Rejected)...)
 	slices.SortStableFunc(rejected, func(a, b spreadsheet.RowError) int { return cmp.Compare(a.Row, b.Row) })
@@ -299,6 +311,26 @@ func missingFrom(ctx context.Context, workspaceID int64, rows []spreadsheet.Row,
 		named[row.SKU] = true
 	}
 	return slices.DeleteFunc(active, func(product storedProduct) bool { return named[product.SKU] }), nil
+}
+
+// sheetFor returns the parsed sheet for a stored path: the one carried in
+// ctx when there is one, else the retained sheet of a pending review, else
+// a fresh read, whose sheet pending reviews then retain. A read that fails
+// is answered as before and never retained.
+func sheetFor(ctx context.Context, storagePath string) (parsedSheet, error) {
+	if sheet, ok := parsedSheetFrom(ctx, storagePath); ok {
+		return sheet, sheet.err
+	}
+	if sheet, ok := cachedSheet(storagePath); ok {
+		return sheet, nil
+	}
+	rows, unread, err := readSheet(ctx, storagePath)
+	if err != nil {
+		return parsedSheet{}, err
+	}
+	sheet := parsedSheet{path: storagePath, rows: rows, unread: unread}
+	cacheSheet(sheet)
+	return sheet, nil
 }
 
 var readSheet = read

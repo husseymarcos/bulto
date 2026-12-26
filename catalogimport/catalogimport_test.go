@@ -58,8 +58,10 @@ func TestSyncConfirmReusesParsedSheet(t *testing.T) {
 	if !ended {
 		t.Fatal("ended = false, want true for sync import")
 	}
-	if *reads != 1 {
-		t.Fatalf("storage reads/parses during Confirm = %d, want 1", *reads)
+	// The sheet Summarize parsed above is retained for the pending review,
+	// so Confirm re-parses nothing: neither its own Summarize nor Handle.
+	if *reads != 0 {
+		t.Fatalf("storage reads/parses during Confirm = %d, want 0", *reads)
 	}
 
 	imp, err := model.Query[models.CatalogImport]().WhereEq("workspace_id", workspace.ID).Sole(ctx)

@@ -19,6 +19,7 @@ import (
 
 	"app/catalogimport"
 	"app/catalogwrite"
+	"app/internal/sqlutil"
 	"app/models"
 	"app/pricelists"
 	"app/sharelinks"
@@ -94,41 +95,84 @@ func (s Setup) openCatalog(ctx context.Context) (models.PriceList, models.Catalo
 // TypedProduct returns the product typed in the wizard, or nil when there is
 // none that may still be edited.
 func (s Setup) TypedProduct(ctx context.Context) (*Product, error) {
-	stored, err := s.typed(ctx)
-	if err != nil || stored.ID == 0 {
+	imported, err := catalogimport.MayHaveAddedProducts(ctx, s.workspace.ID)
+	if err != nil || imported {
 		return nil, err
 	}
-	tiers, err := model.Query[models.PackagingTier]().
-		WhereEq("workspace_id", s.workspace.ID).WhereEq("product_id", stored.ID).
-		OrderBy("sort_order").OrderBy("id").Get(ctx)
+	// The first product, its tiers, and their default-list prices in one
+	// trip. The derived table pins the first product before the tier join,
+	// so its LIMIT applies to products, not tier rows; the default-list
+	// subquery yields no prices (NULL item) when the workspace has none yet.
+	const query = `
+		select p.name, p.sku, t.id, t.label, t.units_per_pack, i.id, i.unit_price_cents
+		from (select id, name, sku from products where workspace_id = ? order by id limit 1) p
+		left join packaging_tiers t
+			on t.product_id = p.id and t.workspace_id = ?
+		left join price_list_items i
+			on i.packaging_tier_id = t.id and i.workspace_id = ?
+			and i.price_list_id = (select id from price_lists
+				where workspace_id = ? and is_default = ? limit 1)
+		order by t.sort_order, t.id`
+	conn := db.From(ctx)
+	rows, err := conn.QueryContext(ctx, sqlutil.RebindPlaceholders(conn.Dialect(), query),
+		s.workspace.ID, s.workspace.ID, s.workspace.ID, s.workspace.ID, true)
 	if err != nil {
 		return nil, err
 	}
-	ids := make([]int64, len(tiers))
-	for i, tier := range tiers {
-		ids[i] = tier.ID
+	defer rows.Close()
+
+	type tierPrice struct {
+		label string
+		units int64
+		cents *int64
 	}
-	prices, err := pricelists.New(s.workspace.ID).DefaultPrices(ctx, ids)
-	if err != nil {
+	var (
+		product *Product
+		tiers   []tierPrice
+	)
+	for rows.Next() {
+		var (
+			name, sku string
+			tierID    *int64
+			label     *string
+			units     *int64
+			itemID    *int64
+			cents     *int64
+		)
+		if err := rows.Scan(&name, &sku, &tierID, &label, &units, &itemID, &cents); err != nil {
+			return nil, err
+		}
+		if product == nil {
+			product = &Product{Name: name, SKU: sku}
+		}
+		if tierID != nil {
+			entry := tierPrice{label: *label, units: *units}
+			if itemID != nil {
+				entry.cents = cents
+			}
+			tiers = append(tiers, entry)
+		}
+	}
+	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	if product == nil {
+		return nil, nil
 	}
 	find := func(name string) *Pack {
 		for _, tier := range tiers {
-			if strings.HasPrefix(tier.Label, name) {
-				pack := Pack{Units: tier.UnitsPerPack}
-				if cents, priced := prices[tier.ID]; priced {
-					pack.Cents = &cents
-				}
-				return &pack
+			if strings.HasPrefix(tier.label, name) {
+				return &Pack{Units: tier.units, Cents: tier.cents}
 			}
 		}
 		return nil
 	}
-	product := Product{Name: stored.Name, SKU: stored.SKU, Box: find(boxName), Pack: find(packName)}
+	product.Box = find(boxName)
+	product.Pack = find(packName)
 	if unit := find(unitName); unit != nil {
 		product.UnitCents = unit.Cents
 	}
-	return &product, nil
+	return product, nil
 }
 
 // SaveProduct stores the typed product with its prices, replacing the one

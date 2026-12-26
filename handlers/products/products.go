@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"time"
 
+	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/pagination"
 	"go.laravel.com/storage"
@@ -150,18 +152,84 @@ func Create(r *web.Request) *web.Response {
 	return editor(r, access, nil)
 }
 
+// editRow is one joined editor row: every product column (p_) plus every
+// tier column (t_) of one tier, with t_id null on the tierless product row.
+// Both tables share column names, so the scan aliases are explicit.
+type editRow struct {
+	PID          int64              `db:"p_id"`
+	PWorkspaceID int64              `db:"p_workspace_id"`
+	PCategoryID  *int64             `db:"p_category_id"`
+	PSKU         string             `db:"p_sku"`
+	PName        string             `db:"p_name"`
+	PDescription *string            `db:"p_description"`
+	PStockStatus models.StockStatus `db:"p_stock_status"`
+	PActive      bool               `db:"p_active"`
+	PSortOrder   int64              `db:"p_sort_order"`
+	PCreatedAt   time.Time          `db:"p_created_at"`
+	PUpdatedAt   time.Time          `db:"p_updated_at"`
+
+	TID           *int64     `db:"t_id"`
+	TWorkspaceID  *int64     `db:"t_workspace_id"`
+	TProductID    *int64     `db:"t_product_id"`
+	TLabel        *string    `db:"t_label"`
+	TUnitsPerPack *int64     `db:"t_units_per_pack"`
+	TMinPacks     *int64     `db:"t_min_packs"`
+	TSortOrder    *int64     `db:"t_sort_order"`
+	TCreatedAt    *time.Time `db:"t_created_at"`
+	TUpdatedAt    *time.Time `db:"t_updated_at"`
+}
+
 func Edit(r *web.Request) *web.Response {
 	access, err := admin.ResolveAdmin(r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	product, err := admin.ScopedRoute[models.Product](access, r, "product")
+	workspace := access.Workspace
+	id, err := r.PathInt("product")
+	if err != nil {
+		return web.Fail(&db.NotFoundError{Table: "products"})
+	}
+	// The route product and its tiers in one trip, tiers in editor order.
+	// Zero rows means no such product in this workspace (the old 404); one
+	// row with a null tier is a product that has no tiers yet.
+	rows, err := db.Table("products").
+		LeftJoinOn("packaging_tiers", func(q *db.Query) *db.Query {
+			return q.WhereColumn("packaging_tiers.product_id", "=", "products.id").
+				WhereColumn("packaging_tiers.workspace_id", "=", "products.workspace_id")
+		}).
+		WhereEq("products.workspace_id", workspace.ID).
+		WhereEq("products.id", id).
+		Select("products.id as p_id", "products.workspace_id as p_workspace_id", "products.category_id as p_category_id",
+			"products.sku as p_sku", "products.name as p_name", "products.description as p_description",
+			"products.stock_status as p_stock_status", "products.active as p_active", "products.sort_order as p_sort_order",
+			"products.created_at as p_created_at", "products.updated_at as p_updated_at",
+			"packaging_tiers.id as t_id", "packaging_tiers.workspace_id as t_workspace_id", "packaging_tiers.product_id as t_product_id",
+			"packaging_tiers.label as t_label", "packaging_tiers.units_per_pack as t_units_per_pack", "packaging_tiers.min_packs as t_min_packs",
+			"packaging_tiers.sort_order as t_sort_order", "packaging_tiers.created_at as t_created_at", "packaging_tiers.updated_at as t_updated_at").
+		OrderBy("packaging_tiers.sort_order").OrderBy("packaging_tiers.id").
+		Get[editRow](r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	product.PackagingTiers, err = admin.Scoped[models.PackagingTier](access).WhereEq("product_id", product.ID).OrderBy("sort_order").OrderBy("id").Get(r)
-	if err != nil {
-		return web.Fail(err)
+	if len(rows) == 0 {
+		return web.Fail(&db.NotFoundError{Table: "products"})
+	}
+	product := models.Product{
+		ID: rows[0].PID, WorkspaceID: rows[0].PWorkspaceID, CategoryID: rows[0].PCategoryID,
+		SKU: rows[0].PSKU, Name: rows[0].PName, Description: rows[0].PDescription,
+		StockStatus: rows[0].PStockStatus, Active: rows[0].PActive, SortOrder: rows[0].PSortOrder,
+		CreatedAt: rows[0].PCreatedAt, UpdatedAt: rows[0].PUpdatedAt,
+		PackagingTiers: make([]models.PackagingTier, 0, len(rows)),
+	}
+	for _, row := range rows {
+		if row.TID == nil {
+			continue
+		}
+		product.PackagingTiers = append(product.PackagingTiers, models.PackagingTier{
+			ID: *row.TID, WorkspaceID: *row.TWorkspaceID, ProductID: *row.TProductID,
+			Label: *row.TLabel, UnitsPerPack: *row.TUnitsPerPack, MinPacks: *row.TMinPacks,
+			SortOrder: *row.TSortOrder, CreatedAt: *row.TCreatedAt, UpdatedAt: *row.TUpdatedAt,
+		})
 	}
 	return editor(r, access, &product)
 }

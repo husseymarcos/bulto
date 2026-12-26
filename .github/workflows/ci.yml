@@ -88,7 +88,7 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                shard: [feature, unit-1, unit-2]
+                shard: [feature, unit-1, unit-2, unit-3, unit-4]
         env:
             DATABASE_URL: sqlite:storage/database.sqlite
             BULTO_REQUIRE_NATIVE_WEBP: '1'
@@ -147,6 +147,8 @@ jobs:
             # Rolling per-shard build + test cache warmed on main after every Go merge.
             # PRs only restore so they never evict shared caches, and Go's
             # content-addressed build + test cache skips unchanged packages.
+            # Sibling shards' caches are restore fallbacks, so a new shard
+            # starts warm from shared dependencies instead of the generic entry.
             - name: Restore rolling Go build cache
               id: go_build_cache
               if: steps.go.outputs.affected == 'true'
@@ -156,6 +158,9 @@ jobs:
                   key: go-build-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
                   restore-keys: |
                       go-build-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-
+                      go-build-feature-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-
+                      go-build-unit-1-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-
+                      go-build-unit-2-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-
                       go-build-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-
                       go-build-
             - name: Finish installing native libwebp
@@ -174,10 +179,16 @@ jobs:
                       pkgs="./tests/feature"
                       ;;
                     unit-1)
-                      pkgs=$(go list ./... | grep -v '^app/tests/feature$' | awk 'NR % 2 == 1')
+                      pkgs=$(go list ./... | grep -v '^app/tests/feature$' | awk 'NR % 4 == 1')
                       ;;
                     unit-2)
-                      pkgs=$(go list ./... | grep -v '^app/tests/feature$' | awk 'NR % 2 == 0')
+                      pkgs=$(go list ./... | grep -v '^app/tests/feature$' | awk 'NR % 4 == 2')
+                      ;;
+                    unit-3)
+                      pkgs=$(go list ./... | grep -v '^app/tests/feature$' | awk 'NR % 4 == 3')
+                      ;;
+                    unit-4)
+                      pkgs=$(go list ./... | grep -v '^app/tests/feature$' | awk 'NR % 4 == 0')
                       ;;
                   esac
                   echo "Shard ${{ matrix.shard }} packages:"

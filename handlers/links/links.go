@@ -5,8 +5,10 @@ import (
 	"errors"
 	"sync"
 
+	"go.laravel.com/db"
 	"go.laravel.com/hash"
 	"go.laravel.com/inertia"
+	"go.laravel.com/pagination"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -64,10 +66,57 @@ func Index(r *web.Request) *web.Response {
 	}
 	pageNum := r.Page(30)
 	loadLinks := inertia.Func(func(ctx context.Context) (any, error) {
-		return access.Links().With("price_list").With("created_by_member").
-			OrderByDesc("created_at").OrderByDesc("id").SimplePaginate(r.WithContext(ctx), pageNum)
+		return listLinks(ctx, access, pageNum)
 	})
 	return page(r, access, nil, loadLinks)
+}
+
+// linkRow is one index row: the link plus its price list's name.
+type linkRow struct {
+	models.CatalogLink
+	PriceListName *string `db:"price_list_name"`
+}
+
+// indexLink is the JSON shape served to the index: the link with a trimmed
+// price_list summary (the page only renders its name).
+type indexLink struct {
+	models.CatalogLink
+	PriceList *priceListSummary `json:"price_list,omitzero"`
+}
+
+type priceListSummary struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+// listLinks loads one page of the member's visible links, newest first, with
+// each link's price list name in the same query. The creator relation the
+// index used to eager-load is not rendered, so it is no longer fetched.
+func listLinks(ctx context.Context, access admin.Access, page pagination.Page) (*pagination.SimplePaginator[indexLink], error) {
+	query := db.Table("catalog_links").
+		WhereEq("catalog_links.workspace_id", access.Workspace.ID)
+	if !access.Member.IsAdmin() {
+		query = query.WhereEq("catalog_links.created_by_member_id", access.Member.ID)
+	}
+	rows, err := query.
+		LeftJoinOn("price_lists", func(q *db.Query) *db.Query {
+			return q.WhereColumn("price_lists.id", "=", "catalog_links.price_list_id").
+				WhereColumn("price_lists.workspace_id", "=", "catalog_links.workspace_id")
+		}).
+		Select("catalog_links.*", "price_lists.name as price_list_name").
+		OrderByDesc("catalog_links.created_at").OrderByDesc("catalog_links.id").
+		Limit(max(page.Size, 1) + 1).Offset(page.Offset()).
+		Get[linkRow](ctx)
+	if err != nil {
+		return nil, err
+	}
+	return pagination.NewSimple(rows, page).Map(func(row linkRow) indexLink {
+		item := indexLink{CatalogLink: row.CatalogLink}
+		if row.PriceListName != nil {
+			item.PriceList = &priceListSummary{ID: row.PriceListID, Name: *row.PriceListName}
+		}
+		return item
+	}), nil
 }
 
 func Edit(r *web.Request) *web.Response {

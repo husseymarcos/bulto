@@ -170,3 +170,25 @@ func TestCatalogLinksListingQueriesWalkIndexesWithoutTempSort(t *testing.T) {
 		}
 	}
 }
+
+func TestLinksIndexLoadsPriceListInOneQuery(t *testing.T) {
+	c, stop, start := newClientWithQueryLog(t)
+	ws := c.Create(factories.Workspace)
+	rep := c.Create(factories.WorkspaceMember.Recycle(ws))
+	list := c.Create(factories.PriceList.Recycle(ws))
+	link := c.Create(factories.CatalogLink.Recycle(ws).Recycle(list), func(l *models.CatalogLink) {
+		l.CreatedByMemberID, l.CreatedByMember = rep.ID, &rep
+		l.PinHash = new("private-hash")
+	})
+	initial := c.ActingAs(rep.User).Get(fmt.Sprintf("/admin/%d/links", ws.ID)).AssertInertia("Admin/Links")
+	start()
+	res := initial.ReloadOnly("links").AssertInertia("Admin/Links")
+	queries := stop()
+	t.Logf("%q", queries)
+	t.Logf("%+v", res.Prop[map[string]any]("links"))
+	res.AssertPropMissing("lists").AssertProp("links.data.0.id", link.ID).
+		AssertProp("links.data.0.price_list.id", list.ID).
+		AssertProp("links.data.0.price_list.name", list.Name).
+		AssertPropMissing("links.data.0.pin_hash").
+		AssertPropMissing("links.data.0.created_by_member")
+}

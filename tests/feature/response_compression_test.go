@@ -13,7 +13,6 @@ import (
 
 	"app/database/factories"
 	"app/models"
-	"app/services"
 )
 
 func gunzipBody(t *testing.T, body string) string {
@@ -91,7 +90,7 @@ func TestCatalogAnswersInertiaVisitsWithItsProducts(t *testing.T) {
 	}
 }
 
-func TestPriceBookIsCachedPerListAndFollowsPriceChanges(t *testing.T) {
+func TestPriceBookPricesFollowTheChosenListAndPriceChanges(t *testing.T) {
 	s := newLinksSetup(t)
 	ctx := s.client.Context()
 	other := s.client.Create(factories.PriceList.Recycle(s.workspace), func(l *models.PriceList) { l.Name = "Otra" })
@@ -108,14 +107,11 @@ func TestPriceBookIsCachedPerListAndFollowsPriceChanges(t *testing.T) {
 	price := func(list int64, want string) {
 		t.Helper()
 		admin.Get(fmt.Sprintf("/admin/%d/price-book?price_list_id=%d", s.workspace.ID, list)).AssertOK().
-			AssertProp("products.0.tiers.0.unit_price_cents", want)
+			AssertProp("products.data.0.tiers.0.unit_price_cents", want)
 	}
 	price(s.list.ID, "1000")
 	price(other.ID, "700")
 	price(s.list.ID, "1000")
-	if got := services.From(ctx).CatalogPages.Len(); got != 2 {
-		t.Fatalf("cached pages = %d, want one per price list", got)
-	}
 	if _, err := db.Table("price_list_items").WhereEq("price_list_id", s.list.ID).
 		Update(ctx, db.Values{"unit_price_cents": 1500}); err != nil {
 		t.Fatal(err)

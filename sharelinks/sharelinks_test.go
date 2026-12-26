@@ -671,6 +671,47 @@ func TestEnsureDefaultCreatesOnce(t *testing.T) {
 	}
 }
 
+// The SQL expiry filter must match AvailableAt exactly: strictly after
+// now counts, expiring now (or earlier) does not.
+func TestEnsureDefaultExpiryBoundary(t *testing.T) {
+	s := newLinkSetup(t)
+	past, err := s.svc.Create(s.ctx(), s.fullInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := model.Update(s.ctx(), &past, db.Values{"expires_at": time.Now().Add(-time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	boundary, err := s.svc.Create(s.ctx(), s.fullInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := model.Update(s.ctx(), &boundary, db.Values{"expires_at": time.Now().Truncate(time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+	future, err := s.svc.Create(s.ctx(), s.fullInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := model.Update(s.ctx(), &future, db.Values{"expires_at": time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.svc.EnsureDefault(s.ctx(), s.member.ID, s.list.ID)
+	if err != nil || got.ID != future.ID {
+		t.Fatalf("EnsureDefault = %+v, err %v, want the future-expiry link %d", got, err, future.ID)
+	}
+
+	// With no available link left, EnsureDefault creates a fresh one.
+	if err := model.Update(s.ctx(), &future, db.Values{"expires_at": time.Now().Add(-time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	created, err := s.svc.EnsureDefault(s.ctx(), s.member.ID, s.list.ID)
+	if err != nil || created.ID == future.ID || created.Title != "Catálogo general" {
+		t.Fatalf("EnsureDefault after all expired = %+v, err %v, want a new general link", created, err)
+	}
+}
+
 func TestEditingKeepsPicksHiddenSince(t *testing.T) {
 	s := newLinkSetup(t)
 	products := s.products(t, 7)

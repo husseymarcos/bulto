@@ -25,3 +25,8 @@ func CountReadsForTest(t testing.TB) *int {
 func WithParsedSheetPathForTest(ctx context.Context, path string) context.Context {
 	return withParsedSheet(ctx, parsedSheet{path: path})
 }
+
+// WithParsedSheetForTest attaches a parsed sheet for path onto ctx.
+func WithParsedSheetForTest(ctx context.Context, path string, rows []spreadsheet.Row, unread []spreadsheet.RowError) context.Context {
+	return withParsedSheet(ctx, parsedSheet{path: path, rows: rows, unread: unread})
+}

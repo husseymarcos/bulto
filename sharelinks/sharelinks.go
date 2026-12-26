@@ -260,19 +260,53 @@ func (s Service) ChoicesPage(ctx context.Context, picks []int64, query string, p
 			return q.WhereLike("name", pattern, false).OrWhereLike("sku", pattern, false)
 		})
 	}
-	rows, err := queryDB.OrderBy("name").OrderBy("id").
-		Offset(pageReq.Offset()).Limit(ChoicePageSize + 1).Get[choiceRow](ctx)
-	if err != nil {
-		return ChoicePage{}, err
+	var pagedRows, pickRows []choiceRow
+	if len(picks) == 0 {
+		rows, err := queryDB.OrderBy("name").OrderBy("id").
+			Offset(pageReq.Offset()).Limit(ChoicePageSize + 1).Get[choiceRow](ctx)
+		if err != nil {
+			return ChoicePage{}, err
+		}
+		pagedRows = rows
+	} else {
+		// Page and picks in one statement: two TableSub branches (each
+		// keeps its own ORDER/LIMIT inside — the union compiler moves the
+		// first branch's to the combined result) marked 1/2, split in Go.
+		// UNION ALL keeps a product that is both picked and on the page in
+		// both slices, as the two separate queries did.
+		type branchRow struct {
+			choiceRow
+			Branch int `db:"branch"`
+		}
+		paged := db.TableSub(queryDB.SelectRaw("1 as branch").
+			OrderBy("name").OrderBy("id").
+			Offset(pageReq.Offset()).Limit(ChoicePageSize+1), "paged")
+		pickBranch := db.TableSub(db.Table("products").Select("id", "name", "sku", "active").
+			SelectRaw("2 as branch").
+			WhereEq("workspace_id", s.workspaceID).WhereIn("id", picks).
+			OrderBy("name").OrderBy("id"), "pick_rows")
+		combined, err := paged.UnionAll(pickBranch).
+			OrderBy("branch").OrderBy("name").OrderBy("id").
+			Get[branchRow](ctx)
+		if err != nil {
+			return ChoicePage{}, err
+		}
+		for _, row := range combined {
+			if row.Branch == 1 {
+				pagedRows = append(pagedRows, row.choiceRow)
+			} else {
+				pickRows = append(pickRows, row.choiceRow)
+			}
+		}
 	}
-	hasMore := len(rows) > ChoicePageSize
+	hasMore := len(pagedRows) > ChoicePageSize
 	if hasMore {
-		rows = rows[:ChoicePageSize]
+		pagedRows = pagedRows[:ChoicePageSize]
 	}
 
 	pageOut := ChoicePage{
-		Data:        choicesOf(rows),
-		Picks:       []Choice{},
+		Data:        choicesOf(pagedRows),
+		Picks:       choicesOf(pickRows),
 		Query:       query,
 		CurrentPage: page,
 		PerPage:     ChoicePageSize,
@@ -282,17 +316,6 @@ func (s Service) ChoicesPage(ctx context.Context, picks []int64, query string, p
 		next := page + 1
 		pageOut.NextPage = &next
 	}
-
-	if len(picks) == 0 {
-		return pageOut, nil
-	}
-	pickRows, err := db.Table("products").Select("id", "name", "sku", "active").
-		WhereEq("workspace_id", s.workspaceID).WhereIn("id", picks).
-		OrderBy("name").OrderBy("id").Get[choiceRow](ctx)
-	if err != nil {
-		return ChoicePage{}, err
-	}
-	pageOut.Picks = choicesOf(pickRows)
 	return pageOut, nil
 }
 

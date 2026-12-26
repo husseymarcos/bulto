@@ -130,6 +130,8 @@ jobs:
             # Rolling per-shard build + test cache warmed on main after every Go merge.
             # PRs only restore so they never evict shared caches, and Go's
             # content-addressed build + test cache skips unchanged packages.
+            # Sibling shards' caches are restore fallbacks, so a new shard
+            # starts warm from shared dependencies instead of the generic entry.
             - name: Restore rolling Go build cache
               id: go_build_cache
               if: steps.go.outputs.affected == 'true'
@@ -139,6 +141,9 @@ jobs:
                   key: go-build-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
                   restore-keys: |
                       go-build-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-
+                      go-build-feature-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-
+                      go-build-unit-1-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-
+                      go-build-unit-2-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-
                       go-build-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-
                       go-build-
             - name: Finish installing native libwebp

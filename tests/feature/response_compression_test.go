@@ -1,19 +1,23 @@
 package feature_test
 
 import (
+	"bytes"
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/andybalholm/brotli"
 	"go.laravel.com/db"
 	"go.laravel.com/storage"
 
 	"app/database/factories"
+	"app/internal/compress"
 	"app/models"
-	"app/services"
 )
 
 func gunzipBody(t *testing.T, body string) string {
@@ -58,6 +62,95 @@ func TestCatalogPageIsTheSameCompressedOrNot(t *testing.T) {
 	}
 }
 
+func unbrBody(t *testing.T, body string) string {
+	t.Helper()
+	out, err := io.ReadAll(brotli.NewReader(bytes.NewReader([]byte(body))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
+// Hashed Vite assets are encoded once and cached, so they get brotli when
+// the client accepts it and byte-identical gzip otherwise.
+func TestCachedAssetsServeBrotliToBrotliClients(t *testing.T) {
+	s := newLinksSetup(t)
+	var raw strings.Builder
+	for i := range 300 {
+		fmt.Fprintf(&raw, "function product%d(){return{name:\"Yerba mate %d\",price:%d}}\n", i, i, 4500+i)
+	}
+	dir := filepath.Join("..", "..", "public", "build", "assets")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	name := "brotli-asset-test.js"
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(raw.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		os.Remove(filepath.Join(dir, name))
+		os.Remove(filepath.Join("..", "..", "public", "build", "assets"))
+		os.Remove(filepath.Join("..", "..", "public", "build"))
+	})
+	url := "/build/assets/" + name
+
+	wantGzip, err := compress.Gzip([]byte(raw.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	zipped := s.client.WithHeader("Accept-Encoding", "gzip").Get(url).AssertOK()
+	if got := zipped.Header.Get("Content-Encoding"); got != "gzip" {
+		t.Fatalf("gzip client: Content-Encoding = %q, want gzip", got)
+	}
+	if zipped.Body != string(wantGzip) {
+		t.Fatal("gzip client did not get the byte-identical gzip asset")
+	}
+
+	brOnly := s.client.WithHeader("Accept-Encoding", "br").Get(url).AssertOK()
+	if got := brOnly.Header.Get("Content-Encoding"); got != "br" {
+		t.Fatalf("br client: Content-Encoding = %q, want br", got)
+	}
+
+	both := s.client.WithHeader("Accept-Encoding", "gzip, br").Get(url).AssertOK()
+	if got := both.Header.Get("Content-Encoding"); got != "br" {
+		t.Fatalf("gzip+br client: Content-Encoding = %q, want br", got)
+	}
+	if !strings.Contains(strings.Join(both.Header.Values("Vary"), ","), "Accept-Encoding") {
+		t.Fatalf("Vary = %q, want Accept-Encoding", both.Header.Values("Vary"))
+	}
+	if got := both.Header.Get("Cache-Control"); got != "public, max-age=31536000, immutable" {
+		t.Fatalf("Cache-Control = %q, want immutable", got)
+	}
+	if unbrBody(t, both.Body) != raw.String() {
+		t.Fatal("brotli asset differs from the file on disk")
+	}
+	if len(both.Body) >= len(zipped.Body) {
+		t.Fatalf("brotli asset = %d bytes, gzip = %d, want brotli smaller", len(both.Body), len(zipped.Body))
+	}
+
+	// br refused with q=0 falls back to the unchanged gzip bytes.
+	refused := s.client.WithHeader("Accept-Encoding", "br;q=0, gzip").Get(url).AssertOK()
+	if got := refused.Header.Get("Content-Encoding"); got != "gzip" || refused.Body != string(wantGzip) {
+		t.Fatalf("br;q=0 client: Content-Encoding = %q, want the gzip asset", got)
+	}
+
+	plain := s.client.Get(url).AssertOK()
+	if got := plain.Header.Get("Content-Encoding"); got != "" || plain.Body != raw.String() {
+		t.Fatalf("no Accept-Encoding: Content-Encoding = %q, want the raw asset", got)
+	}
+
+	head := s.client.WithHeader("Accept-Encoding", "br").Head(url).AssertOK()
+	if got := head.Header.Get("Content-Encoding"); got != "br" || head.Body != "" {
+		t.Fatalf("HEAD br: Content-Encoding = %q body = %q, want br headers and no body", got, head.Body)
+	}
+
+	ranged := s.client.WithHeader("Accept-Encoding", "gzip, br").WithHeader("Range", "bytes=0-99").Get(url)
+	if got := ranged.Header.Get("Content-Encoding"); got == "br" {
+		t.Fatal("Range request got the cached brotli asset")
+	}
+}
+
 func TestCatalogAnswersInertiaVisitsWithItsProducts(t *testing.T) {
 	s := newLinksSetup(t)
 	url := "/c/" + s.createLink(t, nil).Token
@@ -91,7 +184,7 @@ func TestCatalogAnswersInertiaVisitsWithItsProducts(t *testing.T) {
 	}
 }
 
-func TestPriceBookIsCachedPerListAndFollowsPriceChanges(t *testing.T) {
+func TestPriceBookPricesFollowTheChosenListAndPriceChanges(t *testing.T) {
 	s := newLinksSetup(t)
 	ctx := s.client.Context()
 	other := s.client.Create(factories.PriceList.Recycle(s.workspace), func(l *models.PriceList) { l.Name = "Otra" })
@@ -108,14 +201,11 @@ func TestPriceBookIsCachedPerListAndFollowsPriceChanges(t *testing.T) {
 	price := func(list int64, want string) {
 		t.Helper()
 		admin.Get(fmt.Sprintf("/admin/%d/price-book?price_list_id=%d", s.workspace.ID, list)).AssertOK().
-			AssertProp("products.0.tiers.0.unit_price_cents", want)
+			AssertProp("products.data.0.tiers.0.unit_price_cents", want)
 	}
 	price(s.list.ID, "1000")
 	price(other.ID, "700")
 	price(s.list.ID, "1000")
-	if got := services.From(ctx).CatalogPages.Len(); got != 2 {
-		t.Fatalf("cached pages = %d, want one per price list", got)
-	}
 	if _, err := db.Table("price_list_items").WhereEq("price_list_id", s.list.ID).
 		Update(ctx, db.Values{"unit_price_cents": 1500}); err != nil {
 		t.Fatal(err)

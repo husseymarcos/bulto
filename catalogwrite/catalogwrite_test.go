@@ -33,8 +33,6 @@ func newWriteSetup(t *testing.T) writeSetup {
 	}
 }
 
-func cents(value int64) *int64 { return &value }
-
 func (s writeSetup) price(t *testing.T, tierID int64) *int64 {
 	t.Helper()
 	item, err := model.Query[models.PriceListItem]().
@@ -111,7 +109,7 @@ func TestReimportPreservesCuratedLinkPicks(t *testing.T) {
 	if applied, errs := s.apply(t, catalogwrite.Row{
 		Category: &category,
 		Patch:    catalogwrite.ProductPatch{SKU: "TAZA-12", Name: "Taza", Description: &description},
-		Tier:     unit, PriceCents: cents(1000),
+		Tier:     unit, PriceCents: new(int64(1000)),
 	}); applied != 1 {
 		t.Fatalf("first import errors = %+v", errs)
 	}
@@ -139,7 +137,7 @@ func TestReimportPreservesCuratedLinkPicks(t *testing.T) {
 	unit.UnitsPerPack = 2
 	if applied, errs := s.apply(t, catalogwrite.Row{
 		Patch: catalogwrite.ProductPatch{SKU: "TAZA-12", Name: "Taza grande"},
-		Tier:  unit, PriceCents: cents(2000),
+		Tier:  unit, PriceCents: new(int64(2000)),
 	}); applied != 1 {
 		t.Fatalf("second import errors = %+v", errs)
 	}
@@ -417,5 +415,19 @@ func TestSaveProductRejectsDuplicateSKUAndForeignCategory(t *testing.T) {
 	renamed.SKU = "TAZA-13"
 	if _, err := s.writes.SaveProduct(ctx, product, renamed); err != nil {
 		t.Fatalf("rename own SKU: %v", err)
+	}
+	// A valid category plus a free SKU saves cleanly (both verdict bits 0),
+	// and a taken SKU under a valid category still reports the SKU.
+	category, err := s.writes.SaveCategory(ctx, models.Category{}, "Bazar", "bazar")
+	if err != nil {
+		t.Fatal(err)
+	}
+	withCategory := renamed
+	withCategory.CategoryID = &category.ID
+	if _, err := s.writes.SaveProduct(ctx, product, withCategory); err != nil {
+		t.Fatalf("save with valid category: %v", err)
+	}
+	if _, err := s.writes.SaveProduct(ctx, models.Product{}, withCategory); !errors.Is(err, catalogwrite.ErrSKUInUse) {
+		t.Fatalf("duplicate SKU with valid category err = %v, want ErrSKUInUse", err)
 	}
 }

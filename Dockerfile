@@ -8,7 +8,12 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY vite.config.ts tsconfig.json ./
-COPY resources ./resources
+# Only copy paths Vite and Tailwind actually read (`@source '../js'` in app.css);
+# excluding resources/views and resources/resources.go prevents Go template edits
+# from busting the frontend Docker layer.
+COPY resources/css ./resources/css
+COPY resources/js ./resources/js
+COPY resources/images ./resources/images
 COPY public ./public
 # /demo bundles the seeder's product photos (resources/js/demo/catalog.ts).
 # Without them its import.meta.glob matches nothing and the build still passes.

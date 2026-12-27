@@ -10,6 +10,7 @@ import (
 
 	"go.laravel.com/db"
 	"go.laravel.com/model"
+	"go.laravel.com/queue"
 	"go.laravel.com/storage"
 
 	"app/catalogwrite"
@@ -35,6 +36,10 @@ type ImportCatalog struct {
 }
 
 func (ImportCatalog) JobName() string { return "import-catalog" }
+
+// JobOptions routes imports to their own lane (config/deploy.yml): one
+// writer-bound worker, so an import never waits behind photo jobs.
+func (ImportCatalog) JobOptions() queue.Options { return queue.Options{Queue: "imports"} }
 
 func (j ImportCatalog) Handle(ctx context.Context) error {
 	imp, err := model.Find[models.CatalogImport](ctx, j.ImportID)
@@ -155,17 +160,23 @@ func rowMessage(ctx context.Context, row spreadsheet.Row, err error) string {
 	return "no pudimos guardar esta fila. Volvé a subir el archivo."
 }
 
+const maxImportBytes = 32 << 20
+
 func readStored(ctx context.Context, storagePath string) ([]byte, error) {
 	file, err := storage.ReadStream(ctx, storagePath)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, 32<<20))
+	return readImportBytes(file, maxImportBytes)
+}
+
+func readImportBytes(r io.Reader, limit int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(data) == 32<<20 {
+	if int64(len(data)) > limit {
 		return nil, fmt.Errorf("file exceeds the 32 MiB import limit")
 	}
 	return data, nil

@@ -48,9 +48,6 @@ export function formatMoneyInput(cents: MoneyCents | null | undefined): string {
     return fraction ? `${whole},${fraction.toString().padStart(2, '0')}` : whole;
 }
 
-/** Alias kept for existing imports; formatMoneyInput is the canonical name. */
-export const moneyInput = formatMoneyInput;
-
 /** Compact display: "$999", "$12k", "$1.5M". Integer BigInt rounding, no floats. */
 export function formatCompactMoney(cents: MoneyCents | null | undefined, currency: string): string {
     if (cents === null || cents === undefined) return 'A cotizar';

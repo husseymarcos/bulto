@@ -1,5 +1,5 @@
 import { router, useForm } from '@inertiajs/react';
-import { ImagePlus, LoaderCircle } from 'lucide-react';
+import { ImagePlus, LoaderCircle } from '../../components/icons';
 import { useRef, useState } from 'react';
 import { AdminShell, Field, adminUrl, type Workspace } from '../../components/Admin';
 import { CompanyMark, type Logo } from '../../components/Catalog';

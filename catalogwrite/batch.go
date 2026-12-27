@@ -14,7 +14,9 @@ import (
 	"go.laravel.com/model"
 
 	pricing "app/internal/catalog"
+	"app/internal/sqlutil"
 	"app/models"
+	"app/pricelists"
 )
 
 // Batch is preloaded catalog state for applying many import-style rows
@@ -120,42 +122,113 @@ func (w Writer) NewBatch(ctx context.Context, priceListID int64, categoryNames, 
 		}
 	}
 	slices.Sort(uniqSKUs)
-	productIDs := make([]int64, 0, len(uniqSKUs))
-	if len(uniqSKUs) > 0 {
-		products, err := getWhereIn(ctx, scoped[models.Product](w.workspaceID), "sku", uniqSKUs)
-		if err != nil {
-			return nil, err
-		}
-		for _, p := range products {
-			b.productsBySKU[p.SKU] = p
-			productIDs = append(productIDs, p.ID)
-		}
-	}
-	slices.Sort(productIDs)
-	tierIDs := make([]int64, 0, len(productIDs))
-	if len(productIDs) > 0 {
-		tiers, err := getWhereIn(ctx, scoped[models.PackagingTier](w.workspaceID).
-			OrderBy("sort_order").OrderBy("id"), "product_id", productIDs)
-		if err != nil {
-			return nil, err
-		}
-		for _, tier := range tiers {
-			b.tiersByProductID[tier.ProductID] = append(b.tiersByProductID[tier.ProductID], tier)
-			tierIDs = append(tierIDs, tier.ID)
-		}
-	}
-	slices.Sort(tierIDs)
-	if len(tierIDs) > 0 {
-		items, err := getWhereIn(ctx, scoped[models.PriceListItem](w.workspaceID).
-			WhereEq("price_list_id", priceListID), "packaging_tier_id", tierIDs)
-		if err != nil {
-			return nil, err
-		}
-		for _, item := range items {
-			b.pricesByTierID[item.PackagingTierID] = item
-		}
+	if err := b.preloadProducts(ctx, uniqSKUs); err != nil {
+		return nil, err
 	}
 	return b, nil
+}
+
+// batchRow is one joined preload row: every column of the product (p_),
+// one of its tiers (t_, null when it has none), and that tier's item in
+// the batch's price list (i_, null when unpriced there). The tables share
+// column names, so the aliases are explicit.
+type batchRow struct {
+	PID          int64              `db:"p_id"`
+	PWorkspaceID int64              `db:"p_workspace_id"`
+	PCategoryID  *int64             `db:"p_category_id"`
+	PSKU         string             `db:"p_sku"`
+	PName        string             `db:"p_name"`
+	PDescription *string            `db:"p_description"`
+	PStockStatus models.StockStatus `db:"p_stock_status"`
+	PActive      bool               `db:"p_active"`
+	PSortOrder   int64              `db:"p_sort_order"`
+	PCreatedAt   time.Time          `db:"p_created_at"`
+	PUpdatedAt   time.Time          `db:"p_updated_at"`
+
+	TID           *int64     `db:"t_id"`
+	TWorkspaceID  *int64     `db:"t_workspace_id"`
+	TProductID    *int64     `db:"t_product_id"`
+	TLabel        *string    `db:"t_label"`
+	TUnitsPerPack *int64     `db:"t_units_per_pack"`
+	TMinPacks     *int64     `db:"t_min_packs"`
+	TSortOrder    *int64     `db:"t_sort_order"`
+	TCreatedAt    *time.Time `db:"t_created_at"`
+	TUpdatedAt    *time.Time `db:"t_updated_at"`
+
+	IID              *int64     `db:"i_id"`
+	IWorkspaceID     *int64     `db:"i_workspace_id"`
+	IPriceListID     *int64     `db:"i_price_list_id"`
+	IPackagingTierID *int64     `db:"i_packaging_tier_id"`
+	IUnitPriceCents  *int64     `db:"i_unit_price_cents"`
+	IPackPriceCents  *int64     `db:"i_pack_price_cents"`
+	ICreatedAt       *time.Time `db:"i_created_at"`
+	IUpdatedAt       *time.Time `db:"i_updated_at"`
+}
+
+// preloadProducts fills productsBySKU, tiersByProductID, and
+// pricesByTierID with one joined scan per SKU chunk, replacing three
+// chunked IN-queries. SKUs are unique per workspace and items unique per
+// (price list, tier), so the join neither multiplies products nor tiers;
+// the qualified tier order keeps each product's tier sequence identical
+// to the old global sort. All three tables are workspace-scoped in the
+// join conditions, as the separate scoped queries were.
+func (b *Batch) preloadProducts(ctx context.Context, uniqSKUs []string) error {
+	for chunk := range slices.Chunk(uniqSKUs, maxBound) {
+		rows, err := db.Table("products").
+			LeftJoinOn("packaging_tiers", func(q *db.Query) *db.Query {
+				return q.WhereColumn("packaging_tiers.product_id", "=", "products.id").
+					WhereColumn("packaging_tiers.workspace_id", "=", "products.workspace_id")
+			}).
+			LeftJoinOn("price_list_items", func(q *db.Query) *db.Query {
+				return q.WhereColumn("price_list_items.packaging_tier_id", "=", "packaging_tiers.id").
+					WhereColumn("price_list_items.workspace_id", "=", "products.workspace_id").
+					WhereEq("price_list_items.price_list_id", b.priceListID)
+			}).
+			WhereEq("products.workspace_id", b.workspaceID).
+			WhereIn("products.sku", chunk).
+			Select("products.id as p_id", "products.workspace_id as p_workspace_id", "products.category_id as p_category_id",
+				"products.sku as p_sku", "products.name as p_name", "products.description as p_description",
+				"products.stock_status as p_stock_status", "products.active as p_active", "products.sort_order as p_sort_order",
+				"products.created_at as p_created_at", "products.updated_at as p_updated_at",
+				"packaging_tiers.id as t_id", "packaging_tiers.workspace_id as t_workspace_id", "packaging_tiers.product_id as t_product_id",
+				"packaging_tiers.label as t_label", "packaging_tiers.units_per_pack as t_units_per_pack", "packaging_tiers.min_packs as t_min_packs",
+				"packaging_tiers.sort_order as t_sort_order", "packaging_tiers.created_at as t_created_at", "packaging_tiers.updated_at as t_updated_at",
+				"price_list_items.id as i_id", "price_list_items.workspace_id as i_workspace_id", "price_list_items.price_list_id as i_price_list_id",
+				"price_list_items.packaging_tier_id as i_packaging_tier_id", "price_list_items.unit_price_cents as i_unit_price_cents",
+				"price_list_items.pack_price_cents as i_pack_price_cents", "price_list_items.created_at as i_created_at", "price_list_items.updated_at as i_updated_at").
+			OrderBy("packaging_tiers.sort_order").OrderBy("packaging_tiers.id").
+			Get[batchRow](ctx)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if _, ok := b.productsBySKU[row.PSKU]; !ok {
+				b.productsBySKU[row.PSKU] = models.Product{
+					ID: row.PID, WorkspaceID: row.PWorkspaceID, CategoryID: row.PCategoryID,
+					SKU: row.PSKU, Name: row.PName, Description: row.PDescription,
+					StockStatus: row.PStockStatus, Active: row.PActive, SortOrder: row.PSortOrder,
+					CreatedAt: row.PCreatedAt, UpdatedAt: row.PUpdatedAt,
+				}
+			}
+			if row.TID == nil {
+				continue
+			}
+			tierID := *row.TID
+			b.tiersByProductID[row.PID] = append(b.tiersByProductID[row.PID], models.PackagingTier{
+				ID: tierID, WorkspaceID: *row.TWorkspaceID, ProductID: *row.TProductID,
+				Label: *row.TLabel, UnitsPerPack: *row.TUnitsPerPack, MinPacks: *row.TMinPacks,
+				SortOrder: *row.TSortOrder, CreatedAt: *row.TCreatedAt, UpdatedAt: *row.TUpdatedAt,
+			})
+			if row.IID != nil {
+				b.pricesByTierID[tierID] = models.PriceListItem{
+					ID: *row.IID, WorkspaceID: *row.IWorkspaceID, PriceListID: *row.IPriceListID,
+					PackagingTierID: *row.IPackagingTierID, UnitPriceCents: *row.IUnitPriceCents,
+					PackPriceCents: row.IPackPriceCents, CreatedAt: *row.ICreatedAt, UpdatedAt: *row.IUpdatedAt,
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // ApplyRows writes rows in order, isolating each row's failure: a row that
@@ -239,7 +312,6 @@ type stagedBatch struct {
 	// resized holds stored tiers whose units per pack changed.
 	resized []int64
 
-	catRemap  map[int64]int64
 	prodRemap map[int64]int64
 	tierRemap map[int64]int64
 	nextTemp  int64
@@ -286,7 +358,6 @@ func (b *Batch) newStagedBatch(rows []Row) *stagedBatch {
 		products:      make(map[string]*stagedProduct, len(rows)),
 		tiers:         make(map[int64][]*stagedTier, len(rows)),
 		prices:        make(map[int64]*stagedItem, len(rows)),
-		catRemap:      map[int64]int64{},
 		prodRemap:     map[int64]int64{},
 		tierRemap:     map[int64]int64{},
 	}
@@ -324,13 +395,6 @@ func (s *stagedBatch) categorySlug(name string) string {
 func (s *stagedBatch) tempID() int64 {
 	s.nextTemp--
 	return s.nextTemp
-}
-
-func (s *stagedBatch) resolveCat(id int64) int64 {
-	if id < 0 {
-		return s.catRemap[id]
-	}
-	return id
 }
 
 func (s *stagedBatch) resolveProd(id int64) int64 {
@@ -409,13 +473,13 @@ func (s *stagedBatch) stageRow(row Row) (*stagedTier, error) {
 	var price *pricing.TierPrice
 	switch {
 	case row.PackPriceCents != nil:
-		if err := validatePrice(*row.PackPriceCents); err != nil {
+		if err := pricelists.ValidateCents(*row.PackPriceCents); err != nil {
 			return nil, err
 		}
 		closed := pricing.PerPack(*row.PackPriceCents, row.Tier.UnitsPerPack)
 		price = &closed
 	case row.PriceCents != nil:
-		if err := validatePrice(*row.PriceCents); err != nil {
+		if err := pricelists.ValidateCents(*row.PriceCents); err != nil {
 			return nil, err
 		}
 		unit := pricing.PerUnit(*row.PriceCents)
@@ -564,9 +628,7 @@ func (s *stagedBatch) flush(ctx context.Context) error {
 		var rows []db.Values
 		for _, c := range s.newCategories {
 			if f, ok := found[c.Slug]; ok {
-				temp := c.ID
 				*c = f
-				s.catRemap[temp] = f.ID
 				continue
 			}
 			rows = append(rows, db.Values{
@@ -591,16 +653,30 @@ func (s *stagedBatch) flush(ctx context.Context) error {
 				if !ok {
 					return fmt.Errorf("catalogwrite: category %q not returned by insert", c.Slug)
 				}
-				temp := c.ID
 				*c = ic
-				s.catRemap[temp] = ic.ID
 			}
 		}
 	}
 
-	// Product updates via a single prepared statement in ascending ID order.
+	// Product updates in ascending ID order.
 	if len(s.productUpdates) > 0 {
-		if err := s.flushProductUpdates(ctx, ws, now); err != nil {
+		err := bulkUpdate(ctx, "products",
+			[]string{"name", "description", "category_id", "stock_status", "active"},
+			ws, now, s.productUpdates,
+			func(sp *stagedProduct) int64 { return sp.ID },
+			func(args []any, sp *stagedProduct) []any {
+				var catVal any
+				if sp.CategoryID != nil {
+					catVal = *sp.CategoryID
+				}
+				var descVal any
+				if sp.Description != nil {
+					descVal = *sp.Description
+				}
+				return append(args, sp.ID, sp.Name, descVal, catVal, string(sp.StockStatus), sp.Active)
+			},
+		)
+		if err != nil {
 			return err
 		}
 	}
@@ -636,9 +712,17 @@ func (s *stagedBatch) flush(ctx context.Context) error {
 		}
 	}
 
-	// Tier updates via a single prepared statement in ascending ID order.
+	// Tier updates in ascending ID order.
 	if len(s.tierUpdates) > 0 {
-		if err := s.flushTierUpdates(ctx, ws, now); err != nil {
+		err := bulkUpdate(ctx, "packaging_tiers",
+			[]string{"label", "units_per_pack", "min_packs"},
+			ws, now, s.tierUpdates,
+			func(st *stagedTier) int64 { return st.ID },
+			func(args []any, st *stagedTier) []any {
+				return append(args, st.ID, st.Label, st.UnitsPerPack, st.MinPacks)
+			},
+		)
+		if err != nil {
 			return err
 		}
 		if err := dropPackPrices(ctx, ws, s.resized); err != nil {
@@ -680,9 +764,17 @@ func (s *stagedBatch) flush(ctx context.Context) error {
 		}
 	}
 
-	// Price updates via a single prepared statement in ascending ID order.
+	// Price updates in ascending ID order.
 	if len(s.itemUpdates) > 0 {
-		if err := s.flushItemUpdates(ctx, ws, now); err != nil {
+		err := bulkUpdate(ctx, "price_list_items",
+			[]string{"unit_price_cents", "pack_price_cents"},
+			ws, now, s.itemUpdates,
+			func(si *stagedItem) int64 { return si.ID },
+			func(args []any, si *stagedItem) []any {
+				return append(args, si.ID, si.UnitPriceCents, si.PackPriceCents)
+			},
+		)
+		if err != nil {
 			return err
 		}
 	}
@@ -727,10 +819,6 @@ func (s *stagedBatch) commit(b *Batch) {
 	}
 	for sku, sp := range s.products {
 		p := sp.Product
-		if p.CategoryID != nil {
-			v := s.resolveCat(*p.CategoryID)
-			p.CategoryID = &v
-		}
 		if sp.isNew || sp.dirty {
 			p.UpdatedAt = s.now
 		}
@@ -743,9 +831,6 @@ func (s *stagedBatch) commit(b *Batch) {
 		out := make([]models.PackagingTier, len(list))
 		for i, st := range list {
 			t := st.PackagingTier
-			if t.ProductID < 0 {
-				t.ProductID = s.prodRemap[t.ProductID]
-			}
 			if st.isNew || st.dirty {
 				t.UpdatedAt = s.now
 			}
@@ -755,9 +840,6 @@ func (s *stagedBatch) commit(b *Batch) {
 	}
 	for _, si := range s.prices {
 		it := si.PriceListItem
-		if it.PackagingTierID < 0 {
-			it.PackagingTierID = s.tierRemap[it.PackagingTierID]
-		}
 		if si.isNew || si.dirty {
 			it.UpdatedAt = s.now
 		}
@@ -801,53 +883,66 @@ func nextStagedTierSortOrder(siblings []*stagedTier) int64 {
 	return sortOrder
 }
 
-func bindPlaceholders(d db.Dialect, query string) string {
-	if d != db.Postgres {
-		return query
-	}
-	var sb strings.Builder
-	sb.Grow(len(query) + 16)
-	n := 0
-	for i := 0; i < len(query); i++ {
-		if query[i] == '?' {
-			n++
-			fmt.Fprintf(&sb, "$%d", n)
-		} else {
-			sb.WriteByte(query[i])
-		}
-	}
-	return sb.String()
-}
-
-func (s *stagedBatch) flushProductUpdates(ctx context.Context, workspaceID int64, now time.Time) error {
-	slices.SortFunc(s.productUpdates, func(a, b *stagedProduct) int { return cmp.Compare(a.ID, b.ID) })
+func bulkUpdate[T any](
+	ctx context.Context,
+	table string,
+	columns []string,
+	workspaceID int64,
+	now time.Time,
+	rows []T,
+	idOf func(T) int64,
+	appendRow func(args []any, row T) []any,
+) error {
+	slices.SortFunc(rows, func(a, b T) int { return cmp.Compare(idOf(a), idOf(b)) })
 	conn := db.From(ctx)
 	const chunk = 500
+
+	var prefix strings.Builder
+	prefix.WriteString("WITH v(id")
+	for _, col := range columns {
+		prefix.WriteString(", ")
+		prefix.WriteString(col)
+	}
+	prefix.WriteString(") AS (VALUES ")
+
+	tuple := "(" + strings.Repeat("?,", len(columns)) + "?)"
+
+	var suffix strings.Builder
+	suffix.WriteString(") UPDATE ")
+	suffix.WriteString(table)
+	suffix.WriteString(" SET ")
+	for _, col := range columns {
+		suffix.WriteString(col)
+		suffix.WriteString(" = v.")
+		suffix.WriteString(col)
+		suffix.WriteString(", ")
+	}
+	suffix.WriteString("updated_at = ? FROM v WHERE ")
+	suffix.WriteString(table)
+	suffix.WriteString(".workspace_id = ? AND ")
+	suffix.WriteString(table)
+	suffix.WriteString(".id = v.id")
+
+	prefixStr := prefix.String()
+	suffixStr := suffix.String()
+	colsPerRow := len(columns) + 1
+
 	var sb strings.Builder
-	for start := 0; start < len(s.productUpdates); start += chunk {
-		part := s.productUpdates[start:min(start+chunk, len(s.productUpdates))]
+	for part := range slices.Chunk(rows, chunk) {
 		sb.Reset()
-		sb.Grow(256 + len(part)*20)
-		sb.WriteString("WITH v(id, name, description, category_id, stock_status, active) AS (VALUES ")
-		args := make([]any, 0, len(part)*6+2)
-		for i, sp := range part {
+		sb.Grow(len(prefixStr) + len(suffixStr) + len(part)*(len(tuple)+1))
+		sb.WriteString(prefixStr)
+		args := make([]any, 0, len(part)*colsPerRow+2)
+		for i, row := range part {
 			if i > 0 {
 				sb.WriteByte(',')
 			}
-			sb.WriteString("(?,?,?,?,?,?)")
-			var catVal any
-			if sp.CategoryID != nil {
-				catVal = s.resolveCat(*sp.CategoryID)
-			}
-			var descVal any
-			if sp.Description != nil {
-				descVal = *sp.Description
-			}
-			args = append(args, sp.ID, sp.Name, descVal, catVal, string(sp.StockStatus), sp.Active)
+			sb.WriteString(tuple)
+			args = appendRow(args, row)
 		}
-		sb.WriteString(") UPDATE products SET name = v.name, description = v.description, category_id = v.category_id, stock_status = v.stock_status, active = v.active, updated_at = ? FROM v WHERE products.workspace_id = ? AND products.id = v.id")
+		sb.WriteString(suffixStr)
 		args = append(args, now, workspaceID)
-		res, err := conn.ExecContext(ctx, bindPlaceholders(conn.Dialect(), sb.String()), args...)
+		res, err := conn.ExecContext(ctx, sqlutil.RebindPlaceholders(conn.Dialect(), sb.String()), args...)
 		if err != nil {
 			return err
 		}
@@ -856,77 +951,7 @@ func (s *stagedBatch) flushProductUpdates(ctx context.Context, workspaceID int64
 			return err
 		}
 		if n != int64(len(part)) {
-			return fmt.Errorf("catalogwrite: bulk update of products affected %d rows, want %d", n, len(part))
-		}
-	}
-	return nil
-}
-
-func (s *stagedBatch) flushTierUpdates(ctx context.Context, workspaceID int64, now time.Time) error {
-	slices.SortFunc(s.tierUpdates, func(a, b *stagedTier) int { return cmp.Compare(a.ID, b.ID) })
-	conn := db.From(ctx)
-	const chunk = 500
-	var sb strings.Builder
-	for start := 0; start < len(s.tierUpdates); start += chunk {
-		part := s.tierUpdates[start:min(start+chunk, len(s.tierUpdates))]
-		sb.Reset()
-		sb.Grow(220 + len(part)*12)
-		sb.WriteString("WITH v(id, label, units_per_pack, min_packs) AS (VALUES ")
-		args := make([]any, 0, len(part)*4+2)
-		for i, st := range part {
-			if i > 0 {
-				sb.WriteByte(',')
-			}
-			sb.WriteString("(?,?,?,?)")
-			args = append(args, st.ID, st.Label, st.UnitsPerPack, st.MinPacks)
-		}
-		sb.WriteString(") UPDATE packaging_tiers SET label = v.label, units_per_pack = v.units_per_pack, min_packs = v.min_packs, updated_at = ? FROM v WHERE packaging_tiers.workspace_id = ? AND packaging_tiers.id = v.id")
-		args = append(args, now, workspaceID)
-		res, err := conn.ExecContext(ctx, bindPlaceholders(conn.Dialect(), sb.String()), args...)
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n != int64(len(part)) {
-			return fmt.Errorf("catalogwrite: bulk update of packaging_tiers affected %d rows, want %d", n, len(part))
-		}
-	}
-	return nil
-}
-
-func (s *stagedBatch) flushItemUpdates(ctx context.Context, workspaceID int64, now time.Time) error {
-	slices.SortFunc(s.itemUpdates, func(a, b *stagedItem) int { return cmp.Compare(a.ID, b.ID) })
-	conn := db.From(ctx)
-	const chunk = 500
-	var sb strings.Builder
-	for start := 0; start < len(s.itemUpdates); start += chunk {
-		part := s.itemUpdates[start:min(start+chunk, len(s.itemUpdates))]
-		sb.Reset()
-		sb.Grow(180 + len(part)*8)
-		sb.WriteString("WITH v(id, unit_price_cents, pack_price_cents) AS (VALUES ")
-		args := make([]any, 0, len(part)*3+2)
-		for i, si := range part {
-			if i > 0 {
-				sb.WriteByte(',')
-			}
-			sb.WriteString("(?,?,?)")
-			args = append(args, si.ID, si.UnitPriceCents, si.PackPriceCents)
-		}
-		sb.WriteString(") UPDATE price_list_items SET unit_price_cents = v.unit_price_cents, pack_price_cents = v.pack_price_cents, updated_at = ? FROM v WHERE price_list_items.workspace_id = ? AND price_list_items.id = v.id")
-		args = append(args, now, workspaceID)
-		res, err := conn.ExecContext(ctx, bindPlaceholders(conn.Dialect(), sb.String()), args...)
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n != int64(len(part)) {
-			return fmt.Errorf("catalogwrite: bulk update of price_list_items affected %d rows, want %d", n, len(part))
+			return fmt.Errorf("catalogwrite: bulk update of %s affected %d rows, want %d", table, n, len(part))
 		}
 	}
 	return nil

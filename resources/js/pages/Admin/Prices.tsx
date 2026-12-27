@@ -153,7 +153,11 @@ export default function Prices({
                 {products.data.map((product) => (
                     <section key={product.id} aria-labelledby={`price-product-${product.id}`}>
                         <div className="admin-price-product flex items-center gap-3">
-                            <ProductImage src={photos[product.id] ?? null} className="size-12 shrink-0 rounded-lg" />
+                            <ProductImage
+                                src={photos[product.id] ?? null}
+                                className="size-12 shrink-0 rounded-lg"
+                                sizes="3rem"
+                            />
                             <div>
                                 <h2 id={`price-product-${product.id}`}>{product.name}</h2>
                                 <small>{product.sku}</small>

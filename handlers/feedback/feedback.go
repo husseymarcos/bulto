@@ -59,20 +59,31 @@ func Store(r *web.Request) *web.Response {
 		memberRole    string
 	)
 	if form.WorkspaceID != nil {
-		member, err := models.ActiveMember(r, user.ID, *form.WorkspaceID)
-		if db.IsNotFound(err) {
+		// One read replaces ActiveMember plus the workspace fetch: the
+		// same three conditions ActiveMember uses, joined so the role
+		// and the workspace name come back together. The unique
+		// (workspace_id, user_id) key caps the join at one row.
+		type memberWorkspace struct {
+			Role          models.Role `db:"role"`
+			WorkspaceName string      `db:"workspace_name"`
+		}
+		rows, err := db.Table("workspace_members").
+			Join("workspaces", "workspaces.id", "=", "workspace_members.workspace_id").
+			WhereEq("workspace_members.workspace_id", *form.WorkspaceID).
+			WhereEq("workspace_members.user_id", user.ID).
+			WhereEq("workspace_members.active", true).
+			Select("workspace_members.role", "workspaces.name as workspace_name").
+			Limit(1).
+			Get[memberWorkspace](r)
+		if err != nil {
+			return web.Fail(err)
+		}
+		if len(rows) == 0 {
 			return web.Abort(http.StatusForbidden)
 		}
-		if err != nil {
-			return web.Fail(err)
-		}
-		workspace, err := model.Find[models.Workspace](r, *form.WorkspaceID)
-		if err != nil {
-			return web.Fail(err)
-		}
 		workspaceID = form.WorkspaceID
-		workspaceName = workspace.Name
-		memberRole = string(member.Role)
+		workspaceName = rows[0].WorkspaceName
+		memberRole = string(rows[0].Role)
 	}
 
 	record := models.FeedbackMessage{
@@ -114,7 +125,17 @@ func normalizePath(raw string) string {
 		return ""
 	}
 	if len(raw) > 255 {
-		return raw[:255]
+		return truncateUTF8(raw, 255)
 	}
 	return raw
+}
+
+func truncateUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	for maxBytes > 0 && !utf8.RuneStart(s[maxBytes]) {
+		maxBytes--
+	}
+	return s[:maxBytes]
 }

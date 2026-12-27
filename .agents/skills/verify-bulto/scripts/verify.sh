@@ -26,19 +26,8 @@ load() {
     source "$d/env"
 }
 
-# Run a Go or Vite build without overlapping other agents' builds: the host has
-# 7.7 GB RAM. Waiting on a lock, not on process names, because a name also
-# matches the shell that called this script, which then waits for itself.
-heavy() {
-    local gate=$CACHE/bulto-heavy
-    if [ -n "$(find "/proc/$$/fd" -lname "$gate.*" 2>/dev/null)" ]; then
-        "$@" # the caller already runs under the gate and holds a slot
-    elif [ -x "$gate" ]; then
-        "$gate" "$@"
-    else
-        flock "$ROOT/build.lock" "$@"
-    fi
-}
+# Take a build slot, so builds of several agents don't run out of memory.
+heavy() { "$REPO/scripts/heavy" "$@"; }
 
 # Everything `npm run build` reads, tracked or not.
 frontend_state() {

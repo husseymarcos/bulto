@@ -46,18 +46,64 @@ func (v Visit) RecordEvent(ctx context.Context, in EventInput) error {
 		if in.ProductID == nil || *in.ProductID < 1 {
 			return ErrMissingProduct
 		}
-		offered, err := v.Offer.Offers(ctx, *in.ProductID)
-		if err != nil {
+		event.ProductID = in.ProductID
+		// One probe trip answers offered + already-recorded (the atomic
+		// insert below stays authoritative). Not-offered still precedes
+		// the session failure, as the sequential checks ordered them.
+		offered, recorded, err := intent.ProbeProductBeacon(ctx, v.Link, v.Buyer, event)
+		if err != nil && !errors.Is(err, intent.ErrNoSession) {
 			return err
 		}
-		if !offered {
-			return ErrProductNotOffered
-		}
-		event.ProductID = in.ProductID
+		return v.recordProbed(ctx, in, offered, recorded, err)
 	case models.EventSearch:
 		if in.Query != nil {
 			event.Query = *in.Query
 		}
 	}
 	return intent.Record(ctx, v.Link, v.Buyer, event)
+}
+
+// RecordProbedEvent stores one beacon event whose folded probe
+// (intent.ProbeBeacon) already resolved the link and answered the
+// offered and already-recorded questions, so the handler path needs
+// no trip beyond the probe and the insert. The probe bits are read
+// only after the quote-submit, locked, and missing-product checks
+// pass — locked from the scanned PIN hash BuyerFromRequest paired
+// with the probe's link subset — and the session or empty-query
+// failure precedes the recorded bit, matching RecordEvent's order.
+// InsertBeacon's atomic NOT EXISTS stays authoritative when the
+// probe's fast path misses a racing duplicate.
+func (v Visit) RecordProbedEvent(ctx context.Context, in EventInput, probe intent.BeaconProbe) error {
+	return v.recordProbed(ctx, in, probe.Offered, probe.Recorded, probe.SessErr)
+}
+
+func (v Visit) recordProbed(ctx context.Context, in EventInput, offered, recorded bool, sessErr error) error {
+	if in.Type == models.EventQuoteSubmit {
+		return ErrQuoteSubmitBeacon
+	}
+	if in.Type != models.EventLinkOpen && v.Locked() {
+		return ErrLocked
+	}
+	event := intent.Event{Type: in.Type, SessionToken: in.FallbackSessionToken}
+	switch in.Type {
+	case models.EventProductView, models.EventAddToCart:
+		if in.ProductID == nil || *in.ProductID < 1 {
+			return ErrMissingProduct
+		}
+		event.ProductID = in.ProductID
+		if !offered {
+			return ErrProductNotOffered
+		}
+	case models.EventSearch:
+		if in.Query != nil {
+			event.Query = *in.Query
+		}
+	}
+	if sessErr != nil {
+		return sessErr
+	}
+	if recorded {
+		return nil
+	}
+	return intent.InsertBeacon(ctx, v.Link, v.Buyer, event)
 }

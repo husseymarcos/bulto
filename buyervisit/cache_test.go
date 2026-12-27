@@ -38,6 +38,8 @@ func TestPageCacheHitsAndVersionInvalidation(t *testing.T) {
 		p.SKU = "SKU-HTML"
 		p.Name = `Lámpara <script>&"100W"</script>`
 		p.CategoryID = &cat.ID
+		desc := "Descripción que no viaja en la primera carga"
+		p.Description = &desc
 	})
 	tier := client.Create(factories.PackagingTier.Recycle(ws).
 		For("product", prod).State(factories.Units("Caja x12", 12, 1)))
@@ -78,8 +80,14 @@ func TestPageCacheHitsAndVersionInvalidation(t *testing.T) {
 	if cache.Len() != 1 {
 		t.Fatalf("cache.Len() = %d, want 1", cache.Len())
 	}
+	// The buyer payload carries no descriptions, and is byte-identical
+	// to the direct uncached encoding (the buyer scans load no
+	// descriptions, so the raw page marshals as it stands).
+	if bytes.Contains(got1.ProductsJSON, []byte("Descripción que no viaja")) {
+		t.Fatalf("buyer products JSON carries a description: %s", got1.ProductsJSON)
+	}
 	if !bytes.Equal(got1.ProductsJSON, wantProducts) {
-		t.Fatalf("products JSON mismatch:\ngot:  %s\nwant: %s", got1.ProductsJSON, wantProducts)
+		t.Fatalf("buyer products JSON mismatch:\ngot:  %s\nwant: %s", got1.ProductsJSON, wantProducts)
 	}
 	if !bytes.Equal(got1.CategoriesJSON, wantCategories) {
 		t.Fatalf("categories JSON mismatch:\ngot:  %s\nwant: %s", got1.CategoriesJSON, wantCategories)
@@ -356,18 +364,6 @@ func TestPageCacheScopeFullDeduplicatesAcrossLinks(t *testing.T) {
 	}
 	if !bytes.Equal(gotFull2.ProductsJSON, gotFull1.ProductsJSON) || !bytes.Equal(gotFull2.CategoriesJSON, gotFull1.CategoriesJSON) {
 		t.Fatalf("second ScopeFull link returned different payload")
-	}
-
-	// PriceBook on the same price list also shares the ScopeFull entry.
-	gotPriceBook, err := cache.PriceBook(noDB, ws, list)
-	if err != nil {
-		t.Fatalf("PriceBook missed shared ScopeFull cache: %v", err)
-	}
-	if cache.Len() != 1 {
-		t.Fatalf("cache.Len() = %d after PriceBook, want 1", cache.Len())
-	}
-	if !bytes.Equal(gotPriceBook.ProductsJSON, gotFull1.ProductsJSON) {
-		t.Fatalf("PriceBook returned different payload")
 	}
 
 	// A locked PIN-protected ScopeFull link must still return an empty locked page

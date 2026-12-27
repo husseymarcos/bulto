@@ -12,8 +12,8 @@ import (
 // cache lifetimes to static icons in public/.
 //
 // An uploaded image never changes under its path: originals and logos have
-// random names, and a thumbnail is named after its photo's row ID, which the
-// database never reuses. Thumbnails made in another way need another name.
+// random names, and a thumbnail is named after its width and its photo's row
+// ID, which the database never reuses. Thumbnails made in another way need another name.
 type staticCacheHeaders struct{}
 
 func (staticCacheHeaders) Handle(r *web.Request, next web.Next) *web.Response {

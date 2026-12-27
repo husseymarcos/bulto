@@ -32,6 +32,14 @@ func ParseCurrency(s string) (Currency, error) {
 	return "", fmt.Errorf("%w: %q", ErrUnknownCurrency, s)
 }
 
+func (c Currency) validate() error {
+	if c == USD || c == ARS {
+		return nil
+	}
+	_, err := ParseCurrency(string(c))
+	return err
+}
+
 func (c Currency) symbol() string {
 	if c == USD {
 		return "US$"
@@ -45,40 +53,32 @@ type Money struct {
 	Currency Currency
 }
 
-// String formats money for Spanish-speaking buyers: "US$ 1.234,56" or "$ 1.234,56".
+// String formats money for Spanish-speaking buyers: "US$ 1.234,56" or "$ 1.234,56",
+// using a stack buffer to avoid fmt.Sprintf allocations on per-line formatting.
 func (m Money) String() string {
 	cents := m.Cents
-	sign := ""
-	if cents < 0 {
-		sign = "-"
-	}
 	abs := uint64(cents)
 	if cents < 0 {
 		abs = uint64(-(cents + 1)) + 1
 	}
-	return fmt.Sprintf("%s%s %s,%02d", sign, m.Currency.symbol(), groupThousands(abs/100), abs%100)
-}
-
-func groupThousands(n uint64) string {
-	s := strconv.FormatUint(n, 10)
-	var b strings.Builder
-	for i, r := range s {
-		if i > 0 && (len(s)-i)%3 == 0 {
-			b.WriteByte('.')
+	var buf [48]byte
+	b := buf[:0]
+	if cents < 0 {
+		b = append(b, '-')
+	}
+	b = append(b, m.Currency.symbol()...)
+	b = append(b, ' ')
+	var tmp [20]byte
+	digits := strconv.AppendUint(tmp[:0], abs/100, 10)
+	for i, c := range digits {
+		if i > 0 && (len(digits)-i)%3 == 0 {
+			b = append(b, '.')
 		}
-		b.WriteRune(r)
+		b = append(b, c)
 	}
-	return b.String()
-}
-
-func mulCents(a, b int64) (int64, error) {
-	if a == 0 || b == 0 {
-		return 0, nil
-	}
-	if a < 0 || b < 0 || a > math.MaxInt64/b {
-		return 0, ErrOverflow
-	}
-	return a * b, nil
+	frac := abs % 100
+	b = append(b, ',', byte('0'+frac/10), byte('0'+frac%10))
+	return string(b)
 }
 
 func addCents(a, b int64) (int64, error) {

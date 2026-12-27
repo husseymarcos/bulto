@@ -3,9 +3,14 @@ package links
 import (
 	"context"
 	"errors"
+	"strconv"
+	"sync"
 
+	"go.laravel.com/auth"
+	"go.laravel.com/db"
 	"go.laravel.com/hash"
 	"go.laravel.com/inertia"
+	"go.laravel.com/pagination"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -63,10 +68,57 @@ func Index(r *web.Request) *web.Response {
 	}
 	pageNum := r.Page(30)
 	loadLinks := inertia.Func(func(ctx context.Context) (any, error) {
-		return access.Links().With("price_list").With("created_by_member").
-			OrderByDesc("created_at").OrderByDesc("id").SimplePaginate(r.WithContext(ctx), pageNum)
+		return listLinks(ctx, access, pageNum)
 	})
-	return page(access, nil, loadLinks)
+	return page(r, access, nil, loadLinks)
+}
+
+// linkRow is one index row: the link plus its price list's name.
+type linkRow struct {
+	models.CatalogLink
+	PriceListName *string `db:"price_list_name"`
+}
+
+// indexLink is the JSON shape served to the index: the link with a trimmed
+// price_list summary (the page only renders its name).
+type indexLink struct {
+	models.CatalogLink
+	PriceList *priceListSummary `json:"price_list,omitzero"`
+}
+
+type priceListSummary struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+// listLinks loads one page of the member's visible links, newest first, with
+// each link's price list name in the same query. The creator relation the
+// index used to eager-load is not rendered, so it is no longer fetched.
+func listLinks(ctx context.Context, access admin.Access, page pagination.Page) (*pagination.SimplePaginator[indexLink], error) {
+	query := db.Table("catalog_links").
+		WhereEq("catalog_links.workspace_id", access.Workspace.ID)
+	if !access.Member.IsAdmin() {
+		query = query.WhereEq("catalog_links.created_by_member_id", access.Member.ID)
+	}
+	rows, err := query.
+		LeftJoinOn("price_lists", func(q *db.Query) *db.Query {
+			return q.WhereColumn("price_lists.id", "=", "catalog_links.price_list_id").
+				WhereColumn("price_lists.workspace_id", "=", "catalog_links.workspace_id")
+		}).
+		Select("catalog_links.*", "price_lists.name as price_list_name").
+		OrderByDesc("catalog_links.created_at").OrderByDesc("catalog_links.id").
+		Limit(max(page.Size, 1) + 1).Offset(page.Offset()).
+		Get[linkRow](ctx)
+	if err != nil {
+		return nil, err
+	}
+	return pagination.NewSimple(rows, page).Map(func(row linkRow) indexLink {
+		item := indexLink{CatalogLink: row.CatalogLink}
+		if row.PriceListName != nil {
+			item.PriceList = &priceListSummary{ID: row.PriceListID, Name: *row.PriceListName}
+		}
+		return item
+	}), nil
 }
 
 func Edit(r *web.Request) *web.Response {
@@ -78,25 +130,33 @@ func Edit(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	return page(access, &link, nil)
+	return page(r, access, &link, nil)
 }
 
 // Destroy revokes the link through the sharelinks module: it stays in the
 // workspace (history and quote attribution survive) but buyers get a 404.
-// The edit form can reactivate it.
+// The edit form can reactivate it. Revoke scopes its single update to the
+// links this member may see, so another rep's (or workspace's) link
+// answers 404 with no load first.
 func Destroy(r *web.Request) *web.Response {
 	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
+	linkID, err := strconv.ParseInt(r.PathValue("link"), 10, 64)
+	if err != nil {
+		return web.Fail(&db.NotFoundError{Table: "catalog_links"})
+	}
 	workspace := access.Workspace
 	links := sharelinks.New(workspace.ID)
 	err = access.Transaction(r, func(r *web.Request) error {
-		link, err := access.LinkFromRoute(r, "link")
-		if err != nil {
+		if err := links.Revoke(r, access.Member, linkID); err != nil {
+			if errors.Is(err, sharelinks.ErrLinkNotFound) {
+				return auth.DenyAsNotFound()
+			}
 			return err
 		}
-		return links.Revoke(r, link)
+		return nil
 	})
 	if err != nil {
 		return web.Fail(err)
@@ -165,8 +225,28 @@ func invalidFor(err error) error {
 	return err
 }
 
-func page(access admin.Access, link *models.CatalogLink, links inertia.Func) *web.Response {
+// choicesFilter is the picker search the editor drives by partial reload:
+// q narrows the page of choices and products_page walks it. products_page
+// is its own parameter so it never collides with the links list's page.
+type choicesFilter struct {
+	Query string `json:"q"`
+	Page  int    `json:"products_page"`
+}
+
+func (f *choicesFilter) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Query, rule.Max(sharelinks.MaxChoiceQueryLength)),
+		rule.Field(&f.Page, rule.Min(0)),
+	)
+}
+
+func page(r *web.Request, access admin.Access, link *models.CatalogLink, links inertia.Func) *web.Response {
+	var filter choicesFilter
+	if err := r.QueryInto(&filter); err != nil {
+		return web.Fail(err)
+	}
 	workspace := access.Workspace
+	svc := sharelinks.New(workspace.ID)
 	loadLists := inertia.Func(func(ctx context.Context) (any, error) {
 		return admin.Scoped[models.PriceList](access).OrderBy("name").OrderBy("id").Get(ctx)
 	})
@@ -174,8 +254,28 @@ func page(access admin.Access, link *models.CatalogLink, links inertia.Func) *we
 		"workspace": workspace,
 		"lists":     loadLists,
 	}
+
+	var (
+		picksOnce sync.Once
+		picks     []int64
+		picksErr  error
+	)
+	loadPicks := func(ctx context.Context) ([]int64, error) {
+		picksOnce.Do(func() {
+			picks, picksErr = svc.Picks(ctx, link.ID)
+		})
+		return picks, picksErr
+	}
+
 	choices := func(ctx context.Context) (any, error) {
-		return sharelinks.New(workspace.ID).Choices(ctx, link)
+		if link == nil {
+			return svc.ChoicesPage(ctx, nil, filter.Query, filter.Page)
+		}
+		stored, err := loadPicks(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return svc.ChoicesPage(ctx, stored, filter.Query, filter.Page)
 	}
 	if link != nil && link.Scope == models.ScopeCurated {
 		props["products"] = inertia.Func(choices)
@@ -189,7 +289,7 @@ func page(access admin.Access, link *models.CatalogLink, links inertia.Func) *we
 		props["link"] = *link
 		props["link_has_pin"] = link.PinHash != nil
 		props["link_product_ids"] = inertia.Func(func(ctx context.Context) (any, error) {
-			return sharelinks.New(workspace.ID).Picks(ctx, link.ID)
+			return loadPicks(ctx)
 		})
 	}
 	return inertia.Render("Admin/Links", props)

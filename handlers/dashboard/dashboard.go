@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/web"
 
@@ -26,11 +27,12 @@ func Show(r *web.Request) *web.Response {
 	}
 	workspace := access.Workspace
 
-	linksQuery := access.Links()
+	var links []models.CatalogLink
 	if access.IsAdmin() {
-		linksQuery = linksQuery.With("created_by_member.user")
+		links, err = adminLinks(r, workspace.ID)
+	} else {
+		links, err = access.Links().Get(r)
 	}
-	links, err := linksQuery.Get(r)
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -70,6 +72,52 @@ func Show(r *web.Request) *web.Response {
 
 // shortcuts caps how many links and new quotes a rep's home lists.
 const shortcuts = 3
+
+// adminLinkRow is the narrow projection intent.Metrics.Dashboard reads for an
+// admin's workspace links, collapsing catalog_links + workspace_members + users
+// into one LEFT JOIN query.
+type adminLinkRow struct {
+	ID                int64   `db:"id"`
+	Title             string  `db:"title"`
+	ClientLabel       *string `db:"client_label"`
+	CreatedByMemberID int64   `db:"created_by_member_id"`
+	RepName           *string `db:"rep_name"`
+}
+
+func adminLinks(r *web.Request, workspaceID int64) ([]models.CatalogLink, error) {
+	rows, err := db.Table("catalog_links").
+		LeftJoin("workspace_members", "workspace_members.id", "=", "catalog_links.created_by_member_id").
+		LeftJoin("users", "users.id", "=", "workspace_members.user_id").
+		Select(
+			"catalog_links.id",
+			"catalog_links.title",
+			"catalog_links.client_label",
+			"catalog_links.created_by_member_id",
+			"users.name as rep_name",
+		).
+		WhereEq("catalog_links.workspace_id", workspaceID).
+		Get[adminLinkRow](r)
+	if err != nil {
+		return nil, err
+	}
+	links := make([]models.CatalogLink, len(rows))
+	for i, row := range rows {
+		link := models.CatalogLink{
+			ID:                row.ID,
+			Title:             row.Title,
+			ClientLabel:       row.ClientLabel,
+			CreatedByMemberID: row.CreatedByMemberID,
+		}
+		if row.RepName != nil {
+			link.CreatedByMember = &models.WorkspaceMember{
+				ID:   row.CreatedByMemberID,
+				User: &models.User{Name: *row.RepName},
+			}
+		}
+		links[i] = link
+	}
+	return links, nil
+}
 
 // selling is what a rep acts on first: links to share and quotes nobody
 // has answered yet.

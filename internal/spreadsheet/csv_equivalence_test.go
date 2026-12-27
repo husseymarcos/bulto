@@ -160,9 +160,9 @@ func diffImport(gotRows []Row, gotErrs []RowError, gotErr error, wantRows []Row,
 func sameRow(g, w Row) bool {
 	return g.Row == w.Row && g.SKU == w.SKU && g.Name == w.Name && g.TierLabel == w.TierLabel &&
 		g.UnitsPerPack == w.UnitsPerPack && g.MinPacks == w.MinPacks &&
-		equalStrPtr(g.Description, w.Description) && equalStrPtr(g.Category, w.Category) &&
-		equalStrPtr(g.StockStatus, w.StockStatus) && equalBoolPtr(g.Active, w.Active) &&
-		equalInt64Ptr(g.PriceCents, w.PriceCents) && equalInt64Ptr(g.PackPriceCents, w.PackPriceCents)
+		equalPtr(g.Description, w.Description) && equalPtr(g.Category, w.Category) &&
+		equalPtr(g.StockStatus, w.StockStatus) && equalPtr(g.Active, w.Active) &&
+		equalPtr(g.PriceCents, w.PriceCents) && equalPtr(g.PackPriceCents, w.PackPriceCents)
 }
 
 func describeRow(r Row) string {
@@ -327,21 +327,7 @@ func FuzzImportCSVMatchesStdlib(f *testing.F) {
 	})
 }
 
-func equalStrPtr(a, b *string) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return *a == *b
-}
-
-func equalBoolPtr(a, b *bool) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return *a == *b
-}
-
-func equalInt64Ptr(a, b *int64) bool {
+func equalPtr[T comparable](a, b *T) bool {
 	if a == nil || b == nil {
 		return a == b
 	}

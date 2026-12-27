@@ -1,5 +1,5 @@
 import { useForm } from '@inertiajs/react';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight } from '../../components/icons';
 import { useState } from 'react';
 import {
     OnboardingActions,

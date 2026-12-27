@@ -1,11 +1,15 @@
 package offers_test
 
 import (
+	"context"
 	"errors"
 	"math"
 	"strings"
+	"sync"
 	"testing"
 
+	"go.laravel.com"
+	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
 
@@ -39,9 +43,9 @@ type offerSetup struct {
 	hiddenLink models.CatalogLink
 }
 
-func newOfferSetup(t *testing.T) offerSetup {
+func newOfferSetup(t testing.TB, with ...laraveltest.Option) offerSetup {
 	t.Helper()
-	client := tests.New(t)
+	client := tests.New(t, with...)
 	ctx := client.Context()
 	ws := client.Create(factories.Workspace)
 	rep := client.Create(factories.WorkspaceMember.Recycle(ws))
@@ -282,6 +286,97 @@ func TestProductsHiddenListShowsEveryTierHidden(t *testing.T) {
 	}
 }
 
+func described(t *testing.T, s offerSetup, p models.Product, text string) {
+	t.Helper()
+	if err := model.Update(s.client.Context(), &p, db.Values{"description": text}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDescriptionsFullLinkInLinkOrder(t *testing.T) {
+	s := newOfferSetup(t)
+	ctx := s.client.Context()
+	described(t, s, s.p1, "Tornillo grande")
+	described(t, s, s.p2, "Tornillo chico")
+	if err := model.Update(ctx, &s.soldOut, db.Values{"description": "Agotado"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := model.Update(ctx, &s.inactive, db.Values{"description": "Inactivo"}); err != nil {
+		t.Fatal(err)
+	}
+
+	offer := offers.New(s.full, s.shown)
+	rows, err := offer.Descriptions(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("descriptions = %+v, want the 3 active products", rows)
+	}
+	want := []struct {
+		id   int64
+		text string
+	}{{s.p1.ID, "Tornillo grande"}, {s.p2.ID, "Tornillo chico"}, {s.soldOut.ID, "Agotado"}}
+	for i, w := range want {
+		if rows[i].ID != w.id || rows[i].Description == nil || *rows[i].Description != w.text {
+			t.Fatalf("descriptions[%d] = %+v, want {%d %q}", i, rows[i], w.id, w.text)
+		}
+	}
+
+	desc, offered, err := offer.Description(ctx, s.p2.ID)
+	if err != nil || !offered || desc == nil || *desc != "Tornillo chico" {
+		t.Fatalf("Description(p2) = %v, %v, %v", desc, offered, err)
+	}
+	for _, id := range []int64{s.inactive.ID, 999_999} {
+		if _, offered, err := offer.Description(ctx, id); err != nil || offered {
+			t.Fatalf("Description(%d) offered = %v, %v, want false", id, offered, err)
+		}
+	}
+	foreign := s.client.Create(factories.Product)
+	if _, offered, err := offer.Description(ctx, foreign.ID); err != nil || offered {
+		t.Fatalf("Description(foreign) offered = %v, %v, want false", offered, err)
+	}
+}
+
+func TestDescriptionsCuratedLinkOnlyPicksInPickOrder(t *testing.T) {
+	s := newOfferSetup(t)
+	ctx := s.client.Context()
+	described(t, s, s.p1, "Primero en el setup, segundo en la selección")
+	described(t, s, s.p2, "Primero en la selección")
+
+	offer := offers.New(s.curated, s.shown)
+	rows, err := offer.Descriptions(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || rows[0].ID != s.p2.ID || rows[1].ID != s.p1.ID {
+		t.Fatalf("curated descriptions = %+v, want p2 then p1", rows)
+	}
+	if _, offered, err := offer.Description(ctx, s.soldOut.ID); err != nil || offered {
+		t.Fatalf("Description(unpicked) offered = %v, %v, want false", offered, err)
+	}
+}
+
+func TestDescriptionEmptyAndMissingStayDistinct(t *testing.T) {
+	s := newOfferSetup(t)
+	ctx := s.client.Context()
+	empty := ""
+	bare := s.client.Create(factories.Product.Recycle(s.workspace), func(p *models.Product) {
+		p.SKU = "SKU-EMPTY"
+		p.Description = &empty
+	})
+
+	offer := offers.New(s.full, s.shown)
+	desc, offered, err := offer.Description(ctx, bare.ID)
+	if err != nil || !offered || desc == nil || *desc != "" {
+		t.Fatalf("Description(empty) = %v, %v, %v, want offered empty string", desc, offered, err)
+	}
+	desc, offered, err = offer.Description(ctx, s.p1.ID)
+	if err != nil || !offered || desc != nil {
+		t.Fatalf("Description(none) = %v, %v, %v, want offered nil", desc, offered, err)
+	}
+}
+
 func TestProductsCarriesFirstThumbnail(t *testing.T) {
 	s := newOfferSetup(t)
 	ctx := s.client.Context()
@@ -402,6 +497,115 @@ func TestOffersFollowsScopeAndActiveRules(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOffersQueryCount(t *testing.T) {
+	var (
+		mu      sync.Mutex
+		capture bool
+		queries []string
+	)
+	s := newOfferSetup(t, laraveltest.OptionFunc(func(_ testing.TB, options *laravel.Options) {
+		options.QueryListener = func(_ context.Context, q db.ExecutedQuery) {
+			mu.Lock()
+			if capture {
+				queries = append(queries, q.SQL)
+			}
+			mu.Unlock()
+		}
+	}))
+	ctx := s.client.Context()
+
+	// Link the inactive product to the curated link so we cover an inactive
+	// product that is still referenced in catalog_link_products.
+	if err := model.Create(ctx, &models.CatalogLinkProduct{
+		WorkspaceID: s.workspace.ID, CatalogLinkID: s.curated.ID, ProductID: s.inactive.ID, SortOrder: 2,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	foreign := s.client.Create(factories.Product)
+
+	curated := offers.New(s.curated, s.shown)
+	full := offers.New(s.full, s.shown)
+
+	cases := []struct {
+		name      string
+		offer     offers.Offer
+		productID int64
+		want      bool
+	}{
+		{"curated active linked", curated, s.p1.ID, true},
+		{"curated inactive linked", curated, s.inactive.ID, false},
+		{"curated unlinked active", curated, s.soldOut.ID, false},
+		{"curated wrong workspace", curated, foreign.ID, false},
+		{"full active", full, s.p1.ID, true},
+		{"full inactive", full, s.inactive.ID, false},
+	}
+
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			mu.Lock()
+			queries = nil
+			capture = true
+			mu.Unlock()
+
+			got, err := tt.offer.Offers(ctx, tt.productID)
+
+			mu.Lock()
+			capture = false
+			ran := append([]string(nil), queries...)
+			mu.Unlock()
+
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want {
+				t.Fatalf("Offers(%d) = %v, want %v", tt.productID, got, tt.want)
+			}
+			t.Logf("%s: %d queries:\n%s", tt.name, len(ran), strings.Join(ran, "\n"))
+			if len(ran) != 1 {
+				t.Errorf("Offers(%d) ran %d queries, want 1\nqueries:\n%s", tt.productID, len(ran), strings.Join(ran, "\n"))
+			}
+		})
+	}
+}
+
+func BenchmarkOffers(b *testing.B) {
+	s := newOfferSetup(b)
+	ctx := s.client.Context()
+	curated := offers.New(s.curated, s.shown)
+	full := offers.New(s.full, s.shown)
+
+	b.Run("curated/active_linked", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			ok, err := curated.Offers(ctx, s.p1.ID)
+			if err != nil || !ok {
+				b.Fatalf("Offers = %v, %v", ok, err)
+			}
+		}
+	})
+	b.Run("curated/unlinked_active", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			ok, err := curated.Offers(ctx, s.soldOut.ID)
+			if err != nil || ok {
+				b.Fatalf("Offers = %v, %v", ok, err)
+			}
+		}
+	})
+	b.Run("full/active", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			ok, err := full.Offers(ctx, s.p1.ID)
+			if err != nil || !ok {
+				b.Fatalf("Offers = %v, %v", ok, err)
+			}
+		}
+	})
 }
 
 func TestPriceQuotesShownAndHiddenLists(t *testing.T) {

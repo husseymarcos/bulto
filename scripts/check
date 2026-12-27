@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Check your changes the way CI does.
+#
+#   scripts/check                     everything
+#   scripts/check go [PKG | -run X]   gofmt, vet and tests; all packages by default
+#   scripts/check frontend            format, lint, types and tests
+#
+# It formats the code and takes a build slot (scripts/heavy). Each step prints one
+# line. A failing step also prints the end of its log, and the last line and exit
+# code say the result, so there is nothing to pipe.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+
+what=${1:-all}
+case $what in
+    all | go | frontend) [ $# -eq 0 ] || shift ;;
+    *) sed -n '2,11s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+esac
+
+logs=$(mktemp -d "${XDG_CACHE_HOME:-$HOME/.cache}/bulto-check.XXXXXX")
+step() { # NAME CMD...
+    local name=$1 log=$logs/${1// /-}.log start=$SECONDS
+    shift
+    if "$@" >"$log" 2>&1; then
+        echo "ok    $name ($((SECONDS - start))s)"
+    else
+        echo "FAIL  $name ($((SECONDS - start))s), full log: $log"
+        # Passing packages and server logs hide the failure they surround.
+        grep -vE '^ok  |no test files|^(time=|[0-9/]+ [0-9:]+ )' "$log" | tail -n 60 | sed 's/^/      /'
+        echo "$name" >>"$logs/failed"
+        return 1
+    fi
+}
+
+format_go() { git ls-files -coz --exclude-standard -- '*.go' | xargs -0 -r ls -d 2>/dev/null | tr '\n' '\0' | xargs -0 -r gofmt -w; }
+
+before=$(git diff | git hash-object --stdin)
+[ "$what" = go ] || [ -d node_modules ] || step "npm ci" npm ci --prefer-offline --no-audit --no-fund
+
+if [ "$what" != go ]; then
+    step "format and lint" npm run check:fix
+    step "types" npm run types:check &
+    step "frontend tests" npm test &
+    wait
+fi
+
+if [ "$what" != frontend ]; then
+    args=("$@")
+    [[ " ${args[*]-} " == *" ."* ]] || args+=(./...)
+    pkgs=()
+    for a in "${args[@]}"; do [[ $a == .* ]] && pkgs+=("$a"); done
+    step "gofmt" format_go
+    step "go vet" scripts/heavy go vet -trimpath "${pkgs[@]}"
+    step "go test" scripts/heavy go test -trimpath "${args[@]}"
+fi
+
+[ "$before" = "$(git diff | git hash-object --stdin)" ] || echo "note  the formatters changed files: see git diff"
+if [ -f "$logs/failed" ]; then
+    echo "FAILED: $(paste -sd, "$logs/failed" | sed 's/,/, /g')"
+    exit 1
+fi
+rm -rf "$logs"
+echo "All checks passed."

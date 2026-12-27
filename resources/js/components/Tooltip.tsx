@@ -18,7 +18,7 @@ const MARGIN = 8;
 
 // The bubble only renders after user interaction, so measuring in a layout
 // effect is client-only in practice; the fallback keeps SSR warning-free.
-const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+export const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 function clamp(value: number, min: number, max: number) {
     return Math.min(Math.max(value, min), Math.max(min, max));

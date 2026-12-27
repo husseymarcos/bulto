@@ -57,7 +57,7 @@ func TestPublicCatalogCachedResponseIsByteIdentical(t *testing.T) {
 	}
 	if err := model.Create(ctx, &models.ProductImage{
 		WorkspaceID: s.workspace.ID, ProductID: s.products[0].ID,
-		StoragePath: "products/p0/orig.jpg", ThumbPath: strPtr("products/p0/thumb.webp"),
+		StoragePath: "products/p0/orig.jpg", ThumbPath: new("products/p0/thumb.webp"),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +255,7 @@ func TestPublicCatalogCacheInvalidatesOnMutations(t *testing.T) {
 		AssertProp("products.0.name", "Producto 6")
 
 	// 9. Share link revoke immediately answers 404 despite warm cache.
-	if err := sharelinks.New(s.workspace.ID).Revoke(ctx, link); err != nil {
+	if err := sharelinks.New(s.workspace.ID).Revoke(ctx, s.rep, link.ID); err != nil {
 		t.Fatal(err)
 	}
 	guest.Get("/c/" + link.Token).AssertNotFound()
@@ -348,5 +348,3 @@ func writeTestPNGUpload(t *testing.T) testFileUpload {
 	}
 	return testFileUpload{path: p, ext: "png"}
 }
-
-func strPtr(s string) *string { return &s }

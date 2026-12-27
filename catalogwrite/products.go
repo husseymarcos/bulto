@@ -69,7 +69,7 @@ const (
 
 const saveProductChecksSQL = `
 	select (case when exists (select 1 from categories where workspace_id = ? and id = ?) then 0 else 1 end)
-		+ (case when exists (select 1 from products where workspace_id = ? and sku = ? and id <> ?) then 0 else 2 end)`
+		+ (case when exists (select 1 from products where workspace_id = ? and sku = ? and id <> ?) then 2 else 0 end)`
 
 const saveProductSKUCheckSQL = `
 	select case when exists (select 1 from products where workspace_id = ? and sku = ? and id <> ?) then 2 else 0 end`

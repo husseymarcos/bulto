@@ -92,7 +92,10 @@ func Index(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	page, err := query.OrderBy("sort_order").OrderBy("id").SimplePaginate(r, r.Page(perPage))
+	// Only the page's IDs are consumed (ProductsForIDs refetches priced
+	// rows below), so paginate ids instead of full product rows.
+	page, err := query.OrderBy("sort_order").OrderBy("id").Select("id").
+		SimplePaginate[models.Product](r, r.Page(perPage))
 	if err != nil {
 		return web.Fail(err)
 	}

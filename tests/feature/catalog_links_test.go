@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -168,6 +169,102 @@ func TestLinkFormValidatesPicksListAndExpiry(t *testing.T) {
 	form["scope"] = "full"
 	form["product_ids"] = []int64{}
 	rep.PostJSON(links, form).AssertRedirect(links)
+}
+
+// countLinkValidationSelects counts the statements a link save reads
+// to validate: selects touching price_lists, products, or
+// catalog_link_products. The one-scalar validation is one such
+// statement however many of the three tables it mentions.
+func countLinkValidationSelects(queries []string) int {
+	n := 0
+	for _, q := range queries {
+		lower := strings.ToLower(strings.TrimSpace(q))
+		if !strings.HasPrefix(lower, "select ") {
+			continue
+		}
+		for _, table := range []string{"price_lists", "products", "catalog_link_products"} {
+			if strings.Contains(lower, "from "+table) || strings.Contains(lower, `from "`+table+`"`) {
+				n++
+				break
+			}
+		}
+	}
+	return n
+}
+
+// TestLinkValidationReadsAsOneScalar pins the create/edit validation
+// read counts: an in-range curated save reads its verdicts in one
+// statement where create used two reads and update three; out-of-range
+// and full-scope saves keep the single price-list read, and a full
+// link's ProductIDs are never bound. The service-level 40k-ID case
+// lives in sharelinks_test.go; over HTTP the framework's field limit
+// caps the payload first.
+func TestLinkValidationReadsAsOneScalar(t *testing.T) {
+	client, stopCapture, startCapture := newClientWithQueryLog(t)
+	workspace := client.Create(factories.Workspace)
+	admin := client.Create(factories.WorkspaceMember.Recycle(workspace).State(factories.Admin))
+	client = client.ActingAs(admin.User).WithoutRedirects()
+	list := client.Create(factories.PriceList.Recycle(workspace))
+	ids := make([]int64, 0, 6)
+	for i := range 6 {
+		product := client.Create(factories.Product.Recycle(workspace), func(p *models.Product) {
+			p.SKU = fmt.Sprintf("SKU-SCALAR-%d", i+1)
+			p.Name = fmt.Sprintf("Producto scalar %d", i+1)
+		})
+		ids = append(ids, product.ID)
+	}
+	links := fmt.Sprintf("/admin/%d/links", workspace.ID)
+	form := map[string]any{
+		"title": "Selección", "price_list_id": list.ID, "scope": "curated",
+		"product_ids": ids, "pin": nil, "expires_at": nil, "active": true,
+	}
+
+	startCapture()
+	client.PostJSON(links, form).AssertRedirect(links)
+	createQueries := stopCapture()
+	if got := countLinkValidationSelects(createQueries); got != 1 {
+		t.Fatalf("create validation selects = %d (%v), want 1", got, createQueries)
+	}
+
+	link, err := model.Query[models.CatalogLink]().WhereEq("workspace_id", workspace.ID).Sole(client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	startCapture()
+	client.PutJSON(fmt.Sprintf("%s/%d", links, link.ID), form).AssertRedirect(links)
+	updateQueries := stopCapture()
+	if got := countLinkValidationSelects(updateQueries); got != 1 {
+		t.Fatalf("update validation selects = %d (%v), want 1", got, updateQueries)
+	}
+
+	short := map[string]any{
+		"title": "Selección", "price_list_id": list.ID, "scope": "curated",
+		"product_ids": ids[:4], "pin": nil, "expires_at": nil, "active": true,
+	}
+	startCapture()
+	client.PostJSON(links, short).AssertUnprocessable().AssertInvalid("product_ids")
+	rangeQueries := stopCapture()
+	if got := countLinkValidationSelects(rangeQueries); got != 1 {
+		t.Fatalf("out-of-range validation selects = %d (%v), want the one price-list read", got, rangeQueries)
+	}
+
+	huge := make([]int64, 900)
+	for i := range huge {
+		huge[i] = int64(i + 1)
+	}
+	full := map[string]any{
+		"title": "General", "price_list_id": list.ID, "scope": "full",
+		"product_ids": huge, "pin": nil, "expires_at": nil, "active": true,
+	}
+	startCapture()
+	client.PostJSON(links, full).AssertRedirect(links)
+	fullQueries := stopCapture()
+	if got := countLinkValidationSelects(fullQueries); got != 1 {
+		t.Fatalf("full validation selects = %d (%v), want the one price-list read", got, fullQueries)
+	}
+	if got := countTableSelects(fullQueries, "products"); got != 0 {
+		t.Fatalf("full validation product selects = %d (%v), want 0 (ProductIDs never bound)", got, fullQueries)
+	}
 }
 
 func TestPublicCatalogShowsProductsPricesAndOGTags(t *testing.T) {

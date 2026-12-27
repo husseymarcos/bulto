@@ -17,7 +17,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -348,8 +347,47 @@ func (s Service) EnsureDefault(ctx context.Context, memberID, priceListID int64)
 // values Create and Update store: the deduplicated curated picks, the
 // PIN hash (and whether it replaces the stored one), and the parsed
 // expiry. A nil current means creating, so there is no stored PIN or
-// expiry to keep.
+// expiry to keep. Precedence is unchanged — a missing price list beats
+// a bad expiry, which beats the pick rules — except that an
+// infrastructure failure on the scalar below now surfaces before the
+// expiry is parsed, where the picks reads used to run after it.
 func (s Service) prepare(ctx context.Context, in Input, current *models.CatalogLink) ([]int64, *string, bool, *time.Time, error) {
+	var currentExpiry *time.Time
+	var currentPin *string
+	if current != nil {
+		currentExpiry, currentPin = current.ExpiresAt, current.PinHash
+	}
+	// Dedupe and range-check in Go without raising yet: the length
+	// picks the read shape, and an out-of-range error still decodes
+	// after the price-list and expiry verdicts below. Full links pick
+	// nothing and never reach SQL with their ProductIDs, which the
+	// form leaves uncapped.
+	curated := in.Scope == models.ScopeCurated
+	var ids []int64
+	if curated {
+		ids = dedupePicks(in.ProductIDs)
+	}
+	if curated && len(ids) >= 5 && len(ids) <= 20 {
+		row, err := s.linkValidation(ctx, in.PriceListID, current, ids)
+		if err != nil {
+			return nil, nil, false, nil, err
+		}
+		if row.PriceExists == 0 {
+			return nil, nil, false, nil, ErrPriceListNotFound
+		}
+		expiresAt, err := s.parseExpiry(in.ExpiresAt, currentExpiry)
+		if err != nil {
+			return nil, nil, false, nil, err
+		}
+		if row.ActiveAdded != len(ids)-row.Overlap {
+			return nil, nil, false, nil, ErrPicksUnavailable
+		}
+		pinHash, pinTouched, err := pinHashFor(ctx, in, current == nil, currentPin)
+		if err != nil {
+			return nil, nil, false, nil, err
+		}
+		return ids, pinHash, pinTouched, expiresAt, nil
+	}
 	found, err := model.Query[models.PriceList]().WhereEq("workspace_id", s.workspaceID).
 		WhereEq("id", in.PriceListID).Exists(ctx)
 	if err != nil {
@@ -358,65 +396,73 @@ func (s Service) prepare(ctx context.Context, in Input, current *models.CatalogL
 	if !found {
 		return nil, nil, false, nil, ErrPriceListNotFound
 	}
-	var currentExpiry *time.Time
-	var currentPin *string
-	if current != nil {
-		currentExpiry, currentPin = current.ExpiresAt, current.PinHash
-	}
 	expiresAt, err := s.parseExpiry(in.ExpiresAt, currentExpiry)
 	if err != nil {
 		return nil, nil, false, nil, err
 	}
-	picks, err := s.pickedProducts(ctx, in, current)
-	if err != nil {
-		return nil, nil, false, nil, err
+	if curated {
+		return nil, nil, false, nil, ErrPicksOutOfRange
 	}
 	pinHash, pinTouched, err := pinHashFor(ctx, in, current == nil, currentPin)
 	if err != nil {
 		return nil, nil, false, nil, err
 	}
-	return picks, pinHash, pinTouched, expiresAt, nil
+	return nil, pinHash, pinTouched, expiresAt, nil
 }
 
-// pickedProducts deduplicates a curated payload (positive IDs, first
-// occurrence wins), requires 5-20 picks, and requires every new pick to
-// be an active product of this workspace. A pick the link already has may
-// stay when its product was hidden since, and counts like any other: hiding
-// a product must neither block an edit nor cost the link its pick. Full
-// links pick nothing.
-func (s Service) pickedProducts(ctx context.Context, in Input, current *models.CatalogLink) ([]int64, error) {
-	if in.Scope != models.ScopeCurated {
-		return nil, nil
-	}
-	seen := make(map[int64]bool, len(in.ProductIDs))
-	ids := make([]int64, 0, len(in.ProductIDs))
-	for _, id := range in.ProductIDs {
+// dedupePicks keeps the positive IDs of a curated payload, first
+// occurrence wins.
+func dedupePicks(productIDs []int64) []int64 {
+	seen := make(map[int64]bool, len(productIDs))
+	ids := make([]int64, 0, len(productIDs))
+	for _, id := range productIDs {
 		if id > 0 && !seen[id] {
 			seen[id] = true
 			ids = append(ids, id)
 		}
 	}
-	if len(ids) < 5 || len(ids) > 20 {
-		return nil, ErrPicksOutOfRange
-	}
-	added := ids
+	return ids
+}
+
+type linkValidationRow struct {
+	PriceExists int `db:"price_exists"`
+	ActiveAdded int `db:"active_added"`
+	Overlap     int `db:"overlap"`
+}
+
+// linkValidation reads the verdicts prepare decodes for an in-range
+// curated payload in one scalar: whether the price list is this
+// workspace's, how many payload picks are active products of this
+// workspace the link does not already hold, and how many payload
+// picks it already holds. A pick the link already has may stay when
+// its product was hidden since, and counts like any other — prepare
+// accepts exactly when active-added plus overlap covers the payload
+// — so hiding a product neither blocks an edit nor costs the link
+// its pick. Stored picks are unique per product, so the overlap
+// count is the distinct intersection. Creating passes link 0, which
+// no stored pick names, so overlap is naturally zero. Every subquery
+// is workspace-scoped; the caller guarantees 5-20 binds.
+func (s Service) linkValidation(ctx context.Context, priceListID int64, current *models.CatalogLink, ids []int64) (linkValidationRow, error) {
+	var linkID int64
 	if current != nil {
-		stored, err := s.Picks(ctx, current.ID)
-		if err != nil {
-			return nil, err
-		}
-		added = slices.DeleteFunc(slices.Clone(ids), func(id int64) bool { return slices.Contains(stored, id) })
+		linkID = current.ID
 	}
-	count, err := model.Query[models.Product]().
-		WhereEq("workspace_id", s.workspaceID).WhereEq("active", true).
-		WhereIn("id", added).Count(ctx)
-	if err != nil {
-		return nil, err
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	query := `select (case when exists (select 1 from price_lists where workspace_id = ? and id = ?) then 1 else 0 end) as price_exists,
+		(select count(*) from products where workspace_id = ? and active = ? and id in (` + placeholders + `)
+			and not exists (select 1 from catalog_link_products
+				where workspace_id = ? and catalog_link_id = ?
+					and catalog_link_products.product_id = products.id)) as active_added,
+		(select count(*) from catalog_link_products where workspace_id = ? and catalog_link_id = ? and product_id in (` + placeholders + `)) as overlap`
+	args := []any{s.workspaceID, priceListID, s.workspaceID, true}
+	for _, id := range ids {
+		args = append(args, id)
 	}
-	if count != len(added) {
-		return nil, ErrPicksUnavailable
+	args = append(args, s.workspaceID, linkID, s.workspaceID, linkID)
+	for _, id := range ids {
+		args = append(args, id)
 	}
-	return ids, nil
+	return db.SelectOne[linkValidationRow](ctx, query, args...)
 }
 
 func (s Service) replacePicks(ctx context.Context, link models.CatalogLink, productIDs []int64) error {

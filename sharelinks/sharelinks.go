@@ -79,7 +79,7 @@ func (s Service) scoped() *model.Builder[models.CatalogLink] {
 // every pick must belong to this workspace, and the expiry must be in
 // the future.
 func (s Service) Create(ctx context.Context, in Input) (models.CatalogLink, error) {
-	picks, pinHash, _, expiresAt, err := s.prepare(ctx, in, nil)
+	picks, pinHash, _, expiresAt, _, err := s.prepare(ctx, in, nil)
 	if err != nil {
 		return models.CatalogLink{}, err
 	}
@@ -106,7 +106,7 @@ func (s Service) Update(ctx context.Context, link models.CatalogLink, in Input) 
 	if link.WorkspaceID != s.workspaceID {
 		return models.CatalogLink{}, ErrLinkNotFound
 	}
-	picks, pinHash, pinTouched, expiresAt, err := s.prepare(ctx, in, &link)
+	picks, pinHash, pinTouched, expiresAt, storedPickCount, err := s.prepare(ctx, in, &link)
 	if err != nil {
 		return models.CatalogLink{}, err
 	}
@@ -119,6 +119,22 @@ func (s Service) Update(ctx context.Context, link models.CatalogLink, in Input) 
 	}
 	if err := model.Update(ctx, &link, values); err != nil {
 		return models.CatalogLink{}, err
+	}
+	// A full payload picks nothing (picks is nil), so comparing
+	// against the stored picks only ever asked whether any rows
+	// exist — and prepare's scalar already counted them, before
+	// this row UPDATE and inside the caller's transaction. Zero
+	// needs no rewrite; a positive count goes straight to the
+	// DELETE replacePicks runs. Keying on the payload scope (never
+	// the stored link's) keeps legacy picks sitting on a full link
+	// clearing here.
+	if in.Scope == models.ScopeFull {
+		if storedPickCount > 0 {
+			if err := s.replacePicks(ctx, link, picks); err != nil {
+				return models.CatalogLink{}, err
+			}
+		}
+		return link, nil
 	}
 	// Picks compare order-sensitively: Picks reads in sort_order
 	// order, the order replacePicks writes, so an equal slice means
@@ -378,7 +394,14 @@ func (s Service) EnsureDefault(ctx context.Context, memberID, priceListID int64)
 // a bad expiry, which beats the pick rules — except that an
 // infrastructure failure on the scalar below now surfaces before the
 // expiry is parsed, where the picks reads used to run after it.
-func (s Service) prepare(ctx context.Context, in Input, current *models.CatalogLink) ([]int64, *string, bool, *time.Time, error) {
+//
+// For a non-curated payload it also returns how many picks the current
+// link stores (0 when creating): fullValidation reads that count here,
+// before Update rewrites the row, inside the caller's transaction —
+// the same snapshot timing the curated scalar's overlap count uses.
+// Update keys its no-read path for full payloads on that count, and
+// ignores it on create and on every curated path.
+func (s Service) prepare(ctx context.Context, in Input, current *models.CatalogLink) ([]int64, *string, bool, *time.Time, int, error) {
 	var currentExpiry *time.Time
 	var currentPin *string
 	if current != nil {
@@ -397,44 +420,43 @@ func (s Service) prepare(ctx context.Context, in Input, current *models.CatalogL
 	if curated && len(ids) >= 5 && len(ids) <= 20 {
 		row, err := s.linkValidation(ctx, in.PriceListID, current, ids)
 		if err != nil {
-			return nil, nil, false, nil, err
+			return nil, nil, false, nil, 0, err
 		}
 		if row.PriceExists == 0 {
-			return nil, nil, false, nil, ErrPriceListNotFound
+			return nil, nil, false, nil, 0, ErrPriceListNotFound
 		}
 		expiresAt, err := s.parseExpiry(in.ExpiresAt, currentExpiry)
 		if err != nil {
-			return nil, nil, false, nil, err
+			return nil, nil, false, nil, 0, err
 		}
 		if row.ActiveAdded != len(ids)-row.Overlap {
-			return nil, nil, false, nil, ErrPicksUnavailable
+			return nil, nil, false, nil, 0, ErrPicksUnavailable
 		}
 		pinHash, pinTouched, err := pinHashFor(ctx, in, current == nil, currentPin)
 		if err != nil {
-			return nil, nil, false, nil, err
+			return nil, nil, false, nil, 0, err
 		}
-		return ids, pinHash, pinTouched, expiresAt, nil
+		return ids, pinHash, pinTouched, expiresAt, 0, nil
 	}
-	found, err := model.Query[models.PriceList]().WhereEq("workspace_id", s.workspaceID).
-		WhereEq("id", in.PriceListID).Exists(ctx)
+	row, err := s.fullValidation(ctx, in.PriceListID, current)
 	if err != nil {
-		return nil, nil, false, nil, err
+		return nil, nil, false, nil, 0, err
 	}
-	if !found {
-		return nil, nil, false, nil, ErrPriceListNotFound
+	if row.PriceExists == 0 {
+		return nil, nil, false, nil, 0, ErrPriceListNotFound
 	}
 	expiresAt, err := s.parseExpiry(in.ExpiresAt, currentExpiry)
 	if err != nil {
-		return nil, nil, false, nil, err
+		return nil, nil, false, nil, 0, err
 	}
 	if curated {
-		return nil, nil, false, nil, ErrPicksOutOfRange
+		return nil, nil, false, nil, 0, ErrPicksOutOfRange
 	}
 	pinHash, pinTouched, err := pinHashFor(ctx, in, current == nil, currentPin)
 	if err != nil {
-		return nil, nil, false, nil, err
+		return nil, nil, false, nil, 0, err
 	}
-	return nil, pinHash, pinTouched, expiresAt, nil
+	return nil, pinHash, pinTouched, expiresAt, row.StoredPickCount, nil
 }
 
 // dedupePicks keeps the positive IDs of a curated payload, first
@@ -490,6 +512,30 @@ func (s Service) linkValidation(ctx context.Context, priceListID int64, current 
 		args = append(args, id)
 	}
 	return db.SelectOne[linkValidationRow](ctx, query, args...)
+}
+
+type fullValidationRow struct {
+	PriceExists     int `db:"price_exists"`
+	StoredPickCount int `db:"stored_pick_count"`
+}
+
+// fullValidation reads the verdicts prepare decodes for a non-curated
+// payload in one scalar: whether the price list is this workspace's,
+// and how many picks the current link stores. The count lets Update
+// skip its stored-picks read for full payloads, which pick nothing:
+// zero means no rewrite, positive means the DELETE. Creating passes
+// link 0, which no stored pick names, so the count is naturally zero
+// and Create ignores it. No product ids are bound — full payloads
+// leave ProductIDs uncapped. Every subquery is workspace-scoped.
+func (s Service) fullValidation(ctx context.Context, priceListID int64, current *models.CatalogLink) (fullValidationRow, error) {
+	var linkID int64
+	if current != nil {
+		linkID = current.ID
+	}
+	query := `select (case when exists (select 1 from price_lists where workspace_id = ? and id = ?) then 1 else 0 end) as price_exists,
+		(select count(*) from catalog_link_products where workspace_id = ? and catalog_link_id = ?) as stored_pick_count`
+	args := []any{s.workspaceID, priceListID, s.workspaceID, linkID}
+	return db.SelectOne[fullValidationRow](ctx, query, args...)
 }
 
 func (s Service) replacePicks(ctx context.Context, link models.CatalogLink, productIDs []int64) error {

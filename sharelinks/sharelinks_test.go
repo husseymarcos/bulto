@@ -283,7 +283,7 @@ func TestUpdateAndRevokeRejectForeignWorkspaceLink(t *testing.T) {
 	if _, err := s.svc.Update(s.ctx(), link, s.fullInput()); !errors.Is(err, sharelinks.ErrLinkNotFound) {
 		t.Fatalf("Update err = %v, want ErrLinkNotFound", err)
 	}
-	if err := s.svc.Revoke(s.ctx(), link); !errors.Is(err, sharelinks.ErrLinkNotFound) {
+	if err := s.svc.Revoke(s.ctx(), s.member, link.ID); !errors.Is(err, sharelinks.ErrLinkNotFound) {
 		t.Fatalf("Revoke err = %v, want ErrLinkNotFound", err)
 	}
 	stored, err := model.Find[models.CatalogLink](s.ctx(), link.ID)
@@ -440,7 +440,7 @@ func TestRevokeSoftRevokesAndUpdateReactivates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.svc.Revoke(s.ctx(), link); err != nil {
+	if err := s.svc.Revoke(s.ctx(), s.member, link.ID); err != nil {
 		t.Fatal(err)
 	}
 	stored, err := model.Find[models.CatalogLink](s.ctx(), link.ID)
@@ -464,6 +464,52 @@ func TestRevokeSoftRevokesAndUpdateReactivates(t *testing.T) {
 	}
 	if _, ok, err := sharelinks.ResolveAvailable(s.ctx(), link.Token); err != nil || !ok {
 		t.Fatalf("reactivated resolve = ok %v, err %v, want available", ok, err)
+	}
+}
+
+func TestRevokeScopesToOwningMember(t *testing.T) {
+	s := newLinkSetup(t)
+	otherRep := s.client.Create(factories.WorkspaceMember.Recycle(s.workspace))
+	admin := s.client.Create(factories.WorkspaceMember.Recycle(s.workspace).State(factories.Admin))
+	link, err := s.svc.Create(s.ctx(), s.fullInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Another rep gets ErrLinkNotFound and the link stays active.
+	if err := s.svc.Revoke(s.ctx(), otherRep, link.ID); !errors.Is(err, sharelinks.ErrLinkNotFound) {
+		t.Fatalf("other rep revoke err = %v, want ErrLinkNotFound", err)
+	}
+	stored, err := model.Find[models.CatalogLink](s.ctx(), link.ID)
+	if err != nil || !stored.Active {
+		t.Fatalf("stored = %+v, err %v, want untouched and active", stored, err)
+	}
+
+	// The owner revokes; a second revoke of the already-revoked link
+	// still succeeds (the single UPDATE matches the row again).
+	if err := s.svc.Revoke(s.ctx(), s.member, link.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.svc.Revoke(s.ctx(), s.member, link.ID); err != nil {
+		t.Fatalf("second revoke err = %v, want nil (already revoked)", err)
+	}
+
+	// An admin may revoke any link in the workspace.
+	second, err := s.svc.Create(s.ctx(), s.fullInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.svc.Revoke(s.ctx(), admin, second.ID); err != nil {
+		t.Fatal(err)
+	}
+	stored, err = model.Find[models.CatalogLink](s.ctx(), second.ID)
+	if err != nil || stored.Active {
+		t.Fatalf("admin-revoked = %+v, err %v, want inactive", stored, err)
+	}
+
+	// A missing ID is the same ErrLinkNotFound, never a silent success.
+	if err := s.svc.Revoke(s.ctx(), s.member, 999_999); !errors.Is(err, sharelinks.ErrLinkNotFound) {
+		t.Fatalf("missing revoke err = %v, want ErrLinkNotFound", err)
 	}
 }
 

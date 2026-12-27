@@ -93,6 +93,19 @@ func countTableSelects(queries []string, table string) int {
 	return n
 }
 
+func countTableUpdates(queries []string, table string) int {
+	n := 0
+	needle := "update " + table
+	quoted := `update "` + table + `"`
+	for _, q := range queries {
+		lower := strings.ToLower(strings.TrimSpace(q))
+		if strings.HasPrefix(lower, "update ") && (strings.Contains(lower, needle) || strings.Contains(lower, quoted)) {
+			n++
+		}
+	}
+	return n
+}
+
 func TestInlinePriceEditAvoidsDuplicateLookups(t *testing.T) {
 	client, stopCapture, startCapture := newClientWithQueryLog(t)
 	workspace := client.Create(factories.Workspace)

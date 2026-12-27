@@ -4,9 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"go.laravel.com"
 	"go.laravel.com/db"
 	"go.laravel.com/hash"
 	"go.laravel.com/laraveltest"
@@ -26,9 +30,75 @@ type linkSetup struct {
 	svc       sharelinks.Service
 }
 
+type queryRecorder struct {
+	mu      sync.Mutex
+	active  bool
+	queries []db.ExecutedQuery
+}
+
+func (r *queryRecorder) Install(_ testing.TB, options *laravel.Options) {
+	prev := options.QueryListener
+	options.QueryListener = func(ctx context.Context, q db.ExecutedQuery) {
+		if prev != nil {
+			prev(ctx, q)
+		}
+		r.mu.Lock()
+		if r.active {
+			r.queries = append(r.queries, q)
+		}
+		r.mu.Unlock()
+	}
+}
+
+func (r *queryRecorder) record(fn func()) []db.ExecutedQuery {
+	r.mu.Lock()
+	r.queries = nil
+	r.active = true
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		r.active = false
+		r.mu.Unlock()
+	}()
+	fn()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.queries)
+}
+
+// countPickStatements counts recorded statements against
+// catalog_link_products whose SQL contains verb ("select", "insert" or
+// "delete").
+func countPickStatements(queries []db.ExecutedQuery, verb string) int {
+	count := 0
+	for _, q := range queries {
+		sql := strings.ToLower(q.SQL)
+		if strings.Contains(sql, "catalog_link_products") && strings.Contains(sql, verb) {
+			count++
+		}
+	}
+	return count
+}
+
+func logPickQueries(t *testing.T, queries []db.ExecutedQuery) {
+	t.Helper()
+	for i, q := range queries {
+		t.Logf("query[%d]: %s", i, q.SQL)
+	}
+}
+
 func newLinkSetup(t *testing.T) linkSetup {
 	t.Helper()
-	client := tests.New(t)
+	return newLinkSetupForClient(t, tests.New(t))
+}
+
+func newLinkSetupWithRecorder(t *testing.T, rec *queryRecorder) linkSetup {
+	t.Helper()
+	return newLinkSetupForClient(t, tests.New(t, rec))
+}
+
+func newLinkSetupForClient(t *testing.T, client *laraveltest.Client) linkSetup {
+	t.Helper()
 	workspace := client.Create(factories.Workspace)
 	member := client.Create(factories.WorkspaceMember.Recycle(workspace))
 	list := client.Create(factories.PriceList.Recycle(workspace))
@@ -83,6 +153,16 @@ func (s linkSetup) picks(t *testing.T, linkID int64) []int64 {
 		t.Fatal(err)
 	}
 	return got
+}
+
+func (s linkSetup) pickRows(t *testing.T, linkID int64) []models.CatalogLinkProduct {
+	t.Helper()
+	rows, err := model.Query[models.CatalogLinkProduct]().
+		WhereEq("catalog_link_id", linkID).OrderBy("sort_order").OrderBy("id").Get(s.ctx())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows
 }
 
 func assertIDs(t *testing.T, got, want []int64) {
@@ -266,6 +346,164 @@ func TestUpdateReplacesPicksAndScopeSwitchClearsThem(t *testing.T) {
 		t.Fatalf("err = %v, want ErrPicksOutOfRange", err)
 	}
 	assertIDs(t, s.picks(t, curated.ID), ids)
+}
+
+func TestCreateIssuesNoPickDelete(t *testing.T) {
+	rec := &queryRecorder{}
+	s := newLinkSetupWithRecorder(t, rec)
+	products := s.products(t, 5)
+	ids := idsOf(products)
+
+	var curated models.CatalogLink
+	var err error
+	queries := rec.record(func() { curated, err = s.svc.Create(s.ctx(), s.curatedInput(ids)) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countPickStatements(queries, "delete"); got != 0 {
+		t.Errorf("curated create: catalog_link_products DELETEs = %d, want 0", got)
+		logPickQueries(t, queries)
+	}
+	assertIDs(t, s.picks(t, curated.ID), ids)
+
+	queries = rec.record(func() { _, err = s.svc.Create(s.ctx(), s.fullInput()) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countPickStatements(queries, "delete"); got != 0 {
+		t.Errorf("full create: catalog_link_products DELETEs = %d, want 0", got)
+		logPickQueries(t, queries)
+	}
+	if got := countPickStatements(queries, "insert"); got != 0 {
+		t.Errorf("full create: catalog_link_products INSERTs = %d, want 0", got)
+		logPickQueries(t, queries)
+	}
+}
+
+func TestUpdateUnchangedPicksSkipsRewrite(t *testing.T) {
+	rec := &queryRecorder{}
+	s := newLinkSetupWithRecorder(t, rec)
+	products := s.products(t, 5)
+	ids := idsOf(products)
+
+	link, err := s.svc.Create(s.ctx(), s.curatedInput(ids))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := s.pickRows(t, link.ID)
+
+	in := s.curatedInput(ids)
+	in.Title = "Renombrado"
+	queries := rec.record(func() { _, err = s.svc.Update(s.ctx(), link, in) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countPickStatements(queries, "delete"); got != 0 {
+		t.Errorf("rename-only update: catalog_link_products DELETEs = %d, want 0", got)
+		logPickQueries(t, queries)
+	}
+	if got := countPickStatements(queries, "insert"); got != 0 {
+		t.Errorf("rename-only update: catalog_link_products INSERTs = %d, want 0", got)
+		logPickQueries(t, queries)
+	}
+	after := s.pickRows(t, link.ID)
+	if len(after) != len(before) {
+		t.Fatalf("pick rows after rename = %d, want %d", len(after), len(before))
+	}
+	for i := range before {
+		if after[i].ID != before[i].ID || after[i].ProductID != before[i].ProductID || after[i].SortOrder != before[i].SortOrder {
+			t.Fatalf("pick row %d changed across rename-only update: before %+v, after %+v", i, before[i], after[i])
+		}
+	}
+	assertIDs(t, s.picks(t, link.ID), ids)
+
+	// Full to full: both sides empty, so the rewrite is skipped too.
+	full, err := s.svc.Create(s.ctx(), s.fullInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fullIn := s.fullInput()
+	fullIn.Title = "Otro catálogo"
+	queries = rec.record(func() { _, err = s.svc.Update(s.ctx(), full, fullIn) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countPickStatements(queries, "delete"); got != 0 {
+		t.Errorf("full-to-full update: catalog_link_products DELETEs = %d, want 0", got)
+		logPickQueries(t, queries)
+	}
+	if got := countPickStatements(queries, "insert"); got != 0 {
+		t.Errorf("full-to-full update: catalog_link_products INSERTs = %d, want 0", got)
+		logPickQueries(t, queries)
+	}
+	if picks := s.picks(t, full.ID); len(picks) != 0 {
+		t.Fatalf("full link picks = %v, want none", picks)
+	}
+}
+
+func TestUpdateReorderedPicksRewritesSortOrder(t *testing.T) {
+	rec := &queryRecorder{}
+	s := newLinkSetupWithRecorder(t, rec)
+	products := s.products(t, 5)
+	ids := idsOf(products)
+
+	link, err := s.svc.Create(s.ctx(), s.curatedInput(ids))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reordered := slices.Clone(ids)
+	slices.Reverse(reordered)
+
+	var updateErr error
+	queries := rec.record(func() { _, updateErr = s.svc.Update(s.ctx(), link, s.curatedInput(reordered)) })
+	if updateErr != nil {
+		t.Fatal(updateErr)
+	}
+	if got := countPickStatements(queries, "delete"); got < 1 {
+		t.Errorf("reorder update: catalog_link_products DELETEs = %d, want >= 1", got)
+		logPickQueries(t, queries)
+	}
+	if got := countPickStatements(queries, "insert"); got < 1 {
+		t.Errorf("reorder update: catalog_link_products INSERTs = %d, want >= 1", got)
+		logPickQueries(t, queries)
+	}
+	rows := s.pickRows(t, link.ID)
+	if len(rows) != len(reordered) {
+		t.Fatalf("pick rows = %d, want %d", len(rows), len(reordered))
+	}
+	for order, row := range rows {
+		if row.ProductID != reordered[order] || row.SortOrder != int64(order) {
+			t.Fatalf("pick row %d = %+v, want product %d order %d", order, row, reordered[order], order)
+		}
+	}
+	assertIDs(t, s.picks(t, link.ID), reordered)
+}
+
+func TestUpdateCuratedToFullStillClearsPicks(t *testing.T) {
+	rec := &queryRecorder{}
+	s := newLinkSetupWithRecorder(t, rec)
+	products := s.products(t, 5)
+	ids := idsOf(products)
+
+	link, err := s.svc.Create(s.ctx(), s.curatedInput(ids))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var updateErr error
+	queries := rec.record(func() { _, updateErr = s.svc.Update(s.ctx(), link, s.fullInput()) })
+	if updateErr != nil {
+		t.Fatal(updateErr)
+	}
+	if got := countPickStatements(queries, "delete"); got < 1 {
+		t.Errorf("curated-to-full update: catalog_link_products DELETEs = %d, want >= 1", got)
+		logPickQueries(t, queries)
+	}
+	if picks := s.picks(t, link.ID); len(picks) != 0 {
+		t.Fatalf("picks after switch to full = %v, want none", picks)
+	}
+	if rows := s.pickRows(t, link.ID); len(rows) != 0 {
+		t.Fatalf("pick rows after switch to full = %v, want none", rows)
+	}
 }
 
 func TestUpdateAndRevokeRejectForeignWorkspaceLink(t *testing.T) {

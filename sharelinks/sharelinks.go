@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -90,15 +91,16 @@ func (s Service) Create(ctx context.Context, in Input) (models.CatalogLink, erro
 	if err := s.createWithToken(ctx, &link); err != nil {
 		return models.CatalogLink{}, err
 	}
-	if err := s.replacePicks(ctx, link, picks); err != nil {
+	if err := s.insertPicks(ctx, link, picks); err != nil {
 		return models.CatalogLink{}, err
 	}
 	return link, nil
 }
 
-// Update rewrites one of this workspace's links in place and replaces its
-// curated picks. Editing an already-expired link may keep its existing
-// expiry (to the minute); a new or changed expiry must be in the future.
+// Update rewrites one of this workspace's links in place and replaces
+// its curated picks when they changed. Editing an already-expired link
+// may keep its existing expiry (to the minute); a new or changed expiry
+// must be in the future.
 // The PIN is kept unless the input sets a new one or clears it.
 func (s Service) Update(ctx context.Context, link models.CatalogLink, in Input) (models.CatalogLink, error) {
 	if link.WorkspaceID != s.workspaceID {
@@ -118,8 +120,19 @@ func (s Service) Update(ctx context.Context, link models.CatalogLink, in Input) 
 	if err := model.Update(ctx, &link, values); err != nil {
 		return models.CatalogLink{}, err
 	}
-	if err := s.replacePicks(ctx, link, picks); err != nil {
+	// Picks compare order-sensitively: Picks reads in sort_order
+	// order, the order replacePicks writes, so an equal slice means
+	// the stored rows already say what this save would write.
+	// Skipping the rewrite keeps the pick row ids and avoids the
+	// per-row catalog-version triggers a DELETE plus reinsert fires.
+	stored, err := s.Picks(ctx, link.ID)
+	if err != nil {
 		return models.CatalogLink{}, err
+	}
+	if !slices.Equal(stored, picks) {
+		if err := s.replacePicks(ctx, link, picks); err != nil {
+			return models.CatalogLink{}, err
+		}
 	}
 	return link, nil
 }
@@ -485,6 +498,13 @@ func (s Service) replacePicks(ctx context.Context, link models.CatalogLink, prod
 		Delete(ctx); err != nil {
 		return err
 	}
+	return s.insertPicks(ctx, link, productIDs)
+}
+
+// insertPicks writes picks without deleting first. Create uses it for a
+// just-inserted link, which has no picks to clear, so the DELETE
+// replacePicks runs would only ever match zero rows.
+func (s Service) insertPicks(ctx context.Context, link models.CatalogLink, productIDs []int64) error {
 	if len(productIDs) == 0 {
 		return nil
 	}

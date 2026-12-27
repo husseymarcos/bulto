@@ -2,6 +2,7 @@ package catalogwrite_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -256,6 +257,63 @@ func TestOrderCategoriesChunksLargeCatalog(t *testing.T) {
 		if !cat.UpdatedAt.After(oldTime) {
 			t.Fatalf("category[%d].UpdatedAt = %v, want after %v", i, cat.UpdatedAt, oldTime)
 		}
+	}
+}
+
+// SaveCategory writes directly and lets the (workspace_id, slug) unique
+// constraint reject a taken slug: one statement per save, no Exists
+// pre-check. Neither the create nor the update can trip the other
+// (workspace_id, id) unique, so any unique violation from the write is a
+// slug conflict.
+func TestSaveCategoryMapsSlugConflictToErrSlugInUse(t *testing.T) {
+	client, stopCapture, startCapture := newClientWithQueryLog(t)
+	ctx := client.Context()
+	workspace := client.Create(factories.Workspace)
+	writes := catalogwrite.New(workspace.ID)
+
+	startCapture()
+	cocina, err := writes.SaveCategory(ctx, models.Category{}, "Cocina", "COCINA")
+	createQueries := stopCapture()
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+	if cocina.Slug != "cocina" {
+		t.Fatalf("created slug = %q, want %q (normalized)", cocina.Slug, "cocina")
+	}
+	if len(createQueries) != 1 {
+		t.Fatalf("SaveCategory create executed %d queries, want 1:\n%v", len(createQueries), createQueries)
+	}
+
+	bazar, err := writes.SaveCategory(ctx, models.Category{}, "Bazar", "bazar")
+	if err != nil {
+		t.Fatalf("create second category: %v", err)
+	}
+
+	// Updating a category's slug onto another category's slug in the same
+	// workspace maps the unique violation from the UPDATE to ErrSlugInUse.
+	if _, err := writes.SaveCategory(ctx, bazar, "Bazar", "COCINA"); !errors.Is(err, catalogwrite.ErrSlugInUse) {
+		t.Fatalf("update onto taken slug err = %v, want ErrSlugInUse", err)
+	}
+	stored, err := model.Query[models.Category]().WhereEq("id", bazar.ID).Sole(ctx)
+	if err != nil {
+		t.Fatalf("load category after rejected update: %v", err)
+	}
+	if stored.Slug != "bazar" {
+		t.Fatalf("stored slug after rejected update = %q, want %q", stored.Slug, "bazar")
+	}
+
+	// Keeping its own slug is not a conflict, and the update is one query.
+	startCapture()
+	updated, err := writes.SaveCategory(ctx, cocina, "Cocina renovada", "cocina")
+	updateQueries := stopCapture()
+	if err != nil {
+		t.Fatalf("update keeping own slug: %v", err)
+	}
+	if updated.Name != "Cocina renovada" || updated.Slug != "cocina" {
+		t.Fatalf("updated category = (%q, %q), want (%q, %q)", updated.Name, updated.Slug, "Cocina renovada", "cocina")
+	}
+	if len(updateQueries) != 1 {
+		t.Fatalf("SaveCategory update executed %d queries, want 1:\n%v", len(updateQueries), updateQueries)
 	}
 }
 

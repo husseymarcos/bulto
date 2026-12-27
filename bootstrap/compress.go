@@ -15,11 +15,18 @@ import (
 )
 
 // gzipCompress compresses compressible buffered responses (HTML, JSON, JS, CSS,
-// SVG) and serves gzip-compressed copies of hashed Vite assets under
-// /build/assets/ when the client accepts gzip.
+// SVG) with gzip, and serves pre-compressed copies of hashed Vite assets
+// under /build/assets/: brotli when the client accepts it, gzip otherwise.
+// Brotli is only for those cached-once assets; the per-request path stays
+// gzip, whose encode cost is paid on every request.
 type gzipCompress struct {
 	publicDir string
 	assets    *sync.Map
+}
+
+type assetCacheKey struct {
+	path     string
+	encoding string // "gzip" or "br"
 }
 
 func newGzipCompress(cfg *config.Config) gzipCompress {
@@ -35,30 +42,47 @@ type cachedAsset struct {
 }
 
 func (m gzipCompress) Handle(r *web.Request, next web.Next) *web.Response {
-	if !compress.AcceptsGzip(r.Header.Get("Accept-Encoding")) {
+	acceptEncoding := r.Header.Get("Accept-Encoding")
+	wantsBrotli := compress.AcceptsBrotli(acceptEncoding)
+	wantsGzip := compress.AcceptsGzip(acceptEncoding)
+	if !wantsBrotli && !wantsGzip {
 		return next(r)
 	}
 
 	// Serve pre-compressed, memory-cached immutable Vite assets for GET/HEAD.
+	// Each encoding is encoded once, on the first request that accepts it,
+	// so a gzip-only client never pays for brotli and vice versa.
 	if (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
 		r.Header.Get("Range") == "" &&
 		strings.HasPrefix(r.URL.Path, "/build/assets/") &&
 		isCompressibleExt(filepath.Ext(r.URL.Path)) {
-		if asset, ok := m.loadCompressedAsset(r.URL.Path); ok {
-			res := &web.Response{
-				Status: http.StatusOK,
-				Header: http.Header{
-					"Content-Type":     {asset.contentType},
-					"Content-Encoding": {"gzip"},
-					"Vary":             {"Accept-Encoding"},
-					"Cache-Control":    {"public, max-age=31536000, immutable"},
-				},
+		for _, encoding := range []string{"br", "gzip"} {
+			if encoding == "br" && !wantsBrotli {
+				continue
 			}
-			if r.Method == http.MethodGet {
-				res.Body = asset.body
+			if encoding == "gzip" && !wantsGzip {
+				continue
 			}
-			return res
+			if asset, ok := m.loadCompressedAsset(r.URL.Path, encoding); ok {
+				res := &web.Response{
+					Status: http.StatusOK,
+					Header: http.Header{
+						"Content-Type":     {asset.contentType},
+						"Content-Encoding": {encoding},
+						"Vary":             {"Accept-Encoding"},
+						"Cache-Control":    {"public, max-age=31536000, immutable"},
+					},
+				}
+				if r.Method == http.MethodGet {
+					res.Body = asset.body
+				}
+				return res
+			}
 		}
+	}
+
+	if !wantsGzip {
+		return next(r)
 	}
 
 	res := next(r)
@@ -85,11 +109,12 @@ func (m gzipCompress) Handle(r *web.Request, next web.Next) *web.Response {
 	return res
 }
 
-func (m gzipCompress) loadCompressedAsset(urlPath string) (cachedAsset, bool) {
+func (m gzipCompress) loadCompressedAsset(urlPath, encoding string) (cachedAsset, bool) {
 	if strings.Contains(urlPath, "..") || m.publicDir == "" {
 		return cachedAsset{}, false
 	}
-	if v, ok := m.assets.Load(urlPath); ok {
+	key := assetCacheKey{path: urlPath, encoding: encoding}
+	if v, ok := m.assets.Load(key); ok {
 		return v.(cachedAsset), true
 	}
 
@@ -98,7 +123,12 @@ func (m gzipCompress) loadCompressedAsset(urlPath string) (cachedAsset, bool) {
 	if err != nil || len(raw) < 256 {
 		return cachedAsset{}, false
 	}
-	compressed, err := compress.Gzip(raw)
+	var compressed []byte
+	if encoding == "br" {
+		compressed, err = compress.Brotli(raw)
+	} else {
+		compressed, err = compress.Gzip(raw)
+	}
 	if err != nil || len(compressed) >= len(raw) {
 		return cachedAsset{}, false
 	}
@@ -108,7 +138,7 @@ func (m gzipCompress) loadCompressedAsset(urlPath string) (cachedAsset, bool) {
 		ct = http.DetectContentType(raw)
 	}
 	asset := cachedAsset{body: compressed, contentType: ct}
-	m.assets.Store(urlPath, asset)
+	m.assets.Store(key, asset)
 	return asset, true
 }
 

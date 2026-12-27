@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"go.laravel.com/db"
+
 	"app/database/factories"
 	"app/models"
 )
@@ -76,6 +78,10 @@ func TestQuotesIndexAdminPagesMergeStatusesInOrder(t *testing.T) {
 	page1 := s.client.ActingAs(s.admin.User).Get(url).AssertOK().AssertInertia("Admin/Quotes").
 		AssertProp("counts.all", 35).
 		AssertProp("quotes.data.0.id", ids[34]).
+		AssertProp("quotes.data.0.catalog_link.title", link.Title).
+		AssertProp("quotes.data.0.rep_member.user.name", s.rep.User.Name).
+		AssertPropMissing("quotes.data.0.catalog_link.token").
+		AssertPropMissing("quotes.data.0.rep_member.user.email").
 		AssertProp("quotes.data.0.status", cycle[34%len(cycle)]).
 		AssertProp("quotes.data.29.id", ids[5])
 	if got := fmt.Sprint(page1.Prop[int]("quotes.data.1.id")); got != fmt.Sprint(ids[33]) {
@@ -86,6 +92,38 @@ func TestQuotesIndexAdminPagesMergeStatusesInOrder(t *testing.T) {
 		AssertProp("quotes.data.0.id", ids[4]).
 		AssertProp("quotes.data.4.id", ids[0]).
 		AssertProp("quotes.data.4.status", cycle[0])
+}
+
+// TestSharedNewQuotesCapsAt100 pins the shared nav-badge prop: with 101 new
+// quotes the bootstrap share stops at the 100 cap instead of counting every
+// one, for admins and for the rep who owns them alike. The UI renders any
+// value over 99 as "99+", so 100 displays identically to the exact count.
+func TestSharedNewQuotesCapsAt100(t *testing.T) {
+	s := newLinksSetup(t)
+	link := s.client.Create(factories.CatalogLink.
+		For("created_by_member", s.rep).For("price_list", s.list))
+
+	ctx := s.client.Context()
+	now := time.Now().UTC()
+	var sql strings.Builder
+	sql.WriteString("insert into quote_requests (workspace_id, catalog_link_id, rep_member_id, buyer_name, buyer_phone, currency, total_cents, items_json, status, created_at, updated_at) values ")
+	args := make([]any, 0, 101*11)
+	for i := range 101 {
+		if i > 0 {
+			sql.WriteByte(',')
+		}
+		sql.WriteString("(?,?,?,?,?,?,?,?,?,?,?)")
+		args = append(args,
+			s.workspace.ID, link.ID, s.rep.ID,
+			"Comprador", "1100000000", string(models.ARS), int64(0), "[]", string(models.QuoteNew), now, now,
+		)
+	}
+	if _, err := db.Exec(ctx, sql.String(), args...); err != nil {
+		t.Fatalf("seed 101 new quotes: %v", err)
+	}
+
+	s.client.ActingAs(s.admin.User).Get(s.base).AssertOK().AssertProp("new_quotes", 100)
+	s.repClient().Get(s.base).AssertOK().AssertProp("new_quotes", 100)
 }
 
 // TestQuotesIndexDeduplicatesNewQuotesQuery verifies that GET /admin/{workspace}/quotes
@@ -133,8 +171,9 @@ func TestQuotesIndexDeduplicatesNewQuotesQuery(t *testing.T) {
 	}
 
 	// 1. Admin full visit: counts.new = 3, new_quotes = 3.
-	// Expect 3 quote_requests SELECTs: Counts (GROUP BY) + mergedPage UNION + mergedPage hydrate.
-	// No extra Unanswered COUNT(*) query from bootstrap.share.
+	// Expect 2 quote_requests mentions: the page statement (counts pivot
+	// folded in) + the combined badge scalar from bootstrap.share (one trip
+	// for both badges; no separate Counts GROUP BY or Unanswered query).
 	adminAuthed := client.ActingAs(adminMember.User).WithoutRedirects()
 	startCapture()
 	adminResp := adminAuthed.Get(url).AssertOK().AssertInertia("Admin/Quotes")
@@ -144,8 +183,8 @@ func TestQuotesIndexDeduplicatesNewQuotesQuery(t *testing.T) {
 	adminResp.
 		AssertProp("counts.new", 3).
 		AssertProp("new_quotes", 3)
-	if got := countTableSelects(adminQueries, "quote_requests"); got != 3 {
-		t.Errorf("admin full GET /quotes queried quote_requests %d times, want 3 (Counts + mergedPage union + hydrate, no duplicate Unanswered)\nqueries:\n%s",
+	if got := countTableSelects(adminQueries, "quote_requests"); got != 2 {
+		t.Errorf("admin full GET /quotes queried quote_requests %d times, want 2 (page with folded counts + combined badge scalar, no duplicate Unanswered)\nqueries:\n%s",
 			got, strings.Join(adminQueries, "\n"))
 	}
 
@@ -168,14 +207,15 @@ func TestQuotesIndexDeduplicatesNewQuotesQuery(t *testing.T) {
 	if got := string(adminPartial.Props["new_quotes"]); got != "3" {
 		t.Errorf("admin partial new_quotes = %s, want 3", got)
 	}
-	if got := countTableSelects(adminPartialQueries, "quote_requests"); got != 3 {
-		t.Errorf("admin partial reload (new_quotes) queried quote_requests %d times, want 3 (no duplicate Unanswered)\nqueries:\n%s",
+	if got := countTableSelects(adminPartialQueries, "quote_requests"); got != 1 {
+		t.Errorf("admin partial reload (new_quotes) queried quote_requests %d times, want 1 (no duplicate Unanswered)\nqueries:\n%s",
 			got, strings.Join(adminPartialQueries, "\n"))
 	}
 
 	// 3. Rep full visit: counts.new = 2, new_quotes = 2.
-	// Expect 2 quote_requests SELECTs: Counts (GROUP BY) + SimplePaginate.
-	// No extra Unanswered COUNT(*) query from bootstrap.share.
+	// Expect 2 quote_requests mentions: the page statement (counts pivot
+	// folded in) + the combined badge scalar (one trip for both badges, no
+	// separate Counts GROUP BY or Unanswered COUNT(*) query).
 	repAuthed := client.ActingAs(repMember.User).WithoutRedirects()
 	startCapture()
 	repResp := repAuthed.Get(url).AssertOK().AssertInertia("Admin/Quotes")
@@ -186,7 +226,7 @@ func TestQuotesIndexDeduplicatesNewQuotesQuery(t *testing.T) {
 		AssertProp("counts.new", 2).
 		AssertProp("new_quotes", 2)
 	if got := countTableSelects(repQueries, "quote_requests"); got != 2 {
-		t.Errorf("rep full GET /quotes queried quote_requests %d times, want 2 (Counts + SimplePaginate, no duplicate Unanswered)\nqueries:\n%s",
+		t.Errorf("rep full GET /quotes queried quote_requests %d times, want 2 (page with folded counts + combined badge scalar, no duplicate Unanswered)\nqueries:\n%s",
 			got, strings.Join(repQueries, "\n"))
 	}
 
@@ -209,8 +249,8 @@ func TestQuotesIndexDeduplicatesNewQuotesQuery(t *testing.T) {
 	if got := string(repPartial.Props["new_quotes"]); got != "2" {
 		t.Errorf("rep partial new_quotes = %s, want 2", got)
 	}
-	if got := countTableSelects(repPartialQueries, "quote_requests"); got != 2 {
-		t.Errorf("rep partial reload (new_quotes) queried quote_requests %d times, want 2 (no duplicate Unanswered)\nqueries:\n%s",
+	if got := countTableSelects(repPartialQueries, "quote_requests"); got != 1 {
+		t.Errorf("rep partial reload (new_quotes) queried quote_requests %d times, want 1 (no duplicate Unanswered)\nqueries:\n%s",
 			got, strings.Join(repPartialQueries, "\n"))
 	}
 }

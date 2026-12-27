@@ -21,9 +21,9 @@ import (
 	"app/models"
 )
 
-func newBenchSetup(b *testing.B, cfgMut func(*db.Config)) (context.Context, *db.DB, models.CatalogLink) {
-	b.Helper()
-	dbPath := filepath.Join(b.TempDir(), "bench.sqlite")
+func newBenchSetup(tb testing.TB, cfgMut func(*db.Config)) (context.Context, *db.DB, models.CatalogLink) {
+	tb.Helper()
+	dbPath := filepath.Join(tb.TempDir(), "bench.sqlite")
 	cfg := db.Config{
 		URL:            "sqlite:" + dbPath + "?_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-64000)",
 		MaxConnections: 10,
@@ -33,30 +33,30 @@ func newBenchSetup(b *testing.B, cfgMut func(*db.Config)) (context.Context, *db.
 	}
 	conn, err := db.Open(cfg, sqlite.Driver)
 	if err != nil {
-		b.Fatal(err)
+		tb.Fatal(err)
 	}
-	b.Cleanup(func() { _ = conn.Close() })
+	tb.Cleanup(func() { _ = conn.Close() })
 
 	ctx := conn.Context(context.Background())
 	if _, err := (db.Migrator{DB: conn, Migrations: migrations.All}).Migrate(ctx); err != nil {
-		b.Fatal(err)
+		tb.Fatal(err)
 	}
 
 	ws := models.Workspace{Name: "Bench Co", Slug: "bench-co", DefaultCurrency: models.ARS}
 	if err := model.Create(ctx, &ws); err != nil {
-		b.Fatal(err)
+		tb.Fatal(err)
 	}
 	user := models.User{Name: "Bench Admin", Email: "bench@example.com", Password: "x"}
 	if err := model.Create(ctx, &user); err != nil {
-		b.Fatal(err)
+		tb.Fatal(err)
 	}
 	member := models.WorkspaceMember{WorkspaceID: ws.ID, UserID: user.ID, Role: models.RoleAdmin, Active: true}
 	if err := model.Create(ctx, &member); err != nil {
-		b.Fatal(err)
+		tb.Fatal(err)
 	}
 	list := models.PriceList{WorkspaceID: ws.ID, Name: "Mayorista", Currency: models.ARS, ShowPrices: true}
 	if err := model.Create(ctx, &list); err != nil {
-		b.Fatal(err)
+		tb.Fatal(err)
 	}
 	link := models.CatalogLink{
 		WorkspaceID:       ws.ID,
@@ -68,7 +68,7 @@ func newBenchSetup(b *testing.B, cfgMut func(*db.Config)) (context.Context, *db.
 		Active:            true,
 	}
 	if err := model.Create(ctx, &link); err != nil {
-		b.Fatal(err)
+		tb.Fatal(err)
 	}
 	return ctx, conn, link
 }
@@ -302,52 +302,18 @@ func TestSQLiteReadHostsQueryOnlySupported(t *testing.T) {
 }
 
 func TestRecorderConcurrentDedupRaceSafety(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "race_test.sqlite")
-	baseParams := "?_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-64000)&_pragma=mmap_size(268435456)"
-	conn, err := db.Open(db.Config{
-		URL:            "sqlite:" + dbPath + baseParams,
-		ReadHosts:      []string{"sqlite://" + dbPath + baseParams + "&_pragma=query_only(1)"},
-		Sticky:         config.NeverSticky,
-		MaxConnections: 10,
-	}, sqlite.Driver)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-
-	ctx := conn.Context(context.Background())
-	if _, err := (db.Migrator{DB: conn, Migrations: migrations.All}).Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-
-	ws := models.Workspace{Name: "Race Co", Slug: "race-co", DefaultCurrency: models.ARS}
-	if err := model.Create(ctx, &ws); err != nil {
-		t.Fatal(err)
-	}
-	user := models.User{Name: "Admin", Email: "race@example.com", Password: "x"}
-	if err := model.Create(ctx, &user); err != nil {
-		t.Fatal(err)
-	}
-	member := models.WorkspaceMember{WorkspaceID: ws.ID, UserID: user.ID, Role: models.RoleAdmin, Active: true}
-	if err := model.Create(ctx, &member); err != nil {
-		t.Fatal(err)
-	}
-	list := models.PriceList{WorkspaceID: ws.ID, Name: "Mayorista", Currency: models.ARS, ShowPrices: true}
-	if err := model.Create(ctx, &list); err != nil {
-		t.Fatal(err)
-	}
-	link := models.CatalogLink{
-		WorkspaceID: ws.ID, CreatedByMemberID: member.ID, PriceListID: list.ID,
-		Token: "race-link", Title: "Race Link", Scope: models.ScopeFull, Active: true,
-	}
-	if err := model.Create(ctx, &link); err != nil {
-		t.Fatal(err)
-	}
+	ctx, _, link := newBenchSetup(t, func(cfg *db.Config) {
+		dbPath, _, _ := strings.Cut(strings.TrimPrefix(cfg.URL, "sqlite:"), "?")
+		baseParams := "?_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-64000)&_pragma=mmap_size(268435456)"
+		cfg.URL = "sqlite:" + dbPath + baseParams
+		cfg.ReadHosts = []string{"sqlite://" + dbPath + baseParams + "&_pragma=query_only(1)"}
+		cfg.Sticky = config.NeverSticky
+	})
 
 	// Missing link must still fail with NotFoundError.
 	missingLink := link
 	missingLink.ID = 999999
-	err = intent.Record(ctx, missingLink, intent.Buyer{SessionHash: "s-missing"}, intent.Event{Type: models.EventLinkOpen})
+	err := intent.Record(ctx, missingLink, intent.Buyer{SessionHash: "s-missing"}, intent.Event{Type: models.EventLinkOpen})
 	var notFound *db.NotFoundError
 	if !errors.As(err, &notFound) {
 		t.Fatalf("missing link err = %v, want *db.NotFoundError", err)
@@ -378,7 +344,7 @@ func TestRecorderConcurrentDedupRaceSafety(t *testing.T) {
 	}
 
 	count, err := model.Query[models.CatalogEvent]().
-		WhereEq("workspace_id", ws.ID).
+		WhereEq("workspace_id", link.WorkspaceID).
 		WhereEq("catalog_link_id", link.ID).
 		WhereEq("session_hash", buyer.SessionHash).
 		WhereEq("event_type", models.EventLinkOpen).

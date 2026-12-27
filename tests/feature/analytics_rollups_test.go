@@ -232,8 +232,7 @@ func TestAnalyticsRollupMigrationBackfill(t *testing.T) {
 		}
 	}
 
-	loc := intent.Location()
-	now := time.Date(2026, 6, 15, 12, 0, 0, 0, loc)
+	now := time.Now().In(intent.Location())
 	today := intent.DayStart(now)
 	beforeMidnight := today.Add(-time.Minute).UTC()
 	atMidnight := today.UTC()
@@ -291,9 +290,10 @@ func TestAnalyticsRollupMigrationBackfill(t *testing.T) {
 	if err := intent.Record(ctx, link, intent.Buyer{SessionHash: "bf-3"}, intent.Event{Type: models.EventLinkOpen}); err != nil {
 		t.Fatal(err)
 	}
-	rngToday, err := intent.ParseRange(today.AddDate(0, 0, -7).Format(time.DateOnly), intent.DayStart(time.Now()).Format(time.DateOnly), time.Now())
+	afterNow := time.Now()
+	rngToday, err := intent.ParseRange(today.AddDate(0, 0, -7).Format(time.DateOnly), intent.DayStart(afterNow).Format(time.DateOnly), afterNow)
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertMatchesOracle(t, ctx, "post-backfill", s.admin, links, rngToday, time.Now())
+	assertMatchesOracle(t, ctx, "post-backfill", s.admin, links, rngToday, afterNow)
 }

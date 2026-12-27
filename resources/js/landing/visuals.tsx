@@ -1,4 +1,4 @@
-import { Check, Minus, Plus, Send } from 'lucide-react';
+import { Check, Minus, Plus, Send } from '../components/icons';
 import { useState } from 'react';
 import { Badge, Count, SegmentedControl } from '../components/ui';
 import { focus } from './chrome';

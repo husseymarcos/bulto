@@ -1,6 +1,6 @@
 import { Form } from '@inertiajs/react';
-import { Check, Plus, Search } from 'lucide-react';
-import { memo, useCallback, useDeferredValue, useMemo, useState } from 'react';
+import { Check, Plus, Search } from '../../components/icons';
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
     BuyerProductCard,
     CloseButton,
@@ -44,7 +44,8 @@ type Product = {
     category_id: number | null;
     sku: string;
     name: string;
-    description: string | null;
+    /** Left out of the first payload; fetched on sheet open or first search. Present on /demo. */
+    description?: string | null;
     stock_status: string;
     thumb_url: string | null;
     tiers: Tier[];
@@ -52,11 +53,10 @@ type Product = {
 
 type Category = { id: number; name: string };
 
-type Receipt = { id: number; whatsapp_url: string | null; message: string };
+type Receipt = { id: number; whatsapp_url: string | null };
 
-/** What a card shows of its product, computed once per catalog. */
-type CardSummary = {
-    text: SearchText;
+/** What a card shows of its product. Computed only when a card renders. */
+type CardDisplay = {
     price: string | number | null;
     perUnit: boolean;
     /** The line above the price: its presentations, when they say more than the price does. */
@@ -65,7 +65,7 @@ type CardSummary = {
 
 const isPlainUnit = (tier: Tier) => tier.units_per_pack === 1 && /^unidad$/i.test(tier.label.trim());
 
-function summarize(product: Product, category: string, currency: string): CardSummary {
+function cardDisplay(product: Product, currency: string): CardDisplay {
     const { tiers } = product;
     let labels = tiers.map((tier) => tier.label);
     if (tiers.length === 1) {
@@ -76,7 +76,6 @@ function summarize(product: Product, category: string, currency: string): CardSu
     const prices = countPrices(product);
     if (prices > 1) labels = [`${prices} precios desde`];
     return {
-        text: searchText(product, category),
         price: bestPrice(product),
         perUnit: tiers.some((tier) => tier.units_per_pack > 1),
         tiers: labels,
@@ -87,7 +86,7 @@ const cardAction = `h-11 w-full cursor-pointer rounded-lg text-sm font-medium tr
 
 const ProductGridItem = memo(function ProductGridItem({
     product,
-    summary,
+    display,
     reserveTiers,
     currency,
     packs,
@@ -96,7 +95,7 @@ const ProductGridItem = memo(function ProductGridItem({
     onRegisterCard,
 }: {
     product: Product;
-    summary: CardSummary;
+    display: CardDisplay;
     reserveTiers: boolean;
     currency: string;
     /** In the cart, over all its presentations. */
@@ -115,9 +114,9 @@ const ProductGridItem = memo(function ProductGridItem({
                 name={product.name}
                 stockStatus={product.stock_status}
                 thumbUrl={product.thumb_url}
-                tierLabels={summary.tiers}
-                priceCents={summary.price}
-                perUnit={summary.perUnit}
+                tierLabels={display.tiers}
+                priceCents={display.price}
+                perUnit={display.perUnit}
                 reserveTiers={reserveTiers}
                 currency={currency}
                 inCart={only ? 0 : packs}
@@ -289,24 +288,108 @@ export default function Show({
     const registerCard = useBuyerIntent({ token: demo ? null : link.token, locked, query, productPacks });
     const [selected, setSelected] = useState<Product | null>(null);
     const [productOpen, setProductOpen] = useState(false);
+    // Descriptions arrive after the first payload: one per sheet open, all
+    // of them on the first search. Until then search reads names, SKUs, and
+    // categories only, and recomputes once they land.
+    const [descriptions, setDescriptions] = useState<ReadonlyMap<number, string | null>>(new Map());
+    const [descriptionFailed, setDescriptionFailed] = useState<ReadonlySet<number>>(new Set());
+    const loadedDescriptions = useRef(new Set<number>());
+    const descriptionFetches = useRef(new Set<number>());
+    const bulkDescriptions = useRef<'idle' | 'loading' | 'loaded' | 'failed'>('idle');
     const [cartOpen, setCartOpen] = useState(false);
     const [categoriesOpen, setCategoriesOpen] = useState(false);
     const [receipt, setReceipt] = useState<Receipt | null>(null);
 
-    // Per-product derived data, computed once per catalog instead of on every
-    // keystroke/render: search text, presentations, cheapest price.
-    const summaries = useMemo(() => {
-        const names = new Map(cats.map((category) => [category.id, category.name]));
-        return new Map(
-            all.map((product) => [product.id, summarize(product, names.get(product.category_id ?? 0) ?? '', currency)]),
-        );
-    }, [all, cats, currency]);
-    const reserveTiers = useMemo(() => [...summaries.values()].some((card) => card.tiers.length > 0), [summaries]);
-
-    const found = useMemo(
-        () => search(all, searchWords(deferredQuery), (product) => summaries.get(product.id)!.text),
-        [all, deferredQuery, summaries],
+    // What each card shows is computed only for products that reach the
+    // screen — the grid windows to a few dozen — and cached per catalog.
+    // Mounting a large catalog then costs no per-product work at all.
+    const displayCache = useMemo(() => new Map<number, CardDisplay>(), [all, currency]);
+    const displayOf = (product: Product): CardDisplay => {
+        let display = displayCache.get(product.id);
+        if (!display) {
+            display = cardDisplay(product, currency);
+            displayCache.set(product.id, display);
+        }
+        return display;
+    };
+    // Same answer as "some card shows tier labels", from tier counts alone:
+    // labels are empty only for zero tiers or a lone plain unit.
+    const reserveTiers = useMemo(
+        () =>
+            all.some(
+                (product) => product.tiers.length > 1 || (product.tiers.length === 1 && !isPlainUnit(product.tiers[0])),
+            ),
+        [all],
     );
+
+    // Normalized search text for the whole catalog is the expensive part
+    // (two NFKD passes per product), so it is built lazily: on the first
+    // non-empty query, in idle slices of a few milliseconds. Until the
+    // build finishes the unfiltered list stays on screen and typing never
+    // blocks; the filtered results land when the last slice does. Built
+    // prefixes are kept if the query clears mid-build.
+    const categoryNames = useMemo(() => new Map(cats.map((category) => [category.id, category.name])), [cats]);
+    const searchCacheRef = useRef<{
+        all: Product[];
+        names: Map<number, string>;
+        texts: Map<number, SearchText>;
+        built: number;
+    }>({
+        all,
+        names: categoryNames,
+        texts: new Map(),
+        built: 0,
+    });
+    if (searchCacheRef.current.all !== all || searchCacheRef.current.names !== categoryNames) {
+        searchCacheRef.current = { all, names: categoryNames, texts: new Map(), built: 0 };
+    }
+    const [searchVersion, setSearchVersion] = useState(0);
+    const words = useMemo(() => searchWords(deferredQuery), [deferredQuery]);
+    const searching = words.length > 0;
+    const searchReady = !searching || searchCacheRef.current.built >= searchCacheRef.current.all.length;
+
+    useEffect(() => {
+        if (!searching || searchCacheRef.current.built >= searchCacheRef.current.all.length) return;
+        let cancelled = false;
+        const ric = (window as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number })
+            .requestIdleCallback;
+        const schedule = (cb: () => void) => (ric ? ric(cb, { timeout: 200 }) : window.setTimeout(cb, 0));
+        const step = () => {
+            if (cancelled) return;
+            const cache = searchCacheRef.current;
+            const deadline = performance.now() + 8;
+            while (cache.built < cache.all.length) {
+                const product = cache.all[cache.built];
+                cache.texts.set(product.id, searchText(product, cache.names.get(product.category_id ?? 0) ?? ''));
+                cache.built++;
+                if (cache.built % 100 === 0 && performance.now() >= deadline) break;
+            }
+            setSearchVersion((version) => version + 1);
+            if (cache.built < cache.all.length) schedule(step);
+        };
+        schedule(step);
+        return () => {
+            cancelled = true;
+        };
+    }, [searching, all]);
+
+    const found = useMemo(() => {
+        if (!searching || !searchReady) return all;
+        const cache = searchCacheRef.current;
+        return search(all, words, (product) => {
+            // Descriptions fetched after the first payload supersede the
+            // (absent) inline one: rebuild that product's text once they land.
+            const fetched = descriptions.get(product.id);
+            const text = cache.texts.get(product.id);
+            if (text && fetched === undefined) return text;
+            const built = searchText(
+                fetched === undefined ? product : { ...product, description: fetched },
+                cache.names.get(product.category_id ?? 0) ?? '',
+            );
+            cache.texts.set(product.id, built);
+            return built;
+        });
+    }, [all, words, searching, searchReady, searchVersion, descriptions]);
     const visible = useMemo(
         () => (categoryID === 0 ? found : found.filter((product) => product.category_id === categoryID)),
         [found, categoryID],
@@ -316,11 +399,61 @@ export default function Show({
         setCategoryID(id);
         window.scrollTo(0, 0);
     };
+    const loadDescription = useCallback(
+        (productId: number) => {
+            if (demo || locked || descriptionFetches.current.has(productId)) return;
+            descriptionFetches.current.add(productId);
+            setDescriptionFailed((prev) => {
+                if (!prev.has(productId)) return prev;
+                const failed = new Set(prev);
+                failed.delete(productId);
+                return failed;
+            });
+            fetch(`/c/${link.token}/descriptions/${productId}`, { headers: { Accept: 'application/json' } })
+                .then((res) => {
+                    if (!res.ok) throw new Error(`description ${res.status}`);
+                    return res.json() as Promise<{ description: string | null }>;
+                })
+                .then(({ description }) => {
+                    loadedDescriptions.current.add(productId);
+                    setDescriptions((prev) => new Map(prev).set(productId, description));
+                })
+                .catch(() => setDescriptionFailed((prev) => new Set(prev).add(productId)))
+                .finally(() => descriptionFetches.current.delete(productId));
+        },
+        [demo, locked, link.token],
+    );
+
+    const loadAllDescriptions = useCallback(() => {
+        if (demo || locked || bulkDescriptions.current === 'loading' || bulkDescriptions.current === 'loaded') return;
+        bulkDescriptions.current = 'loading';
+        fetch(`/c/${link.token}/descriptions`, { headers: { Accept: 'application/json' } })
+            .then((res) => {
+                if (!res.ok) throw new Error(`descriptions ${res.status}`);
+                return res.json() as Promise<[number, string][]>;
+            })
+            .then((pairs) => {
+                bulkDescriptions.current = 'loaded';
+                setDescriptions((prev) => {
+                    const next = new Map(prev);
+                    for (const [id, text] of pairs) {
+                        next.set(id, text);
+                        loadedDescriptions.current.add(id);
+                    }
+                    return next;
+                });
+            })
+            .catch(() => {
+                bulkDescriptions.current = 'failed';
+            });
+    }, [demo, locked, link.token]);
+
     const changeQuery = (next: string) => {
         // A search looks at the whole catalog; the buyer can narrow it afterwards.
         if (query.trim() === '' && next.trim() !== '') setCategoryID(0);
         setQuery(next);
         window.scrollTo(0, 0);
+        if (next.trim() !== '') loadAllDescriptions();
     };
 
     const { listRef, padding: gridPadding, items: windowedProducts } = useVisibleRows(visible, !locked);
@@ -342,13 +475,20 @@ export default function Show({
 
     const total = show_prices ? formatMoney(cartCentsTotal, currency, false) : 'A cotizar';
 
-    const openProduct = useCallback((product: Product) => {
-        setSelected(product);
-        setProductOpen(true);
-    }, []);
+    const openProduct = useCallback(
+        (product: Product) => {
+            setSelected(product);
+            setProductOpen(true);
+            if (!loadedDescriptions.current.has(product.id)) loadDescription(product.id);
+        },
+        [loadDescription],
+    );
     const closeProduct = useCallback(() => setProductOpen(false), []);
     const closeCart = useCallback(() => setCartOpen(false), []);
     const closeCategories = useCallback(() => setCategoriesOpen(false), []);
+
+    const selectedDescription = selected ? (descriptions.get(selected.id) ?? selected.description ?? null) : null;
+    const selectedDescriptionFailed = selected ? descriptionFailed.has(selected.id) : false;
 
     return (
         <div className="min-h-dvh bg-neutral-950 pb-28 text-neutral-100" lang="es-AR">
@@ -431,26 +571,9 @@ export default function Show({
                                 </span>
                                 <div className="grid gap-2 text-sm">
                                     <p className="font-medium text-white">¡Pedido #{receipt.id} registrado!</p>
-                                    {receipt.whatsapp_url ? (
-                                        <>
-                                            <p className="text-neutral-400">
-                                                Abrilo en WhatsApp para enviarlo a tu vendedor.
-                                            </p>
-                                            <a
-                                                href={receipt.whatsapp_url}
-                                                target="_blank"
-                                                rel="noreferrer"
-                                                className={`inline-flex h-9 w-fit items-center gap-2 rounded-lg bg-emerald-400 px-3 font-medium text-neutral-950 ${focus}`}
-                                            >
-                                                <WhatsAppIcon /> Enviar por WhatsApp
-                                            </a>
-                                        </>
-                                    ) : (
-                                        <p className="text-neutral-400">
-                                            Lo guardamos para tu vendedor; WhatsApp no está disponible desde este
-                                            catálogo.
-                                        </p>
-                                    )}
+                                    <p className="text-neutral-400">
+                                        Lo guardamos para tu vendedor; WhatsApp no está disponible desde este catálogo.
+                                    </p>
                                 </div>
                             </div>
                         )}
@@ -495,7 +618,7 @@ export default function Show({
                                             <ProductGridItem
                                                 key={product.id}
                                                 product={product}
-                                                summary={summaries.get(product.id)!}
+                                                display={displayOf(product)}
                                                 reserveTiers={reserveTiers}
                                                 currency={currency}
                                                 packs={productPacks.get(product.id) ?? 0}
@@ -549,9 +672,20 @@ export default function Show({
                                     <h2 className="mt-0.5 text-lg leading-6 font-semibold text-white">
                                         {selected.name}
                                     </h2>
-                                    {selected.description && (
-                                        <p className="mt-1 text-sm text-neutral-400">{selected.description}</p>
-                                    )}
+                                    {selectedDescription ? (
+                                        <p className="mt-1 text-sm text-neutral-400">{selectedDescription}</p>
+                                    ) : selectedDescriptionFailed ? (
+                                        <p className="mt-1 text-sm text-neutral-400">
+                                            No pudimos cargar la descripción.{' '}
+                                            <button
+                                                type="button"
+                                                onClick={() => loadDescription(selected.id)}
+                                                className={`cursor-pointer font-medium text-neutral-200 underline underline-offset-4 ${focus}`}
+                                            >
+                                                Reintentar
+                                            </button>
+                                        </p>
+                                    ) : null}
                                     <div className="mt-2">
                                         <StockTag status={selected.stock_status} />
                                     </div>
@@ -680,6 +814,7 @@ export default function Show({
                                                 <ProductImage
                                                     src={product.thumb_url}
                                                     className="size-11 shrink-0 rounded-lg"
+                                                    sizes="2.75rem"
                                                 />
                                                 <div className="min-w-0 flex-1">
                                                     <p className="truncate text-sm font-medium text-white">

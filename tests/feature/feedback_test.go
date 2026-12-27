@@ -132,6 +132,25 @@ func TestFeedbackEnforcesAuthMembershipAndValidation(t *testing.T) {
 		"workspace_id": s.workspace.ID,
 	}).AssertStatus(http.StatusForbidden)
 
+	// Inactive member cannot attach the workspace either.
+	inactiveUser := s.client.Create(factories.User)
+	s.client.Create(factories.WorkspaceMember.Recycle(s.workspace).Recycle(inactiveUser).State(factories.Inactive))
+	s.client.ActingAs(&inactiveUser).PostJSON("/admin/feedback", map[string]any{
+		"category":     "bug",
+		"message":      "Miembro inactivo adjuntando workspace",
+		"workspace_id": s.workspace.ID,
+	}).AssertStatus(http.StatusForbidden)
+
+	// Member of another workspace cannot attach this workspace's ID.
+	otherWorkspace := s.client.Create(factories.Workspace)
+	otherMemberUser := s.client.Create(factories.User)
+	s.client.Create(factories.WorkspaceMember.Recycle(otherWorkspace).Recycle(otherMemberUser))
+	s.client.ActingAs(&otherMemberUser).PostJSON("/admin/feedback", map[string]any{
+		"category":     "bug",
+		"message":      "Miembro de otro workspace adjuntando este",
+		"workspace_id": s.workspace.ID,
+	}).AssertStatus(http.StatusForbidden)
+
 	// Invalid category, too-short message, and whitespace-padded short message fail validation.
 	s.client.ActingAs(s.admin.User).PostJSON("/admin/feedback", map[string]any{
 		"category": "invalid",
@@ -148,5 +167,39 @@ func TestFeedbackEnforcesAuthMembershipAndValidation(t *testing.T) {
 	}
 	if count != 0 {
 		t.Fatalf("expected 0 persisted feedback messages, got %d", count)
+	}
+}
+
+func TestFeedbackSubmitReadsMemberAndWorkspaceOnce(t *testing.T) {
+	t.Setenv("FEEDBACK_TO_EMAIL", "")
+
+	client, stop, start := newClientWithQueryLog(t)
+	workspace := client.Create(factories.Workspace)
+	admin := client.Create(factories.WorkspaceMember.Recycle(workspace).State(factories.Admin))
+	client = client.ActingAs(admin.User).WithoutRedirects()
+
+	start()
+	client.WithHeader("Referer", "/admin").PostJSON("/admin/feedback", map[string]any{
+		"category":     "bug",
+		"message":      "No pude guardar el cambio de moneda.",
+		"workspace_id": workspace.ID,
+		"page_path":    "/admin",
+	}).AssertRedirect("/admin")
+	queries := stop()
+
+	// Count each statement once, even when it joins both tables: the
+	// membership check and the workspace fetch are a single JOIN.
+	var reads []string
+	for _, q := range queries {
+		if countTableSelects([]string{q}, "workspace_members") > 0 || countTableSelects([]string{q}, "workspaces") > 0 {
+			reads = append(reads, q)
+		}
+	}
+	t.Logf("member/workspace reads = %d, total queries = %d\n%s", len(reads), len(queries), strings.Join(reads, "\n"))
+	if len(reads) != 1 {
+		t.Fatalf("member/workspace reads = %d, want 1\nqueries:\n%s", len(reads), strings.Join(reads, "\n"))
+	}
+	if !strings.Contains(strings.ToLower(reads[0]), "join") {
+		t.Fatalf("the single read is not a JOIN:\n%s", reads[0])
 	}
 }

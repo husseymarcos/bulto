@@ -32,20 +32,41 @@ func (f *eventForm) Rules() validation.Rules {
 // RecordEvent is the lightweight buyer-intent beacon for public catalog
 // links.
 func RecordEvent(r *web.Request) *web.Response {
-	visit, err := buyervisit.ResolveLink(r, r.PathValue("token"))
+	// Bind captures type and parse failures without answering them
+	// yet: the folded probe runs next, so an unavailable token keeps
+	// its 404 ahead of any 422, as the resolve-then-validate order
+	// did. Input parses once, so the ValidateInto below re-decodes
+	// the same values safely.
+	form, bindErr := r.Bind[eventForm]()
+	event := intent.Event{
+		Type:         models.EventType(form.EventType),
+		ProductID:    form.ProductID,
+		SessionToken: form.SessionHash,
+	}
+	if form.Query != nil {
+		event.Query = *form.Query
+	}
+	probe, err := intent.ProbeBeacon(r, r.PathValue("token"), event)
 	if err != nil {
 		return buyervisit.Fail(err)
 	}
-	form, err := r.Validate[eventForm]()
-	if err != nil {
+	if !probe.Found {
+		return buyervisit.Fail(buyervisit.ErrNotFound)
+	}
+	if bindErr != nil {
+		return web.Fail(bindErr)
+	}
+	if err := r.ValidateInto(&form); err != nil {
 		return web.Fail(err)
 	}
-	err = visit.RecordEvent(r, buyervisit.EventInput{
+	visit := buyervisit.New(probe.Link, models.Workspace{}, models.PriceList{},
+		intent.BuyerFromRequest(r, probe.Link))
+	err = visit.RecordProbedEvent(r, buyervisit.EventInput{
 		Type:                 models.EventType(form.EventType),
 		ProductID:            form.ProductID,
 		Query:                form.Query,
 		FallbackSessionToken: form.SessionHash,
-	})
+	}, probe)
 	if err != nil {
 		switch {
 		case errors.Is(err, buyervisit.ErrQuoteSubmitBeacon):

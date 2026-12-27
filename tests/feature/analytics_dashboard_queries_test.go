@@ -206,7 +206,9 @@ func TestDashboardAndAnalyticsQueryCounts(t *testing.T) {
 
 	t.Run("Analytics Rep", func(t *testing.T) {
 		start()
-		repClient.Get(base + "/analytics").AssertOK()
+		repClient.Get(base+"/analytics").AssertOK().
+			AssertProp("recent.0.product_sku", products[0].SKU).
+			AssertProp("recent.0.product_name", products[0].Name)
 		qs := stop()
 		if got := countTableSelects(qs, "catalog_links"); got != 1 {
 			t.Errorf("catalog_links selects = %d, want 1\nqueries:\n%s", got, strings.Join(qs, "\n"))
@@ -214,10 +216,9 @@ func TestDashboardAndAnalyticsQueryCounts(t *testing.T) {
 		if got := countTableSelects(qs, "users"); got != 0 {
 			t.Errorf("users selects = %d, want 0 (rep analytics skips m.members)\nqueries:\n%s", got, strings.Join(qs, "\n"))
 		}
-		for _, q := range findTableQueries(qs, "products") {
-			if strings.Contains(strings.ToLower(q), `"products".*`) {
-				t.Errorf("rep analytics queried full product rows instead of narrow select: %s", q)
-			}
+		t.Logf("rep analytics: %d total queries, %d event queries, %d product lookups", len(qs), countTableSelects(qs, "catalog_events"), countTableSelects(qs, "products"))
+		if got := countTableSelects(qs, "products"); got != 0 {
+			t.Errorf("rep analytics ran %d extra product queries for the recent feed", got)
 		}
 		for _, table := range []string{"daily_sessions", "daily_event_counts", "daily_quote_rollups", "catalog_events"} {
 			for _, q := range findTableQueries(qs, table) {

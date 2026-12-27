@@ -2,11 +2,8 @@ package buyervisit
 
 import (
 	"context"
+	"sort"
 
-	"go.laravel.com/db"
-
-	"app/catalogwrite"
-	"app/models"
 	"app/offers"
 )
 
@@ -36,10 +33,6 @@ func (v Visit) Page(ctx context.Context) (Page, error) {
 	if err != nil {
 		return Page{}, err
 	}
-	categories, err := v.categories(ctx, products)
-	if err != nil {
-		return Page{}, err
-	}
 	cover := ""
 	for _, product := range products {
 		if product.ThumbURL != nil {
@@ -47,31 +40,49 @@ func (v Visit) Page(ctx context.Context) (Page, error) {
 			break
 		}
 	}
-	return Page{Products: products, Categories: categories, CoverImage: cover}, nil
+	return Page{Products: products, Categories: pageCategories(products), CoverImage: cover}, nil
 }
 
-func (v Visit) categories(ctx context.Context, products []offers.Product) ([]Category, error) {
+// pageCategories lists the offered products' categories in category
+// order (the catalogwrite.CategoryOrder rule: spreadsheet-placed first,
+// unplaced (sort_order 0) last, then sort_order, name, id), taken from
+// the category columns the product scan already joined. Products whose
+// category is missing or in another workspace have no joined name and
+// contribute nothing, as the old workspace-filtered lookup excluded them.
+func pageCategories(products []offers.Product) []Category {
+	type placed struct {
+		Category
+		sortOrder int64
+	}
 	seen := map[int64]bool{}
-	ids := []int64{}
+	placedCats := []placed{}
 	for _, product := range products {
-		if product.CategoryID != nil && !seen[*product.CategoryID] {
-			seen[*product.CategoryID] = true
-			ids = append(ids, *product.CategoryID)
+		if product.CategoryID == nil || product.CategoryName == nil {
+			continue
 		}
+		id := *product.CategoryID
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		placedCats = append(placedCats, placed{Category{ID: id, Name: *product.CategoryName}, product.CategorySortOrder})
 	}
-	if len(ids) == 0 {
-		return []Category{}, nil
+	sort.Slice(placedCats, func(i, j int) bool {
+		a, b := placedCats[i], placedCats[j]
+		if az, bz := a.sortOrder == 0, b.sortOrder == 0; az != bz {
+			return bz
+		}
+		if a.sortOrder != b.sortOrder {
+			return a.sortOrder < b.sortOrder
+		}
+		if a.Name != b.Name {
+			return a.Name < b.Name
+		}
+		return a.ID < b.ID
+	})
+	out := make([]Category, len(placedCats))
+	for i, c := range placedCats {
+		out[i] = c.Category
 	}
-	rows, err := db.Table("categories").Select("id", "name").
-		WhereEq("workspace_id", v.Link.WorkspaceID).
-		WhereIn("id", ids).OrderByRaw(catalogwrite.CategoryOrder).
-		Get[models.Category](ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]Category, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, Category{ID: row.ID, Name: row.Name})
-	}
-	return out, nil
+	return out
 }

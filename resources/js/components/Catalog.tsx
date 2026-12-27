@@ -1,10 +1,12 @@
-import { Minus, Package, Plus, X } from 'lucide-react';
+import { Minus, Package, Plus, X } from './icons';
 import { memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { focusRing } from '../lib/focus';
 import { formatMoney } from '../lib/money';
+import { cardSizes, photoSrcSet } from '../lib/productPhoto';
 
 // Buyer catalog pieces (/c/{token}): the photo-first grid, the product and order sheets.
 
-export const focus = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400';
+export const focus = focusRing;
 
 const stockDots: Record<string, string> = {
     in_stock: 'bg-emerald-400 shadow-[0_0_6px_var(--color-emerald-400)]',
@@ -48,24 +50,34 @@ export function StockBadge({ status }: { status: string }) {
  * The product photo, or a quiet placeholder until the wholesaler uploads one.
  * `placeholderLabel` swaps the buyer icon for the admin icon-plus-caption;
  * `surface="inset"` keeps the admin grid's inset thumbnail surface.
+ * `sizes` is how wide it shows, a card unless told otherwise.
  */
 export function ProductImage({
     src,
     className = '',
     surface = 'gloss',
     placeholderLabel,
+    sizes = cardSizes,
 }: {
     src: string | null;
     className?: string;
     surface?: 'gloss' | 'inset';
     placeholderLabel?: string;
+    sizes?: string;
 }) {
     return (
         <div
             className={`${surface === 'inset' ? 'gloss-inset' : 'gloss'} relative grid place-items-center overflow-hidden ${className}`}
         >
             {src ? (
-                <img src={src} alt="" loading="lazy" className="absolute inset-0 size-full object-cover" />
+                <img
+                    src={src}
+                    srcSet={photoSrcSet(src)}
+                    sizes={sizes}
+                    alt=""
+                    loading="lazy"
+                    className="absolute inset-0 size-full object-cover"
+                />
             ) : placeholderLabel ? (
                 <span className="grid justify-items-center gap-1.5">
                     <Package className="size-10 text-neutral-600" strokeWidth={1.4} aria-hidden />

@@ -129,6 +129,88 @@ func firstSheetPath(files map[string]*zip.File) (string, error) {
 	return "xl/worksheets/sheet1.xml", nil
 }
 
+const (
+	xmlBufSize      = 64 << 10
+	maxXMLEntityLen = 64
+)
+
+// streamXML tokenizes an XML stream with a single reusable 64 KiB reader,
+// streaming character data into textBuf while onTag returns true and skipping
+// comments, processing instructions, and uncollected CDATA sections.
+func streamXML(r io.Reader, textBuf *strings.Builder, onTag func(tag, name []byte, closing, selfClosing bool) (bool, error)) error {
+	br := bufio.NewReaderSize(r, xmlBufSize)
+	var (
+		collect bool
+		pending []byte
+	)
+
+	for {
+		chunk, err := br.ReadSlice('<')
+		more := err == bufio.ErrBufferFull
+		if len(chunk) > 0 || (len(pending) > 0 && !more) {
+			text := chunk
+			if !more && len(text) > 0 && text[len(text)-1] == '<' {
+				text = text[:len(text)-1]
+			}
+			if collect && (len(text) > 0 || len(pending) > 0) {
+				pending = writeXMLTextChunk(textBuf, pending, text, more)
+			}
+		}
+		if more {
+			continue
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+
+		tag, err := readTag(br)
+		if err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+		if len(tag) == 0 {
+			continue
+		}
+		if tag[0] == '?' {
+			if err := skipUntil(br, tag[1:], "?>"); err != nil {
+				return err
+			}
+			continue
+		}
+		if tag[0] == '!' {
+			if bytes.HasPrefix(tag, []byte("!--")) {
+				if err := skipUntil(br, tag[len("!--"):], "-->"); err != nil {
+					return err
+				}
+			} else if bytes.HasPrefix(tag, []byte("![CDATA[")) {
+				if collect {
+					cdata, err := readCDATA(br, tag)
+					if err != nil {
+						return err
+					}
+					textBuf.Write(cdata)
+				} else if err := skipUntil(br, tag[len("![CDATA["):], "]]>"); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+
+		closing := tag[0] == '/'
+		selfClosing := !closing && tag[len(tag)-1] == '/'
+		name := localTagName(tag, closing, selfClosing)
+		collect, err = onTag(tag, name, closing, selfClosing)
+		if err != nil {
+			return err
+		}
+	}
+}
+
 // readSharedStrings extracts all <si> entries from xl/sharedStrings.xml into a
 // flat slice, concatenating <t> text inside each <si> while skipping <rPh>
 // phonetic runs.
@@ -139,68 +221,13 @@ func readSharedStrings(f *zip.File) ([]string, error) {
 	}
 	defer rc.Close()
 
-	br := bufio.NewReaderSize(rc, 64<<10)
 	var out []string
 	var buf strings.Builder
 	inSI := false
 	inRPh := false
 	inT := false
 
-	for {
-		chunk, err := br.ReadSlice('<')
-		if len(chunk) > 0 {
-			text := chunk
-			if text[len(text)-1] == '<' {
-				text = text[:len(text)-1]
-			}
-			if inT && !inRPh && len(text) > 0 {
-				writeXMLText(&buf, text)
-			}
-		}
-		if err == bufio.ErrBufferFull {
-			continue
-		}
-		if err == io.EOF {
-			return out, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-
-		// Read the tag up to '>'.
-		tag, err := readTag(br)
-		if err != nil {
-			if err == io.EOF {
-				return out, nil
-			}
-			return nil, err
-		}
-		if len(tag) == 0 || tag[0] == '?' {
-			continue
-		}
-		if tag[0] == '!' {
-			if bytes.HasPrefix(tag, []byte("!--")) {
-				if err := skipUntil(br, tag, "-->"); err != nil {
-					return nil, err
-				}
-			} else if bytes.HasPrefix(tag, []byte("![CDATA[")) {
-				if inT && !inRPh {
-					cdata, err := readCDATA(br, tag)
-					if err != nil {
-						return nil, err
-					}
-					buf.Write(cdata)
-				} else if err := skipUntil(br, tag, "]]>"); err != nil {
-					return nil, err
-				}
-			}
-			continue
-		}
-
-		closing := tag[0] == '/'
-		selfClosing := !closing && tag[len(tag)-1] == '/'
-		name := localTagName(tag, closing, selfClosing)
-
+	err = streamXML(rc, &buf, func(tag, name []byte, closing, selfClosing bool) (bool, error) {
 		switch {
 		case !closing && string(name) == "sst":
 			if cnt := parseAttrInt(tag, "uniqueCount"); cnt > 0 {
@@ -233,13 +260,17 @@ func readSharedStrings(f *zip.File) ([]string, error) {
 		case closing && string(name) == "t":
 			inT = false
 		}
+		return inT && !inRPh, nil
+	})
+	if err != nil {
+		return nil, err
 	}
+	return out, nil
 }
 
 // streamWorksheet streams <row> elements from a worksheet XML straight into
 // rows with a single reusable row slice.
 func streamWorksheet(r io.Reader, sharedStrings []string, rows *table) error {
-	br := bufio.NewReaderSize(r, 64<<10)
 	cells := make([]cell, 0, 16)
 	var valBuf strings.Builder
 
@@ -256,60 +287,7 @@ func streamWorksheet(r io.Reader, sharedStrings []string, rows *table) error {
 		inInlineT bool
 	)
 
-	for {
-		chunk, err := br.ReadSlice('<')
-		if len(chunk) > 0 {
-			text := chunk
-			if text[len(text)-1] == '<' {
-				text = text[:len(text)-1]
-			}
-			if (inVal || inInlineT) && len(text) > 0 {
-				writeXMLText(&valBuf, text)
-			}
-		}
-		if err == bufio.ErrBufferFull {
-			continue
-		}
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-
-		tag, err := readTag(br)
-		if err != nil {
-			if err == io.EOF {
-				return nil
-			}
-			return err
-		}
-		if len(tag) == 0 || tag[0] == '?' {
-			continue
-		}
-		if tag[0] == '!' {
-			if bytes.HasPrefix(tag, []byte("!--")) {
-				if err := skipUntil(br, tag, "-->"); err != nil {
-					return err
-				}
-			} else if bytes.HasPrefix(tag, []byte("![CDATA[")) {
-				if inVal || inInlineT {
-					cdata, err := readCDATA(br, tag)
-					if err != nil {
-						return err
-					}
-					valBuf.Write(cdata)
-				} else if err := skipUntil(br, tag, "]]>"); err != nil {
-					return err
-				}
-			}
-			continue
-		}
-
-		closing := tag[0] == '/'
-		selfClosing := !closing && tag[len(tag)-1] == '/'
-		name := localTagName(tag, closing, selfClosing)
-
+	return streamXML(r, &valBuf, func(tag, name []byte, closing, selfClosing bool) (bool, error) {
 		switch {
 		case !closing && string(name) == "row":
 			if rAttr := parseAttrInt(tag, "r"); rAttr > 0 {
@@ -326,13 +304,13 @@ func streamWorksheet(r io.Reader, sharedStrings []string, rows *table) error {
 		case closing && string(name) == "row":
 			if inRow {
 				if err := rows.feed(rowNum, cells); err != nil {
-					return err
+					return false, err
 				}
 				inRow = false
 			}
 		case !closing && string(name) == "c" && inRow:
 			if selfClosing {
-				continue
+				return inVal || inInlineT, nil
 			}
 			inCell = true
 			if col, ok := parseCellCol(tag); ok {
@@ -378,7 +356,8 @@ func streamWorksheet(r io.Reader, sharedStrings []string, rows *table) error {
 		case closing && string(name) == "t" && inInline:
 			inInlineT = false
 		}
-	}
+		return inVal || inInlineT, nil
+	})
 }
 
 func resolveCellValue(cellType byte, raw string, sharedStrings []string) cell {
@@ -452,17 +431,32 @@ func readTag(br *bufio.Reader) ([]byte, error) {
 	}
 }
 
-func skipUntil(br *bufio.Reader, initial []byte, end string) error {
-	if bytes.HasSuffix(initial, []byte(end[:len(end)-1])) {
+func skipUntil(br *bufio.Reader, body []byte, end string) error {
+	need := len(end)
+	if len(body) >= need-1 && string(body[len(body)-(need-1):]) == end[:need-1] {
 		return nil
 	}
-	// Keep reading '>' chunks until the end marker matches.
+	// Keep a rolling window of the last need bytes across ErrBufferFull chunks.
+	var tail [8]byte
+	tailLen := 0
 	for {
 		chunk, err := br.ReadSlice('>')
 		if err != nil && err != bufio.ErrBufferFull {
 			return err
 		}
-		if err == nil && len(chunk) >= len(end) && string(chunk[len(chunk)-len(end):]) == end {
+		if len(chunk) >= need {
+			copy(tail[:need], chunk[len(chunk)-need:])
+			tailLen = need
+		} else if len(chunk) > 0 {
+			if tailLen+len(chunk) > need {
+				drop := tailLen + len(chunk) - need
+				copy(tail[:], tail[drop:tailLen])
+				tailLen -= drop
+			}
+			copy(tail[tailLen:], chunk)
+			tailLen += len(chunk)
+		}
+		if err == nil && tailLen == need && string(tail[:need]) == end {
 			return nil
 		}
 	}
@@ -590,6 +584,54 @@ func parseCellType(tag []byte) byte {
 	default:
 		return 't'
 	}
+}
+
+// writeXMLTextChunk appends XML text to buf, carrying an incomplete trailing
+// "&..." entity in pending across ErrBufferFull chunk boundaries (more == true).
+func writeXMLTextChunk(buf *strings.Builder, pending, text []byte, more bool) []byte {
+	if len(pending) > 0 {
+		limit := min(len(text), maxXMLEntityLen-len(pending))
+		stop := -1
+		var stopByte byte
+		for i := 0; i < limit; i++ {
+			if text[i] == ';' || text[i] == '&' {
+				stop = i
+				stopByte = text[i]
+				break
+			}
+		}
+		switch {
+		case stop >= 0 && stopByte == ';':
+			pending = append(pending, text[:stop+1]...)
+			writeXMLText(buf, pending)
+			pending = pending[:0]
+			text = text[stop+1:]
+		case stop >= 0 && stopByte == '&':
+			buf.Write(pending)
+			buf.Write(text[:stop])
+			pending = pending[:0]
+			text = text[stop:]
+		case more && len(pending)+len(text) < maxXMLEntityLen:
+			return append(pending, text...)
+		default:
+			buf.Write(pending)
+			pending = pending[:0]
+		}
+	}
+	if more && len(text) > 0 {
+		tailStart := max(0, len(text)-maxXMLEntityLen)
+		if rel := bytes.LastIndexByte(text[tailStart:], '&'); rel >= 0 {
+			amp := tailStart + rel
+			if bytes.IndexByte(text[amp:], ';') < 0 {
+				pending = append(pending[:0], text[amp:]...)
+				text = text[:amp]
+			}
+		}
+	}
+	if len(text) > 0 {
+		writeXMLText(buf, text)
+	}
+	return pending
 }
 
 func writeXMLText(buf *strings.Builder, text []byte) {

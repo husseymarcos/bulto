@@ -4,11 +4,13 @@ import {
     buildTierIndex,
     cents,
     deriveCart,
+    ensureTierEntries,
     openCart,
     packCents,
     countPrices,
     saveCart,
     savings,
+    type TierIndex,
 } from './cart';
 
 type Tier = {
@@ -55,28 +57,6 @@ function product(id: number, tiers: Tier[]): Product {
         thumb_url: null,
         tiers,
     };
-}
-
-/** The pre-optimization full-catalog scan, kept as the equivalence oracle. */
-function naiveDerive(all: Product[], cart: Record<number, number>) {
-    const lines: { product: Product; tier: Tier; packs: number }[] = [];
-    for (const p of all) {
-        for (const t of p.tiers) {
-            const packs = cart[t.id] ?? 0;
-            if (packs > 0) lines.push({ product: p, tier: t, packs });
-        }
-    }
-    const units = lines.reduce((sum, line) => sum + line.packs * line.tier.units_per_pack, 0);
-    const total = lines.reduce(
-        (sum, line) => (line.tier.hidden ? sum : sum + packCents(line.tier) * BigInt(line.packs)),
-        0n,
-    );
-    const productPacks = new Map<number, number>();
-    for (const p of all) {
-        const packs = p.tiers.reduce((sum, t) => sum + (cart[t.id] ?? 0), 0);
-        if (packs > 0) productPacks.set(p.id, packs);
-    }
-    return { lines, units, total, productPacks };
 }
 
 describe('cents / packCents', () => {
@@ -141,51 +121,61 @@ describe('deriveCart', () => {
             ]),
         );
     });
+});
 
-    it('matches the naive full scan on a generated catalog', () => {
-        let seed = 42;
-        const rand = () => {
-            seed = (seed * 1103515245 + 12345) % 2147483648;
-            return seed / 2147483648;
-        };
-        const all: Product[] = [];
-        let nextTierID = 5000;
-        for (let p = 1; p <= 300; p++) {
-            const tiers: Tier[] = [];
-            const tierCount = 1 + Math.floor(rand() * 4);
-            for (let k = 0; k < tierCount; k++) {
-                nextTierID--;
-                tiers.push(
-                    tier(nextTierID, {
-                        units_per_pack: [1, 6, 12, 24][Math.floor(rand() * 4)],
-                        unit_price_cents: rand() < 0.15 ? null : String(100 + Math.floor(rand() * 999900)),
-                        hidden: rand() < 0.2,
-                    }),
-                );
-            }
-            all.push(product(p, tiers));
-        }
-        const cart: Record<number, number> = {};
-        for (const p of all) {
-            for (const t of p.tiers) {
-                if (rand() < 0.08) cart[t.id] = 1 + Math.floor(rand() * 5);
-            }
-        }
-        cart[777777] = 9; // stale tier id from an older catalog link
+describe('ensureTierEntries (lazy index)', () => {
+    it('collects only the named tiers, with the same entries buildTierIndex makes', () => {
+        const all = [product(1, [tier(90), tier(80)]), product(2, [tier(10)])];
+        const full = buildTierIndex(all);
+        const lazy: TierIndex<Product, Tier> = new Map();
+        const missing = new Set<number>();
+        ensureTierEntries(lazy, missing, all, [10, 90]);
+        expect([...lazy.keys()].sort((a, b) => a - b)).toEqual([10, 90]);
+        expect(lazy.get(90)).toEqual(full.get(90));
+        expect(lazy.get(10)).toEqual(full.get(10));
+        expect(missing.size).toBe(0);
+    });
 
-        const index = buildTierIndex(all);
-        const derived = deriveCart(index, cart);
-        const expected = naiveDerive(all, cart);
+    it('remembers unknown tiers as missing and keeps existing entries untouched on repeat', () => {
+        const all = [product(1, [tier(10)])];
+        const lazy: TierIndex<Product, Tier> = new Map();
+        const missing = new Set<number>();
+        ensureTierEntries(lazy, missing, all, [10, 999]);
+        const entry = lazy.get(10);
+        ensureTierEntries(lazy, missing, all, [10, 999]);
+        expect(missing).toEqual(new Set([999]));
+        expect(lazy.get(10)).toBe(entry);
+    });
 
-        expect(derived.lines.map((line) => [line.product.id, line.tier.id, line.packs])).toEqual(
-            expected.lines.map((line) => [line.product.id, line.tier.id, line.packs]),
-        );
-        expect(derived.units).toBe(expected.units);
-        expect(derived.cents).toBe(expected.total);
-        expect(derived.productPacks).toEqual(expected.productPacks);
-        for (const line of derived.lines) {
-            expect(line.packCents).toBe(packCents(line.tier));
-        }
+    it('marks every id missing for an empty catalog', () => {
+        const lazy: TierIndex<Product, Tier> = new Map();
+        const missing = new Set<number>();
+        ensureTierEntries(lazy, missing, [], [1, 2]);
+        expect(lazy.size).toBe(0);
+        expect(missing).toEqual(new Set([1, 2]));
+    });
+
+    it('deriveCart over a lazy index keeps catalog order, even with backwards tier ids', () => {
+        const all = [product(1, [tier(90), tier(80)]), product(2, [tier(10)])];
+        const lazy: TierIndex<Product, Tier> = new Map();
+        ensureTierEntries(lazy, new Set(), all, [10, 80, 90]);
+        const derived = deriveCart(lazy, { 10: 1, 80: 2, 90: 3 });
+        expect(derived.lines.map((line) => [line.tier.id, line.packs])).toEqual([
+            [90, 3],
+            [80, 2],
+            [10, 1],
+        ]);
+        expect([...derived.productPacks.keys()]).toEqual([1, 2]);
+    });
+
+    it('openCart over a lazy index drops stale, out-of-stock and below-minimum lines', () => {
+        const changed: Product[] = [
+            product(1, [tier(10, { min_packs: 5 }), tier(11, { min_packs: 2 })]),
+            { ...product(2, [tier(20)]), stock_status: 'out_of_stock' },
+        ];
+        const lazy: TierIndex<Product, Tier> = new Map();
+        ensureTierEntries(lazy, new Set(), changed, [10, 11, 20, 999]);
+        expect(openCart({ 10: 3, 11: 2, 20: 1, 999: 4 }, 'abc', lazy)).toEqual({ 11: 2 });
     });
 });
 

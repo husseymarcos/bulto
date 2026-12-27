@@ -1,14 +1,14 @@
 // The buyer's cart on a share link (/c/{token}): kept on the phone for a week
 // since the last visit, across reloads and PIN prompts, and priced line by line.
 //
-// buildTierIndex runs once per catalog (memoized on the product list);
-// deriveCart then costs O(cart) per cart change instead of scanning every
-// product and tier on every stepper tap. Line order matches the old full
-// scan: catalog order (product, then tier). packCents is precomputed per
-// tier in the index, so a tap no longer re-parses price strings into
-// BigInt for every line in the cart.
+// The tier index holds entries only for tiers the cart names — restored
+// from storage or added with setPacks — never one entry per catalog tier:
+// ensureTierEntries collects them in a single catalog pass that parses no
+// prices except theirs. deriveCart then costs O(cart) per cart change.
+// Line order matches the old full scan: catalog order (product, then
+// tier), via the seq ensureTierEntries stamps from that same pass.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 /** Packs per tier ID. */
 export type Cart = Record<number, number>;
@@ -107,6 +107,39 @@ export function buildTierIndex<Product extends ProductLike<TierLike>>(
         }
     }
     return index;
+}
+
+/**
+ * Adds index entries for the named tiers only, in one catalog pass. Ids
+ * already indexed or already known missing are skipped, so a repeat call
+ * for the same cart costs O(cart), not another scan. Ids the catalog does
+ * not offer land in `missing`, which lets validation treat "not indexed"
+ * as "unknown tier" without rescanning. Entries match buildTierIndex:
+ * same product, tier, catalog-order seq and precomputed packCents.
+ */
+export function ensureTierEntries<Product extends ProductLike<TierLike>>(
+    index: TierIndex<Product, Product['tiers'][number]>,
+    missing: Set<number>,
+    products: Product[],
+    tierIDs: Iterable<number>,
+): void {
+    const wanted = new Set<number>();
+    for (const id of tierIDs) {
+        if (!index.has(id) && !missing.has(id)) wanted.add(id);
+    }
+    if (wanted.size === 0) return;
+    let seq = 0;
+    for (const product of products) {
+        for (const tier of product.tiers) {
+            if (wanted.has(tier.id)) {
+                index.set(tier.id, { product, tier, seq, packCents: packCents(tier) });
+            }
+            seq++;
+        }
+    }
+    for (const id of wanted) {
+        if (!index.has(id)) missing.add(id);
+    }
 }
 
 /**
@@ -232,12 +265,23 @@ export function useBuyerCart<Tier extends TierLike, Product extends ProductLike<
     token: string,
     products: Product[] | null,
 ) {
-    // Tier lookup built once per catalog: a stepper tap then costs O(cart)
-    // instead of scanning every product and tier.
-    const index = useMemo(() => (products === null ? null : buildTierIndex(products)), [products]);
+    // Tier entries exist only for tiers the cart names. The index and the
+    // known-missing set are per-catalog caches, filled by ensureTierEntries
+    // for the restored cart below and by setPacks for tiers added later;
+    // a locked link (products === null) builds neither.
+    const index = useMemo(
+        () => (products === null ? null : new Map<number, TierIndexEntry<Product, Tier>>()),
+        [products],
+    );
+    const missing = useMemo(() => new Set<number>(), [products]);
+    const lazyRef = useRef({ products, index, missing });
+    lazyRef.current = { products, index, missing };
     const [stored, setCart] = useState<Cart | null>(null);
     const [dropped, setDropped] = useState(false);
     const before = useMemo(() => stored ?? (index && storedCart(token, phoneStorage)), [stored, index, token]);
+    if (index !== null && products !== null && before) {
+        ensureTierEntries(index, missing, products, Object.keys(before).map(Number));
+    }
     const cart = openCart(before, token, index);
     if (cart !== stored) {
         setCart(cart);
@@ -249,6 +293,10 @@ export function useBuyerCart<Tier extends TierLike, Product extends ProductLike<
     const derived = useMemo(() => deriveCart(index ?? emptyIndex, cart ?? emptyCart), [index, cart]);
 
     const setPacks = useCallback((tier: Tier, packs: number) => {
+        const { products: catalog, index: currentIndex, missing: currentMissing } = lazyRef.current;
+        if (catalog !== null && currentIndex !== null) {
+            ensureTierEntries(currentIndex, currentMissing, catalog, [tier.id]);
+        }
         setDropped(false);
         setCart((current) => {
             const next = { ...current };

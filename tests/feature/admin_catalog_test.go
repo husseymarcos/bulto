@@ -487,6 +487,115 @@ func TestAdminCreatesProductWithOptionalImage(t *testing.T) {
 	}
 }
 
+// The product editor loads in one three-branch UNION ALL statement
+// (product+tiers, categories, images) instead of three trips. Seeded
+// rows are inserted out of editor order on purpose: the union reads in
+// no relied-on order, so the handler's Go sorts must restore it.
+func TestAdminProductEditorLoadsInOneStatement(t *testing.T) {
+	client, stop, start := newClientWithQueryLog(t)
+	ctx := client.Context()
+	workspace := client.Create(factories.Workspace)
+	admin := client.Create(factories.WorkspaceMember.Recycle(workspace).State(factories.Admin))
+	adminClient := client.ActingAs(admin.User)
+	base := fmt.Sprintf("/admin/%d", workspace.ID)
+
+	makeCategory := func(name, slug string) models.Category {
+		category := models.Category{WorkspaceID: workspace.ID, Name: name, Slug: slug}
+		if err := model.Create(ctx, &category); err != nil {
+			t.Fatal(err)
+		}
+		return category
+	}
+	makeCategory("Zeta", "zeta")
+	alpha := makeCategory("Alpha", "alpha")
+
+	product := models.Product{
+		WorkspaceID: workspace.ID, CategoryID: &alpha.ID, SKU: "TAZA-1", Name: "Taza",
+		StockStatus: models.InStock, Active: true,
+	}
+	if err := model.Create(ctx, &product); err != nil {
+		t.Fatal(err)
+	}
+	makeTier := func(label string, sortOrder int64) models.PackagingTier {
+		tier := models.PackagingTier{
+			WorkspaceID: workspace.ID, ProductID: product.ID, Label: label,
+			UnitsPerPack: 1, MinPacks: 1, SortOrder: sortOrder,
+		}
+		if err := model.Create(ctx, &tier); err != nil {
+			t.Fatal(err)
+		}
+		return tier
+	}
+	bulto := makeTier("Bulto", 2)
+	unidad := makeTier("Unidad", 1)
+
+	thumb := "products/first-thumb.webp"
+	makeImage := func(storagePath string, thumbPath *string, sortOrder int64) models.ProductImage {
+		image := models.ProductImage{
+			WorkspaceID: workspace.ID, ProductID: product.ID, StoragePath: storagePath,
+			ThumbPath: thumbPath, SortOrder: sortOrder,
+		}
+		if err := model.Create(ctx, &image); err != nil {
+			t.Fatal(err)
+		}
+		return image
+	}
+	late := makeImage("products/late.jpg", nil, 5)
+	cover := makeImage("products/first.jpg", &thumb, 1)
+
+	// ResolveAdmin's auth lookups precede the load and are excluded:
+	// exactly one statement reads each editor table, and it is the
+	// three-branch union.
+	assertOneUnion := func(queries []string) {
+		t.Helper()
+		unions := 0
+		for _, q := range queries {
+			if strings.Contains(strings.ToLower(q), "union all") {
+				unions++
+			}
+		}
+		if unions != 1 {
+			t.Fatalf("editor load ran %d union statements, want 1\nqueries:\n%s", unions, strings.Join(queries, "\n"))
+		}
+		for _, table := range []string{"products", "categories", "product_images"} {
+			if got := countTableSelects(queries, table); got != 1 {
+				t.Fatalf("editor load read %s in %d statements, want 1\nqueries:\n%s", table, got, strings.Join(queries, "\n"))
+			}
+		}
+	}
+
+	start()
+	adminClient.Get(fmt.Sprintf("%s/products/%d/edit", base, product.ID)).
+		AssertInertia("Admin/ProductEditor").
+		AssertProp("product.id", product.ID).
+		AssertProp("product.packaging_tiers.0.id", unidad.ID).
+		AssertProp("product.packaging_tiers.1.id", bulto.ID).
+		AssertProp("categories.0.name", "Alpha").
+		AssertProp("categories.1.name", "Zeta").
+		AssertProp("images.0.id", cover.ID).
+		AssertProp("images.0.thumb_url", "http://example.com/storage/"+thumb).
+		AssertProp("images.1.id", late.ID).
+		AssertProp("images.1.url", "http://example.com/storage/products/late.jpg")
+	assertOneUnion(stop())
+
+	// A tierless, imageless product still loads in the one statement,
+	// with empty (non-null) tier and image lists.
+	plain := models.Product{
+		WorkspaceID: workspace.ID, SKU: "SIN-TIERS", Name: "Simple",
+		StockStatus: models.InStock, Active: true,
+	}
+	if err := model.Create(ctx, &plain); err != nil {
+		t.Fatal(err)
+	}
+	start()
+	adminClient.Get(fmt.Sprintf("%s/products/%d/edit", base, plain.ID)).
+		AssertInertia("Admin/ProductEditor").
+		AssertProp("categories.0.name", "Alpha").
+		AssertPropMissing("product.packaging_tiers.0").
+		AssertPropMissing("images.0")
+	assertOneUnion(stop())
+}
+
 func adminCatalog(t *testing.T) (*laraveltest.Client, models.Workspace, string) {
 	t.Helper()
 	client := tests.New(t)

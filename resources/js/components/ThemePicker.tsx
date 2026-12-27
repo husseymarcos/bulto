@@ -1,5 +1,5 @@
 import { Tooltip } from './Tooltip';
-import { Monitor, Moon, Sun } from 'lucide-react';
+import { Monitor, Moon, Sun } from './icons';
 import { useEffect, useState } from 'react';
 
 const themes = [

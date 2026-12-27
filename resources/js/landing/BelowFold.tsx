@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Minus, Plus, TriangleAlert } from 'lucide-react';
+import { Check, ChevronDown, Minus, Plus, TriangleAlert } from '../components/icons';
 import { useEffect, useRef, useState } from 'react';
 import cinta from '../../images/landing/cinta.webp';
 import cuaderno from '../../images/landing/cuaderno.webp';

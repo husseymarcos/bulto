@@ -286,6 +286,97 @@ func TestProductsHiddenListShowsEveryTierHidden(t *testing.T) {
 	}
 }
 
+func described(t *testing.T, s offerSetup, p models.Product, text string) {
+	t.Helper()
+	if err := model.Update(s.client.Context(), &p, db.Values{"description": text}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDescriptionsFullLinkInLinkOrder(t *testing.T) {
+	s := newOfferSetup(t)
+	ctx := s.client.Context()
+	described(t, s, s.p1, "Tornillo grande")
+	described(t, s, s.p2, "Tornillo chico")
+	if err := model.Update(ctx, &s.soldOut, db.Values{"description": "Agotado"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := model.Update(ctx, &s.inactive, db.Values{"description": "Inactivo"}); err != nil {
+		t.Fatal(err)
+	}
+
+	offer := offers.New(s.full, s.shown)
+	rows, err := offer.Descriptions(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("descriptions = %+v, want the 3 active products", rows)
+	}
+	want := []struct {
+		id   int64
+		text string
+	}{{s.p1.ID, "Tornillo grande"}, {s.p2.ID, "Tornillo chico"}, {s.soldOut.ID, "Agotado"}}
+	for i, w := range want {
+		if rows[i].ID != w.id || rows[i].Description == nil || *rows[i].Description != w.text {
+			t.Fatalf("descriptions[%d] = %+v, want {%d %q}", i, rows[i], w.id, w.text)
+		}
+	}
+
+	desc, offered, err := offer.Description(ctx, s.p2.ID)
+	if err != nil || !offered || desc == nil || *desc != "Tornillo chico" {
+		t.Fatalf("Description(p2) = %v, %v, %v", desc, offered, err)
+	}
+	for _, id := range []int64{s.inactive.ID, 999_999} {
+		if _, offered, err := offer.Description(ctx, id); err != nil || offered {
+			t.Fatalf("Description(%d) offered = %v, %v, want false", id, offered, err)
+		}
+	}
+	foreign := s.client.Create(factories.Product)
+	if _, offered, err := offer.Description(ctx, foreign.ID); err != nil || offered {
+		t.Fatalf("Description(foreign) offered = %v, %v, want false", offered, err)
+	}
+}
+
+func TestDescriptionsCuratedLinkOnlyPicksInPickOrder(t *testing.T) {
+	s := newOfferSetup(t)
+	ctx := s.client.Context()
+	described(t, s, s.p1, "Primero en el setup, segundo en la selección")
+	described(t, s, s.p2, "Primero en la selección")
+
+	offer := offers.New(s.curated, s.shown)
+	rows, err := offer.Descriptions(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || rows[0].ID != s.p2.ID || rows[1].ID != s.p1.ID {
+		t.Fatalf("curated descriptions = %+v, want p2 then p1", rows)
+	}
+	if _, offered, err := offer.Description(ctx, s.soldOut.ID); err != nil || offered {
+		t.Fatalf("Description(unpicked) offered = %v, %v, want false", offered, err)
+	}
+}
+
+func TestDescriptionEmptyAndMissingStayDistinct(t *testing.T) {
+	s := newOfferSetup(t)
+	ctx := s.client.Context()
+	empty := ""
+	bare := s.client.Create(factories.Product.Recycle(s.workspace), func(p *models.Product) {
+		p.SKU = "SKU-EMPTY"
+		p.Description = &empty
+	})
+
+	offer := offers.New(s.full, s.shown)
+	desc, offered, err := offer.Description(ctx, bare.ID)
+	if err != nil || !offered || desc == nil || *desc != "" {
+		t.Fatalf("Description(empty) = %v, %v, %v, want offered empty string", desc, offered, err)
+	}
+	desc, offered, err = offer.Description(ctx, s.p1.ID)
+	if err != nil || !offered || desc != nil {
+		t.Fatalf("Description(none) = %v, %v, %v, want offered nil", desc, offered, err)
+	}
+}
+
 func TestProductsCarriesFirstThumbnail(t *testing.T) {
 	s := newOfferSetup(t)
 	ctx := s.client.Context()

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 
+	"go.laravel.com/db"
 	"go.laravel.com/inertia"
+	"go.laravel.com/pagination"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -63,18 +65,74 @@ func refusal(err error, keepAdminField string) error {
 	return err
 }
 
+// memberUser is the account shown beside a member: only the name and email
+// the page renders (the full user model used to ship timestamps too).
+type memberUser struct {
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
+// memberRow is the JSON shape for one member on the index and edit pages.
+type memberRow struct {
+	ID             int64       `json:"id"`
+	Role           models.Role `json:"role"`
+	WhatsappNumber *string     `json:"whatsapp_number"`
+	Active         bool        `json:"active"`
+	User           *memberUser `json:"user,omitzero"`
+}
+
+// memberScan is one joined row: the member columns plus its user's
+// name/email (null when the user row is gone).
+type memberScan struct {
+	ID             int64
+	Role           models.Role
+	WhatsappNumber *string `db:"whatsapp_number"`
+	Active         bool
+	UserName       *string `db:"user_name"`
+	UserEmail      *string `db:"user_email"`
+}
+
+func (s memberScan) row() memberRow {
+	row := memberRow{ID: s.ID, Role: s.Role, WhatsappNumber: s.WhatsappNumber, Active: s.Active}
+	if s.UserName != nil {
+		row.User = &memberUser{Name: *s.UserName, Email: valueOrEmpty(s.UserEmail)}
+	}
+	return row
+}
+
+func valueOrEmpty(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+// memberQuery reads a workspace's members with their users in one trip,
+// replacing the paginate/route query plus the With("user") eager load.
+func memberQuery(workspaceID int64) *db.Query {
+	return db.Table("workspace_members").
+		LeftJoin("users", "users.id", "=", "workspace_members.user_id").
+		WhereEq("workspace_members.workspace_id", workspaceID).
+		Select("workspace_members.id", "workspace_members.role", "workspace_members.whatsapp_number", "workspace_members.active",
+			"users.name as user_name", "users.email as user_email")
+}
+
 func Index(r *web.Request) *web.Response {
 	access, err := admin.ResolveAdmin(r)
 	if err != nil {
 		return web.Fail(err)
 	}
 	workspace := access.Workspace
-	rows, err := admin.Scoped[models.WorkspaceMember](access).With("user").
-		OrderBy("id").SimplePaginate(r, r.Page(30))
+	page := r.Page(30)
+	rows, err := memberQuery(workspace.ID).
+		OrderBy("workspace_members.id").
+		Limit(max(page.Size, 1) + 1).Offset(page.Offset()).
+		Get[memberScan](r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	return inertia.Render("Admin/Members", inertia.Props{"workspace": workspace, "members": rows})
+	members := pagination.NewSimple(rows, page).Map(func(s memberScan) memberRow { return s.row() })
+	return inertia.Render("Admin/Members", inertia.Props{"workspace": workspace, "members": members})
 }
 
 func Edit(r *web.Request) *web.Response {
@@ -83,11 +141,20 @@ func Edit(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	workspace := access.Workspace
-	member, err := admin.Scoped[models.WorkspaceMember](access).With("user").FromRoute(r, "member")
+	id, err := r.PathInt("member")
+	if err != nil {
+		return web.Fail(&db.NotFoundError{Table: "workspace_members"})
+	}
+	rows, err := memberQuery(workspace.ID).
+		WhereEq("workspace_members.id", id).Limit(1).
+		Get[memberScan](r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	return inertia.Render("Admin/Members", inertia.Props{"workspace": workspace, "member": member})
+	if len(rows) == 0 {
+		return web.Fail(&db.NotFoundError{Table: "workspace_members"})
+	}
+	return inertia.Render("Admin/Members", inertia.Props{"workspace": workspace, "member": rows[0].row()})
 }
 
 func Store(r *web.Request) *web.Response {

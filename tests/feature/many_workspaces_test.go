@@ -73,7 +73,7 @@ func TestManyWorkspacesQueries(t *testing.T) {
 		len(notFoundQueries), countTableSelects(notFoundQueries, "workspace_members"), strings.Join(notFoundQueries, "\n"))
 	notFoundResp.AssertProp("many_workspaces", false)
 	if got := countTableSelects(notFoundQueries, "workspace_members"); got != 1 {
-		t.Errorf("1-workspace GET /admin/999 queried workspace_members %d times, want 1 (ActiveMember in share only)\nqueries:\n%s",
+		t.Errorf("1-workspace GET /admin/999 queried workspace_members %d times, want 1 (middleware-stashed ActiveMember; share reuses the not-found)\nqueries:\n%s",
 			got, strings.Join(notFoundQueries, "\n"))
 	}
 
@@ -116,8 +116,15 @@ func assertWorkspaceMembersUsesExistsNotCount(t *testing.T, label string, querie
 		if !strings.Contains(lower, "workspace_members") {
 			continue
 		}
-		if strings.Contains(lower, "count(") {
-			sawCount = true
+		// The combined badge query counts quote_requests in the same statement
+		// as the membership EXISTS; only a COUNT over workspace_members is banned.
+		if idx := strings.Index(lower, "count("); idx >= 0 {
+			rest := lower[idx:]
+			wm := strings.Index(rest, "workspace_members")
+			qr := strings.Index(rest, "quote_requests")
+			if wm >= 0 && (qr < 0 || wm < qr) {
+				sawCount = true
+			}
 		}
 		if strings.Contains(lower, "exists(") || strings.Contains(lower, "limit 1") {
 			if strings.Contains(lower, "!=") || strings.Contains(lower, "<>") {

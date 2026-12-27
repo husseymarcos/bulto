@@ -1,9 +1,11 @@
 // Package sharelinks owns the share-link lifecycle: creating and editing
 // catalog links (/c/{token}), their curated product picks, PIN and expiry
 // rules, soft revocation, and resolving a public token to the link buyers
-// may open. Everything it writes is scoped to one workspace; callers keep
-// deciding who may see a link (models.CatalogLinksVisibleTo, reached
-// through admin.Access.Links) and pass only links inside that scope here.
+// may open. Everything it writes is scoped to one workspace. Revoke also
+// takes the acting member and applies models.CatalogLinksVisibleTo
+// itself, so a rep revokes only their own links; Create and Update still
+// receive links the caller loaded inside that scope (through
+// admin.Access.Links).
 //
 // Like catalogwrite, a Service never opens a transaction itself: callers
 // run its writes inside the transaction that already serializes the
@@ -18,11 +20,13 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"go.laravel.com/db"
 	"go.laravel.com/hash"
 	"go.laravel.com/model"
+	"go.laravel.com/pagination"
 
 	"app/models"
 	"app/tokens"
@@ -60,22 +64,14 @@ type Input struct {
 // is not usable; build one with New.
 type Service struct {
 	workspaceID int64
-	now         func() time.Time
 }
 
 func New(workspaceID int64) Service {
-	return Service{workspaceID: workspaceID, now: time.Now}
+	return Service{workspaceID: workspaceID}
 }
 
 func (s Service) scoped() *model.Builder[models.CatalogLink] {
 	return model.Query[models.CatalogLink]().WhereEq("workspace_id", s.workspaceID)
-}
-
-func (s Service) nowTime() time.Time {
-	if s.now != nil {
-		return s.now()
-	}
-	return time.Now()
 }
 
 // Create stores a new link under a fresh random token (retrying on the
@@ -83,7 +79,7 @@ func (s Service) nowTime() time.Time {
 // every pick must belong to this workspace, and the expiry must be in
 // the future.
 func (s Service) Create(ctx context.Context, in Input) (models.CatalogLink, error) {
-	picks, pinHash, _, expiresAt, err := s.prepare(ctx, in, nil)
+	picks, pinHash, _, expiresAt, _, err := s.prepare(ctx, in, nil)
 	if err != nil {
 		return models.CatalogLink{}, err
 	}
@@ -95,21 +91,22 @@ func (s Service) Create(ctx context.Context, in Input) (models.CatalogLink, erro
 	if err := s.createWithToken(ctx, &link); err != nil {
 		return models.CatalogLink{}, err
 	}
-	if err := s.replacePicks(ctx, link, picks); err != nil {
+	if err := s.insertPicks(ctx, link, picks); err != nil {
 		return models.CatalogLink{}, err
 	}
 	return link, nil
 }
 
-// Update rewrites one of this workspace's links in place and replaces its
-// curated picks. Editing an already-expired link may keep its existing
-// expiry (to the minute); a new or changed expiry must be in the future.
+// Update rewrites one of this workspace's links in place and replaces
+// its curated picks when they changed. Editing an already-expired link
+// may keep its existing expiry (to the minute); a new or changed expiry
+// must be in the future.
 // The PIN is kept unless the input sets a new one or clears it.
 func (s Service) Update(ctx context.Context, link models.CatalogLink, in Input) (models.CatalogLink, error) {
 	if link.WorkspaceID != s.workspaceID {
 		return models.CatalogLink{}, ErrLinkNotFound
 	}
-	picks, pinHash, pinTouched, expiresAt, err := s.prepare(ctx, in, &link)
+	picks, pinHash, pinTouched, expiresAt, storedPickCount, err := s.prepare(ctx, in, &link)
 	if err != nil {
 		return models.CatalogLink{}, err
 	}
@@ -123,20 +120,59 @@ func (s Service) Update(ctx context.Context, link models.CatalogLink, in Input) 
 	if err := model.Update(ctx, &link, values); err != nil {
 		return models.CatalogLink{}, err
 	}
-	if err := s.replacePicks(ctx, link, picks); err != nil {
+	// A full payload picks nothing (picks is nil), so comparing
+	// against the stored picks only ever asked whether any rows
+	// exist — and prepare's scalar already counted them, before
+	// this row UPDATE and inside the caller's transaction. Zero
+	// needs no rewrite; a positive count goes straight to the
+	// DELETE replacePicks runs. Keying on the payload scope (never
+	// the stored link's) keeps legacy picks sitting on a full link
+	// clearing here.
+	if in.Scope == models.ScopeFull {
+		if storedPickCount > 0 {
+			if err := s.replacePicks(ctx, link, picks); err != nil {
+				return models.CatalogLink{}, err
+			}
+		}
+		return link, nil
+	}
+	// Picks compare order-sensitively: Picks reads in sort_order
+	// order, the order replacePicks writes, so an equal slice means
+	// the stored rows already say what this save would write.
+	// Skipping the rewrite keeps the pick row ids and avoids the
+	// per-row catalog-version triggers a DELETE plus reinsert fires.
+	stored, err := s.Picks(ctx, link.ID)
+	if err != nil {
 		return models.CatalogLink{}, err
+	}
+	if !slices.Equal(stored, picks) {
+		if err := s.replacePicks(ctx, link, picks); err != nil {
+			return models.CatalogLink{}, err
+		}
 	}
 	return link, nil
 }
 
-// Revoke soft-revokes a link: it stays in the workspace (history and
-// quote attribution survive) but buyers get a 404. The edit form can
-// reactivate it with Update.
-func (s Service) Revoke(ctx context.Context, link models.CatalogLink) error {
-	if link.WorkspaceID != s.workspaceID {
+// Revoke soft-revokes one link the member may see in a single update:
+// it stays in the workspace (history and quote attribution survive) but
+// buyers get a 404. The edit form can reactivate it with Update.
+//
+// Visibility is models.CatalogLinksVisibleTo(member) within this
+// workspace — every workspace link for an admin, only their own for a
+// rep — so no matching row (another rep's link, another workspace's
+// link, or no such ID) answers ErrLinkNotFound. An already-revoked link
+// still matches: active stays false (updated_at moves), so a repeated
+// revoke succeeds just like the old load-then-update path.
+func (s Service) Revoke(ctx context.Context, member models.WorkspaceMember, linkID int64) error {
+	n, err := s.scoped().Scope(models.CatalogLinksVisibleTo(member)).
+		WhereEq("id", linkID).Update(ctx, db.Values{"active": false})
+	if err != nil {
+		return err
+	}
+	if n == 0 {
 		return ErrLinkNotFound
 	}
-	return model.Update(ctx, &link, db.Values{"active": false})
+	return nil
 }
 
 // Picks lists a link's curated product IDs in pick order.
@@ -166,13 +202,7 @@ type Choice struct {
 // Choices lists the products a link can pick, by name: the active ones and,
 // for an existing link, the hidden ones it already has.
 func (s Service) Choices(ctx context.Context, link *models.CatalogLink) ([]Choice, error) {
-	type row struct {
-		ID     int64  `db:"id"`
-		Name   string `db:"name"`
-		SKU    string `db:"sku"`
-		Active bool   `db:"active"`
-	}
-	picks := []int64{}
+	var picks []int64
 	if link != nil {
 		stored, err := s.Picks(ctx, link.ID)
 		if err != nil {
@@ -180,36 +210,175 @@ func (s Service) Choices(ctx context.Context, link *models.CatalogLink) ([]Choic
 		}
 		picks = stored
 	}
+	return s.ChoicesWithPicks(ctx, picks)
+}
+
+// ChoicesWithPicks lists the products a link can pick, by name: the active
+// ones and any hidden products already in picks. Passing nil or an empty
+// slice returns only active products.
+//
+// It loads every matching product, so it is only for small callers (tests);
+// the links editor pages through ChoicesPage instead of shipping the whole
+// catalog on every open.
+func (s Service) ChoicesWithPicks(ctx context.Context, picks []int64) ([]Choice, error) {
+	if picks == nil {
+		picks = []int64{}
+	}
 	rows, err := db.Table("products").Select("id", "name", "sku", "active").
 		WhereEq("workspace_id", s.workspaceID).
 		WhereGroup(func(q *db.Query) *db.Query {
 			return q.WhereEq("active", true).
 				OrWhereGroup(func(q *db.Query) *db.Query { return q.WhereIn("id", picks) })
 		}).
-		OrderBy("name").OrderBy("id").Get[row](ctx)
+		OrderBy("name").OrderBy("id").Get[choiceRow](ctx)
 	if err != nil {
 		return nil, err
 	}
+	return choicesOf(rows), nil
+}
+
+type choiceRow struct {
+	ID     int64  `db:"id"`
+	Name   string `db:"name"`
+	SKU    string `db:"sku"`
+	Active bool   `db:"active"`
+}
+
+func choicesOf(rows []choiceRow) []Choice {
 	choices := make([]Choice, 0, len(rows))
 	for _, product := range rows {
 		choices = append(choices, Choice{ID: product.ID, Name: product.Name, SKU: product.SKU, Hidden: !product.Active})
 	}
-	return choices, nil
+	return choices
+}
+
+// ChoicePageSize is how many products one picker page carries.
+const ChoicePageSize = 50
+
+// MaxChoiceQueryLength caps a picker search, as catalogsearch caps member
+// searches.
+const MaxChoiceQueryLength = 100
+
+// ChoicePage is one page of picker choices plus the link's current picks
+// in full, so a pick stays visible and removable whatever the search or
+// page. Data holds only active products matching the query, ordered by
+// (name, id) as ChoicesWithPicks ordered them; Picks holds every picked
+// product of this workspace (hidden ones flagged), likewise ordered.
+type ChoicePage struct {
+	Data        []Choice `json:"data"`
+	Picks       []Choice `json:"picks"`
+	Query       string   `json:"query"`
+	CurrentPage int      `json:"current_page"`
+	PerPage     int      `json:"per_page"`
+	HasMore     bool     `json:"has_more"`
+	NextPage    *int     `json:"next_page"`
+}
+
+// ChoicesPage returns one page of ChoicesPageSize active products matching
+// query, plus every product in picks. Page is 1-based; values below 1 read
+// as page 1.
+//
+// Search semantics are deliberately simpler than catalogsearch and the
+// picker's old client-side filter: the query is split on whitespace and
+// every term must occur, as a case-insensitive substring (SQL LIKE
+// "%term%"), in the product's name or SKU. There is no accent folding and
+// no plural stemming, and a "%" or "_" typed by the member keeps its LIKE
+// wildcard meaning. Picker search is best-effort filtering; the picks are
+// always returned in full alongside it. One extra row is fetched to tell
+// whether a next page exists, avoiding a COUNT over the catalog (the
+// SimplePaginate trade-off).
+func (s Service) ChoicesPage(ctx context.Context, picks []int64, query string, page int) (ChoicePage, error) {
+	query = strings.TrimSpace(query)
+	if page < 1 {
+		page = 1
+	}
+	pageReq := pagination.Page{Number: page, Size: ChoicePageSize}
+
+	queryDB := db.Table("products").Select("id", "name", "sku", "active").
+		WhereEq("workspace_id", s.workspaceID).WhereEq("active", true)
+	for _, term := range strings.Fields(query) {
+		pattern := "%" + term + "%"
+		queryDB = queryDB.WhereGroup(func(q *db.Query) *db.Query {
+			return q.WhereLike("name", pattern, false).OrWhereLike("sku", pattern, false)
+		})
+	}
+	var pagedRows, pickRows []choiceRow
+	if len(picks) == 0 {
+		rows, err := queryDB.OrderBy("name").OrderBy("id").
+			Offset(pageReq.Offset()).Limit(ChoicePageSize + 1).Get[choiceRow](ctx)
+		if err != nil {
+			return ChoicePage{}, err
+		}
+		pagedRows = rows
+	} else {
+		// Page and picks in one statement: two TableSub branches (each
+		// keeps its own ORDER/LIMIT inside — the union compiler moves the
+		// first branch's to the combined result) marked 1/2, split in Go.
+		// UNION ALL keeps a product that is both picked and on the page in
+		// both slices, as the two separate queries did.
+		type branchRow struct {
+			choiceRow
+			Branch int `db:"branch"`
+		}
+		paged := db.TableSub(queryDB.SelectRaw("1 as branch").
+			OrderBy("name").OrderBy("id").
+			Offset(pageReq.Offset()).Limit(ChoicePageSize+1), "paged")
+		pickBranch := db.TableSub(db.Table("products").Select("id", "name", "sku", "active").
+			SelectRaw("2 as branch").
+			WhereEq("workspace_id", s.workspaceID).WhereIn("id", picks).
+			OrderBy("name").OrderBy("id"), "pick_rows")
+		combined, err := paged.UnionAll(pickBranch).
+			OrderBy("branch").OrderBy("name").OrderBy("id").
+			Get[branchRow](ctx)
+		if err != nil {
+			return ChoicePage{}, err
+		}
+		for _, row := range combined {
+			if row.Branch == 1 {
+				pagedRows = append(pagedRows, row.choiceRow)
+			} else {
+				pickRows = append(pickRows, row.choiceRow)
+			}
+		}
+	}
+	hasMore := len(pagedRows) > ChoicePageSize
+	if hasMore {
+		pagedRows = pagedRows[:ChoicePageSize]
+	}
+
+	pageOut := ChoicePage{
+		Data:        choicesOf(pagedRows),
+		Picks:       choicesOf(pickRows),
+		Query:       query,
+		CurrentPage: page,
+		PerPage:     ChoicePageSize,
+		HasMore:     hasMore,
+	}
+	if hasMore {
+		next := page + 1
+		pageOut.NextPage = &next
+	}
+	return pageOut, nil
 }
 
 // EnsureDefault returns the first link buyers can open, and opens the
 // workspace's general catalog link when there is none. The new link is a
 // full-catalog link on the given price list, created by memberID.
 func (s Service) EnsureDefault(ctx context.Context, memberID, priceListID int64) (models.CatalogLink, error) {
-	links, err := s.scoped().WhereEq("active", true).OrderBy("id").Get(ctx)
-	if err != nil {
-		return models.CatalogLink{}, err
-	}
+	// The availability filter runs in SQL (no expiry, or expiry strictly
+	// after now — AvailableAt's rule), so only the chosen link is read
+	// instead of every active link in the workspace.
 	now := time.Now()
-	for _, link := range links {
-		if link.AvailableAt(now) {
-			return link, nil
-		}
+	link, err := s.scoped().WhereEq("active", true).
+		WhereGroup(func(q *model.Builder[models.CatalogLink]) *model.Builder[models.CatalogLink] {
+			return q.WhereNull("expires_at").OrWhereGt("expires_at", now)
+		}).
+		OrderBy("id").First(ctx)
+	if err == nil {
+		return link, nil
+	}
+	if !db.IsNotFound(err) {
+		return models.CatalogLink{}, err
 	}
 	return s.Create(ctx, Input{
 		Title: "Catálogo general", PriceListID: priceListID,
@@ -221,75 +390,152 @@ func (s Service) EnsureDefault(ctx context.Context, memberID, priceListID int64)
 // values Create and Update store: the deduplicated curated picks, the
 // PIN hash (and whether it replaces the stored one), and the parsed
 // expiry. A nil current means creating, so there is no stored PIN or
-// expiry to keep.
-func (s Service) prepare(ctx context.Context, in Input, current *models.CatalogLink) ([]int64, *string, bool, *time.Time, error) {
-	found, err := model.Query[models.PriceList]().WhereEq("workspace_id", s.workspaceID).
-		WhereEq("id", in.PriceListID).Exists(ctx)
-	if err != nil {
-		return nil, nil, false, nil, err
-	}
-	if !found {
-		return nil, nil, false, nil, ErrPriceListNotFound
-	}
+// expiry to keep. Precedence is unchanged — a missing price list beats
+// a bad expiry, which beats the pick rules — except that an
+// infrastructure failure on the scalar below now surfaces before the
+// expiry is parsed, where the picks reads used to run after it.
+//
+// For a non-curated payload it also returns how many picks the current
+// link stores (0 when creating): fullValidation reads that count here,
+// before Update rewrites the row, inside the caller's transaction —
+// the same snapshot timing the curated scalar's overlap count uses.
+// Update keys its no-read path for full payloads on that count, and
+// ignores it on create and on every curated path.
+func (s Service) prepare(ctx context.Context, in Input, current *models.CatalogLink) ([]int64, *string, bool, *time.Time, int, error) {
 	var currentExpiry *time.Time
 	var currentPin *string
 	if current != nil {
 		currentExpiry, currentPin = current.ExpiresAt, current.PinHash
 	}
+	// Dedupe and range-check in Go without raising yet: the length
+	// picks the read shape, and an out-of-range error still decodes
+	// after the price-list and expiry verdicts below. Full links pick
+	// nothing and never reach SQL with their ProductIDs, which the
+	// form leaves uncapped.
+	curated := in.Scope == models.ScopeCurated
+	var ids []int64
+	if curated {
+		ids = dedupePicks(in.ProductIDs)
+	}
+	if curated && len(ids) >= 5 && len(ids) <= 20 {
+		row, err := s.linkValidation(ctx, in.PriceListID, current, ids)
+		if err != nil {
+			return nil, nil, false, nil, 0, err
+		}
+		if row.PriceExists == 0 {
+			return nil, nil, false, nil, 0, ErrPriceListNotFound
+		}
+		expiresAt, err := s.parseExpiry(in.ExpiresAt, currentExpiry)
+		if err != nil {
+			return nil, nil, false, nil, 0, err
+		}
+		if row.ActiveAdded != len(ids)-row.Overlap {
+			return nil, nil, false, nil, 0, ErrPicksUnavailable
+		}
+		pinHash, pinTouched, err := pinHashFor(ctx, in, current == nil, currentPin)
+		if err != nil {
+			return nil, nil, false, nil, 0, err
+		}
+		return ids, pinHash, pinTouched, expiresAt, 0, nil
+	}
+	row, err := s.fullValidation(ctx, in.PriceListID, current)
+	if err != nil {
+		return nil, nil, false, nil, 0, err
+	}
+	if row.PriceExists == 0 {
+		return nil, nil, false, nil, 0, ErrPriceListNotFound
+	}
 	expiresAt, err := s.parseExpiry(in.ExpiresAt, currentExpiry)
 	if err != nil {
-		return nil, nil, false, nil, err
+		return nil, nil, false, nil, 0, err
 	}
-	picks, err := s.pickedProducts(ctx, in, current)
-	if err != nil {
-		return nil, nil, false, nil, err
+	if curated {
+		return nil, nil, false, nil, 0, ErrPicksOutOfRange
 	}
 	pinHash, pinTouched, err := pinHashFor(ctx, in, current == nil, currentPin)
 	if err != nil {
-		return nil, nil, false, nil, err
+		return nil, nil, false, nil, 0, err
 	}
-	return picks, pinHash, pinTouched, expiresAt, nil
+	return nil, pinHash, pinTouched, expiresAt, row.StoredPickCount, nil
 }
 
-// pickedProducts deduplicates a curated payload (positive IDs, first
-// occurrence wins), requires 5-20 picks, and requires every new pick to
-// be an active product of this workspace. A pick the link already has may
-// stay when its product was hidden since, and counts like any other: hiding
-// a product must neither block an edit nor cost the link its pick. Full
-// links pick nothing.
-func (s Service) pickedProducts(ctx context.Context, in Input, current *models.CatalogLink) ([]int64, error) {
-	if in.Scope != models.ScopeCurated {
-		return nil, nil
-	}
-	seen := make(map[int64]bool, len(in.ProductIDs))
-	ids := make([]int64, 0, len(in.ProductIDs))
-	for _, id := range in.ProductIDs {
+// dedupePicks keeps the positive IDs of a curated payload, first
+// occurrence wins.
+func dedupePicks(productIDs []int64) []int64 {
+	seen := make(map[int64]bool, len(productIDs))
+	ids := make([]int64, 0, len(productIDs))
+	for _, id := range productIDs {
 		if id > 0 && !seen[id] {
 			seen[id] = true
 			ids = append(ids, id)
 		}
 	}
-	if len(ids) < 5 || len(ids) > 20 {
-		return nil, ErrPicksOutOfRange
-	}
-	added := ids
+	return ids
+}
+
+type linkValidationRow struct {
+	PriceExists int `db:"price_exists"`
+	ActiveAdded int `db:"active_added"`
+	Overlap     int `db:"overlap"`
+}
+
+// linkValidation reads the verdicts prepare decodes for an in-range
+// curated payload in one scalar: whether the price list is this
+// workspace's, how many payload picks are active products of this
+// workspace the link does not already hold, and how many payload
+// picks it already holds. A pick the link already has may stay when
+// its product was hidden since, and counts like any other — prepare
+// accepts exactly when active-added plus overlap covers the payload
+// — so hiding a product neither blocks an edit nor costs the link
+// its pick. Stored picks are unique per product, so the overlap
+// count is the distinct intersection. Creating passes link 0, which
+// no stored pick names, so overlap is naturally zero. Every subquery
+// is workspace-scoped; the caller guarantees 5-20 binds.
+func (s Service) linkValidation(ctx context.Context, priceListID int64, current *models.CatalogLink, ids []int64) (linkValidationRow, error) {
+	var linkID int64
 	if current != nil {
-		stored, err := s.Picks(ctx, current.ID)
-		if err != nil {
-			return nil, err
-		}
-		added = slices.DeleteFunc(slices.Clone(ids), func(id int64) bool { return slices.Contains(stored, id) })
+		linkID = current.ID
 	}
-	count, err := model.Query[models.Product]().
-		WhereEq("workspace_id", s.workspaceID).WhereEq("active", true).
-		WhereIn("id", added).Count(ctx)
-	if err != nil {
-		return nil, err
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	query := `select (case when exists (select 1 from price_lists where workspace_id = ? and id = ?) then 1 else 0 end) as price_exists,
+		(select count(*) from products where workspace_id = ? and active = ? and id in (` + placeholders + `)
+			and not exists (select 1 from catalog_link_products
+				where workspace_id = ? and catalog_link_id = ?
+					and catalog_link_products.product_id = products.id)) as active_added,
+		(select count(*) from catalog_link_products where workspace_id = ? and catalog_link_id = ? and product_id in (` + placeholders + `)) as overlap`
+	args := []any{s.workspaceID, priceListID, s.workspaceID, true}
+	for _, id := range ids {
+		args = append(args, id)
 	}
-	if count != len(added) {
-		return nil, ErrPicksUnavailable
+	args = append(args, s.workspaceID, linkID, s.workspaceID, linkID)
+	for _, id := range ids {
+		args = append(args, id)
 	}
-	return ids, nil
+	return db.SelectOne[linkValidationRow](ctx, query, args...)
+}
+
+type fullValidationRow struct {
+	PriceExists     int `db:"price_exists"`
+	StoredPickCount int `db:"stored_pick_count"`
+}
+
+// fullValidation reads the verdicts prepare decodes for a non-curated
+// payload in one scalar: whether the price list is this workspace's,
+// and how many picks the current link stores. The count lets Update
+// skip its stored-picks read for full payloads, which pick nothing:
+// zero means no rewrite, positive means the DELETE. Creating passes
+// link 0, which no stored pick names, so the count is naturally zero
+// and Create ignores it. No product ids are bound — full payloads
+// leave ProductIDs uncapped. Every subquery is workspace-scoped.
+func (s Service) fullValidation(ctx context.Context, priceListID int64, current *models.CatalogLink) (fullValidationRow, error) {
+	var linkID int64
+	if current != nil {
+		linkID = current.ID
+	}
+	query := `select (case when exists (select 1 from price_lists where workspace_id = ? and id = ?) then 1 else 0 end) as price_exists,
+		(select count(*) from catalog_link_products where workspace_id = ? and catalog_link_id = ?) as stored_pick_count`
+	args := []any{s.workspaceID, priceListID, s.workspaceID, linkID}
+	return db.SelectOne[fullValidationRow](ctx, query, args...)
 }
 
 func (s Service) replacePicks(ctx context.Context, link models.CatalogLink, productIDs []int64) error {
@@ -298,6 +544,13 @@ func (s Service) replacePicks(ctx context.Context, link models.CatalogLink, prod
 		Delete(ctx); err != nil {
 		return err
 	}
+	return s.insertPicks(ctx, link, productIDs)
+}
+
+// insertPicks writes picks without deleting first. Create uses it for a
+// just-inserted link, which has no picks to clear, so the DELETE
+// replacePicks runs would only ever match zero rows.
+func (s Service) insertPicks(ctx context.Context, link models.CatalogLink, productIDs []int64) error {
 	if len(productIDs) == 0 {
 		return nil
 	}
@@ -320,7 +573,7 @@ func (s Service) parseExpiry(raw *string, current *time.Time) (*time.Time, error
 	}
 	for _, layout := range []string{time.RFC3339, "2006-01-02T15:04:05", "2006-01-02T15:04"} {
 		if parsed, err := time.Parse(layout, *raw); err == nil {
-			if parsed.After(s.nowTime()) {
+			if parsed.After(time.Now()) {
 				return &parsed, nil
 			}
 			if current != nil && parsed.Truncate(time.Minute).Equal(current.Truncate(time.Minute)) {
@@ -435,6 +688,15 @@ type resolvedRow struct {
 	PLIsDefault   bool            `db:"pl_is_default"`
 	PLCreatedAt   time.Time       `db:"pl_created_at"`
 	PLUpdatedAt   time.Time       `db:"pl_updated_at"`
+
+	MemberID             *int64       `db:"member_id"`
+	MemberWorkspaceID    *int64       `db:"member_workspace_id"`
+	MemberUserID         *int64       `db:"member_user_id"`
+	MemberRole           *models.Role `db:"member_role"`
+	MemberWhatsappNumber *string      `db:"member_whatsapp_number"`
+	MemberActive         *bool        `db:"member_active"`
+	MemberCreatedAt      *time.Time   `db:"member_created_at"`
+	MemberUpdatedAt      *time.Time   `db:"member_updated_at"`
 }
 
 const resolveAvailableSQL = `select
@@ -474,15 +736,24 @@ const resolveAvailableSQL = `select
 	price_lists.show_prices as pl_show_prices,
 	price_lists.is_default as pl_is_default,
 	price_lists.created_at as pl_created_at,
-	price_lists.updated_at as pl_updated_at
+	price_lists.updated_at as pl_updated_at,
+	workspace_members.id as member_id,
+	workspace_members.workspace_id as member_workspace_id,
+	workspace_members.user_id as member_user_id,
+	workspace_members.role as member_role,
+	workspace_members.whatsapp_number as member_whatsapp_number,
+	workspace_members.active as member_active,
+	workspace_members.created_at as member_created_at,
+	workspace_members.updated_at as member_updated_at
 from catalog_links
 inner join workspaces on workspaces.id = catalog_links.workspace_id
 inner join price_lists on price_lists.id = catalog_links.price_list_id
+left join workspace_members on workspace_members.id = catalog_links.created_by_member_id and workspace_members.workspace_id = catalog_links.workspace_id
 where catalog_links.token = ?
 limit 1`
 
-// ResolveAvailable loads the link, workspace, and price list for a public
-// token in one INNER JOIN query and reports whether buyers may open it
+// ResolveAvailable loads the link, workspace, price list, and link owner
+// for a public token in one query and reports whether buyers may open it
 // right now: the link exists, is active and unexpired at the moment the
 // check runs, and its workspace and price list are still there. Tokens
 // are globally unique, so resolution is not workspace-scoped. An
@@ -544,6 +815,31 @@ func ResolveAvailable(ctx context.Context, token string) (Resolved, bool, error)
 	}
 	link.Workspace = &workspace
 	link.PriceList = &priceList
+	if row.MemberID != nil {
+		member := models.WorkspaceMember{
+			ID:             *row.MemberID,
+			WhatsappNumber: row.MemberWhatsappNumber,
+		}
+		if row.MemberWorkspaceID != nil {
+			member.WorkspaceID = *row.MemberWorkspaceID
+		}
+		if row.MemberUserID != nil {
+			member.UserID = *row.MemberUserID
+		}
+		if row.MemberRole != nil {
+			member.Role = *row.MemberRole
+		}
+		if row.MemberActive != nil {
+			member.Active = *row.MemberActive
+		}
+		if row.MemberCreatedAt != nil {
+			member.CreatedAt = *row.MemberCreatedAt
+		}
+		if row.MemberUpdatedAt != nil {
+			member.UpdatedAt = *row.MemberUpdatedAt
+		}
+		link.CreatedByMember = &member
+	}
 	return Resolved{Link: link, Workspace: workspace, PriceList: priceList}, true, nil
 }
 

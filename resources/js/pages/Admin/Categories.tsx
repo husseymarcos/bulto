@@ -1,5 +1,5 @@
 import { Form, Link } from '@inertiajs/react';
-import { FolderTree, Plus } from 'lucide-react';
+import { FolderTree, Plus } from '../../components/icons';
 import {
     AdminShell,
     CancelCreate,
@@ -11,6 +11,7 @@ import {
     type Workspace,
 } from '../../components/Admin';
 import { Button, TextInput } from '../../components/ui';
+import { cardSizes, photoSrcSet } from '../../lib/productPhoto';
 
 type Category = { id: number; name: string; slug: string };
 
@@ -36,6 +37,8 @@ function CategoryCard({ category, href }: { category: CategorySummary; href: str
                     {category.cover_url ? (
                         <img
                             src={category.cover_url}
+                            srcSet={photoSrcSet(category.cover_url)}
+                            sizes={cardSizes}
                             alt=""
                             loading="lazy"
                             className="absolute inset-0 size-full object-cover"

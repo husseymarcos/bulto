@@ -102,7 +102,7 @@ func TestEveryReadOfTheInboxAgrees(t *testing.T) {
 			}
 			var ids []int64
 			for number := 1; number <= len(tc.ids); number++ {
-				page, err := inbox.Page(ctx, "", pagination.Page{Number: number, Size: 1})
+				page, _, err := inbox.Page(ctx, "", pagination.Page{Number: number, Size: 1})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -471,34 +471,44 @@ func TestPageSingleQuery(t *testing.T) {
 	// Foreign workspace quote must never appear.
 	createQuote(foreignLink, foreignRep, models.QuoteNew, base.Add(5*time.Minute), "Foreign")
 
+	adminCounts := quoteinbox.Counts{All: 5, New: 3, Contacted: 1, Closed: 1}
+	repCounts := quoteinbox.Counts{All: 3, New: 2, Contacted: 1}
 	for _, tc := range []struct {
-		name   string
-		member models.WorkspaceMember
-		status models.QuoteStatus
-		number int
-		ids    []int64
-		more   bool
+		name        string
+		member      models.WorkspaceMember
+		status      models.QuoteStatus
+		number      int
+		ids         []int64
+		more        bool
+		counts      quoteinbox.Counts
+		wantQueries int
 	}{
-		{"admin", admin, "", 1, []int64{q5.ID, q4.ID}, true},
-		{"admin second", admin, "", 2, []int64{q3.ID, q2.ID}, true},
-		{"admin filtered", admin, models.QuoteNew, 1, []int64{q5.ID, q4.ID}, true},
-		{"admin filtered second", admin, models.QuoteNew, 2, []int64{q1.ID}, false},
-		{"rep", rep, "", 1, []int64{q5.ID, q3.ID}, true},
-		{"rep second", rep, "", 2, []int64{q1.ID}, false},
-		{"rep filtered", rep, models.QuoteNew, 1, []int64{q5.ID, q1.ID}, false},
-		{"empty", emptyRep, "", 1, nil, false},
+		{"admin", admin, "", 1, []int64{q5.ID, q4.ID}, true, adminCounts, 1},
+		{"admin second", admin, "", 2, []int64{q3.ID, q2.ID}, true, adminCounts, 1},
+		{"admin filtered", admin, models.QuoteNew, 1, []int64{q5.ID, q4.ID}, true, adminCounts, 1},
+		{"admin filtered second", admin, models.QuoteNew, 2, []int64{q1.ID}, false, adminCounts, 1},
+		{"rep", rep, "", 1, []int64{q5.ID, q3.ID}, true, repCounts, 1},
+		{"rep second", rep, "", 2, []int64{q1.ID}, false, repCounts, 1},
+		{"rep filtered", rep, models.QuoteNew, 1, []int64{q5.ID, q1.ID}, false, repCounts, 1},
+		// An empty page cannot match the counts pivot, so Page falls back
+		// to the standalone Counts query for that case only.
+		{"empty", emptyRep, "", 1, nil, false, quoteinbox.Counts{}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var got *pagination.SimplePaginator[quoteinbox.PageQuote]
 			var err error
+			var counts quoteinbox.Counts
 			queries := rec.record(func() {
-				got, err = quoteinbox.For(tc.member).Page(client.Context(), tc.status, pagination.Page{Number: tc.number, Size: 2})
+				got, counts, err = quoteinbox.For(tc.member).Page(client.Context(), tc.status, pagination.Page{Number: tc.number, Size: 2})
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(queries) != 1 {
-				t.Errorf("Page ran %d queries, want 1", len(queries))
+			if len(queries) != tc.wantQueries {
+				t.Errorf("Page ran %d queries, want %d", len(queries), tc.wantQueries)
+			}
+			if counts != tc.counts {
+				t.Errorf("counts = %+v, want %+v", counts, tc.counts)
 			}
 			var ids []int64
 			for _, item := range got.Items() {
@@ -562,7 +572,7 @@ func BenchmarkQuoteInboxPage(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for b.Loop() {
-				if _, err := tc.inbox.Page(ctx, tc.status, page); err != nil {
+				if _, _, err := tc.inbox.Page(ctx, tc.status, page); err != nil {
 					b.Fatal(err)
 				}
 			}

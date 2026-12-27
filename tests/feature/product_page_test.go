@@ -41,13 +41,13 @@ func TestProductPageQueries(t *testing.T) {
 	checkProductQueries(t, stop(), 2)
 }
 
-// Count each statement once, even when it reads several tables. The scoped
-// price list lookup is independent of loading the page.
+// Count each statement once, even when it reads several tables. The
+// folded price-lists statement reads tiers and items too.
 func checkProductQueries(t *testing.T, queries []string, want int) {
 	t.Helper()
 	var reads []string
 	for _, q := range queries {
-		for _, table := range []string{"products", "categories", "product_images", "packaging_tiers", "price_list_items"} {
+		for _, table := range []string{"products", "categories", "product_images", "packaging_tiers", "price_list_items", "price_lists"} {
 			if countTableSelects([]string{q}, table) > 0 {
 				reads = append(reads, q)
 				break

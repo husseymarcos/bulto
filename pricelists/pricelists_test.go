@@ -802,6 +802,101 @@ func TestProductPricesSingleQuerySortOrderAndIsolation(t *testing.T) {
 	}
 }
 
+func TestListAndProductPricesFoldsListTiersInOneQuery(t *testing.T) {
+	rec := &queryRecorder{}
+	client := tests.New(t, rec)
+	ctx := client.Context()
+	workspace := client.Create(factories.Workspace)
+	svc := pricelists.New(workspace.ID)
+
+	list, err := svc.Create(ctx, pricelists.Input{Name: "Mayorista", Currency: models.ARS, ShowPrices: true, IsDefault: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p1 := client.Create(factories.Product.Recycle(workspace), func(p *models.Product) { p.SKU = "SKU-FOLD-1" })
+	lonely := client.Create(factories.Product.Recycle(workspace), func(p *models.Product) { p.SKU = "SKU-FOLD-2" })
+	unit := client.Create(factories.PackagingTier.Recycle(workspace).For("product", p1).State(factories.Units("Unidad", 1, 1)), func(pt *models.PackagingTier) {
+		pt.SortOrder = 1
+	})
+	pack := client.Create(factories.PackagingTier.Recycle(workspace).For("product", p1).State(factories.Units("Caja x12", 12, 1)), func(pt *models.PackagingTier) {
+		pt.SortOrder = 2
+	})
+	if err := svc.SetPrice(ctx, list.ID, unit.ID, new(int64(85000))); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetPackPrice(ctx, list.ID, pack.ID, 12000); err != nil {
+		t.Fatal(err)
+	}
+
+	// Non-empty page: exactly one query returns the list and its prices.
+	var gotList models.PriceList
+	var got map[int64][]pricelists.TierPrice
+	queries := rec.record(func() {
+		gotList, got, err = svc.ListAndProductPrices(ctx, list.ID, []int64{p1.ID, lonely.ID})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(queries) != 1 {
+		t.Errorf("ListAndProductPrices ran %d queries, want 1", len(queries))
+		for i, q := range queries {
+			t.Logf("query[%d]: %s", i, q.SQL)
+		}
+	}
+	if gotList.ID != list.ID || gotList.WorkspaceID != workspace.ID || gotList.Name != list.Name ||
+		gotList.Currency != list.Currency || gotList.ShowPrices != list.ShowPrices || gotList.IsDefault != list.IsDefault ||
+		gotList.CreatedAt.IsZero() || gotList.UpdatedAt.IsZero() {
+		t.Fatalf("list = %+v, want %+v", gotList, list)
+	}
+	if rows := got[p1.ID]; len(rows) != 2 ||
+		rows[0].ID != unit.ID || rows[0].UnitPriceCents == nil || *rows[0].UnitPriceCents != "85000" || rows[0].PackPriceCents != nil ||
+		rows[1].ID != pack.ID || rows[1].UnitPriceCents == nil || *rows[1].UnitPriceCents != "1000" ||
+		rows[1].PackPriceCents == nil || *rows[1].PackPriceCents != "12000" {
+		t.Fatalf("p1 tiers = %+v", rows)
+	}
+	if _, ok := got[lonely.ID]; ok {
+		t.Fatalf("tier-less product present in %+v", got)
+	}
+
+	// Tier-less page: still one query, the list returned with no
+	// prices. Tier conditions in WHERE would fake a missing list here.
+	queries = rec.record(func() {
+		gotList, got, err = svc.ListAndProductPrices(ctx, list.ID, []int64{lonely.ID})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(queries) != 1 {
+		t.Errorf("tier-less ListAndProductPrices ran %d queries, want 1", len(queries))
+	}
+	if gotList.ID != list.ID || len(got) != 0 {
+		t.Fatalf("tier-less = list %+v prices %+v, want the list and no prices", gotList, got)
+	}
+
+	// Empty page: the list alone, in one query, with no IN () attempt.
+	queries = rec.record(func() {
+		gotList, got, err = svc.ListAndProductPrices(ctx, list.ID, nil)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(queries) != 1 {
+		t.Errorf("empty-page ListAndProductPrices ran %d queries, want 1", len(queries))
+	}
+	if gotList.ID != list.ID || len(got) != 0 {
+		t.Fatalf("empty page = list %+v prices %+v, want the list and no prices", gotList, got)
+	}
+
+	// A foreign list is the route 404 on both paths.
+	foreign := client.Create(factories.PriceList)
+	if _, _, ferr := svc.ListAndProductPrices(ctx, foreign.ID, []int64{p1.ID}); !db.IsNotFound(ferr) {
+		t.Fatalf("foreign list err = %v, want not-found", ferr)
+	}
+	if _, _, ferr := svc.ListAndProductPrices(ctx, foreign.ID, nil); !db.IsNotFound(ferr) {
+		t.Fatalf("foreign list empty-page err = %v, want not-found", ferr)
+	}
+}
+
 func BenchmarkProductPrices(b *testing.B) {
 	client := tests.New(b)
 	ctx := client.Context()

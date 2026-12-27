@@ -27,15 +27,18 @@ type priceForm struct {
 	PackPrice validation.Sometimes[*string] `json:"pack_price"`
 }
 
+// Index loads the page before the list because its product IDs scope
+// the folded list+prices query; a page failure therefore answers
+// before a missing list's 404.
 func Index(r *web.Request) *web.Response {
 	access, err := admin.ResolveAdmin(r)
 	if err != nil {
 		return web.Fail(err)
 	}
 	workspace := access.Workspace
-	list, err := admin.ScopedRoute[models.PriceList](access, r, "list")
+	listID, err := strconv.ParseInt(r.PathValue("list"), 10, 64)
 	if err != nil {
-		return web.Fail(err)
+		return web.Fail(&db.NotFoundError{Table: "price_lists"})
 	}
 	search, page, err := products.Page(r, access, false)
 	if err != nil {
@@ -49,7 +52,7 @@ func Index(r *web.Request) *web.Response {
 			photos[product.ID] = *product.ThumbURL
 		}
 	}
-	prices, err := pricelists.New(workspace.ID).ProductPrices(r, list.ID, productIDs)
+	list, prices, err := pricelists.New(workspace.ID).ListAndProductPrices(r, listID, productIDs)
 	if err != nil {
 		return web.Fail(err)
 	}

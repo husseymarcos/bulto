@@ -1,11 +1,13 @@
 package products
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"math"
 	"net/url"
+	"slices"
 	"time"
 
 	"go.laravel.com/db"
@@ -152,21 +154,27 @@ func Create(r *web.Request) *web.Response {
 	return editor(r, access, nil)
 }
 
-// editRow is one joined editor row: every product column (p_) plus every
-// tier column (t_) of one tier, with t_id null on the tierless product row.
-// Both tables share column names, so the scan aliases are explicit.
-type editRow struct {
-	PID          int64              `db:"p_id"`
-	PWorkspaceID int64              `db:"p_workspace_id"`
-	PCategoryID  *int64             `db:"p_category_id"`
-	PSKU         string             `db:"p_sku"`
-	PName        string             `db:"p_name"`
-	PDescription *string            `db:"p_description"`
-	PStockStatus models.StockStatus `db:"p_stock_status"`
-	PActive      bool               `db:"p_active"`
-	PSortOrder   int64              `db:"p_sort_order"`
-	PCreatedAt   time.Time          `db:"p_created_at"`
-	PUpdatedAt   time.Time          `db:"p_updated_at"`
+// editorRow is one row of the editor's three-branch UNION ALL: branch 1
+// is every product column (p_) plus every tier column (t_) of one tier,
+// with t_id null on the tierless product row; branch 2 is every category
+// column (c_); branch 3 is one photo's id, paths, and sort order (i_).
+// Every branch selects all 32 columns in this order, padding the slots
+// it does not fill with NULL, so every field but the branch marker is a
+// pointer that scans a pad as nil. Decode strictly by branch.
+type editorRow struct {
+	Branch int `db:"branch"`
+
+	PID          *int64              `db:"p_id"`
+	PWorkspaceID *int64              `db:"p_workspace_id"`
+	PCategoryID  *int64              `db:"p_category_id"`
+	PSKU         *string             `db:"p_sku"`
+	PName        *string             `db:"p_name"`
+	PDescription *string             `db:"p_description"`
+	PStockStatus *models.StockStatus `db:"p_stock_status"`
+	PActive      *bool               `db:"p_active"`
+	PSortOrder   *int64              `db:"p_sort_order"`
+	PCreatedAt   *time.Time          `db:"p_created_at"`
+	PUpdatedAt   *time.Time          `db:"p_updated_at"`
 
 	TID           *int64     `db:"t_id"`
 	TWorkspaceID  *int64     `db:"t_workspace_id"`
@@ -177,7 +185,33 @@ type editRow struct {
 	TSortOrder    *int64     `db:"t_sort_order"`
 	TCreatedAt    *time.Time `db:"t_created_at"`
 	TUpdatedAt    *time.Time `db:"t_updated_at"`
+
+	CID          *int64     `db:"c_id"`
+	CWorkspaceID *int64     `db:"c_workspace_id"`
+	CName        *string    `db:"c_name"`
+	CSlug        *string    `db:"c_slug"`
+	CSortOrder   *int64     `db:"c_sort_order"`
+	CCreatedAt   *time.Time `db:"c_created_at"`
+	CUpdatedAt   *time.Time `db:"c_updated_at"`
+
+	IID          *int64  `db:"i_id"`
+	IStoragePath *string `db:"i_storage_path"`
+	IThumbPath   *string `db:"i_thumb_path"`
+	ISortOrder   *int64  `db:"i_sort_order"`
 }
+
+// The NULL pads that align each UNION ALL branch to the same 32 columns.
+const (
+	editorProductTierNulls = "null as p_id, null as p_workspace_id, null as p_category_id, " +
+		"null as p_sku, null as p_name, null as p_description, null as p_stock_status, " +
+		"null as p_active, null as p_sort_order, null as p_created_at, null as p_updated_at, " +
+		"null as t_id, null as t_workspace_id, null as t_product_id, null as t_label, " +
+		"null as t_units_per_pack, null as t_min_packs, null as t_sort_order, " +
+		"null as t_created_at, null as t_updated_at"
+	editorCategoryNulls = "null as c_id, null as c_workspace_id, null as c_name, " +
+		"null as c_slug, null as c_sort_order, null as c_created_at, null as c_updated_at"
+	editorImageNulls = "null as i_id, null as i_storage_path, null as i_thumb_path, null as i_sort_order"
+)
 
 func Edit(r *web.Request) *web.Response {
 	access, err := admin.ResolveAdmin(r)
@@ -189,16 +223,20 @@ func Edit(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(&db.NotFoundError{Table: "products"})
 	}
-	// The route product and its tiers in one trip, tiers in editor order.
-	// Zero rows means no such product in this workspace (the old 404); one
-	// row with a null tier is a product that has no tiers yet.
-	rows, err := db.Table("products").
+	// The editor's whole load in one statement: branch 1 is the product
+	// and its tiers (a tierless product is one row with null tier
+	// columns), branch 2 every category in the workspace, branch 3 the
+	// product's photos. No branch reads in a relied-on order, so each
+	// slice is sorted in Go from its carried keys below. Zero branch-1
+	// rows means no such product in this workspace (the old 404).
+	productBranch := db.Table("products").
 		LeftJoinOn("packaging_tiers", func(q *db.Query) *db.Query {
 			return q.WhereColumn("packaging_tiers.product_id", "=", "products.id").
 				WhereColumn("packaging_tiers.workspace_id", "=", "products.workspace_id")
 		}).
 		WhereEq("products.workspace_id", workspace.ID).
 		WhereEq("products.id", id).
+		SelectRaw("1 as branch").
 		Select("products.id as p_id", "products.workspace_id as p_workspace_id", "products.category_id as p_category_id",
 			"products.sku as p_sku", "products.name as p_name", "products.description as p_description",
 			"products.stock_status as p_stock_status", "products.active as p_active", "products.sort_order as p_sort_order",
@@ -206,32 +244,90 @@ func Edit(r *web.Request) *web.Response {
 			"packaging_tiers.id as t_id", "packaging_tiers.workspace_id as t_workspace_id", "packaging_tiers.product_id as t_product_id",
 			"packaging_tiers.label as t_label", "packaging_tiers.units_per_pack as t_units_per_pack", "packaging_tiers.min_packs as t_min_packs",
 			"packaging_tiers.sort_order as t_sort_order", "packaging_tiers.created_at as t_created_at", "packaging_tiers.updated_at as t_updated_at").
-		OrderBy("packaging_tiers.sort_order").OrderBy("packaging_tiers.id").
-		Get[editRow](r)
+		SelectRaw(editorCategoryNulls + ", " + editorImageNulls)
+	categoriesBranch := db.Table("categories").
+		WhereEq("workspace_id", workspace.ID).
+		SelectRaw("2 as branch").
+		SelectRaw(editorProductTierNulls).
+		Select("id as c_id", "workspace_id as c_workspace_id", "name as c_name", "slug as c_slug",
+			"sort_order as c_sort_order", "created_at as c_created_at", "updated_at as c_updated_at").
+		SelectRaw(editorImageNulls)
+	imagesBranch := db.Table("product_images").
+		WhereEq("workspace_id", workspace.ID).
+		WhereEq("product_id", id).
+		SelectRaw("3 as branch").
+		SelectRaw(editorProductTierNulls).
+		SelectRaw(editorCategoryNulls).
+		Select("id as i_id", "storage_path as i_storage_path", "thumb_path as i_thumb_path", "sort_order as i_sort_order")
+	rows, err := productBranch.UnionAll(categoriesBranch).UnionAll(imagesBranch).Get[editorRow](r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	if len(rows) == 0 {
+	var first *editorRow
+	tiers := make([]models.PackagingTier, 0)
+	categories := make([]models.Category, 0)
+	images := make([]models.ProductImage, 0)
+	for i := range rows {
+		row := &rows[i]
+		switch row.Branch {
+		case 1:
+			if first == nil {
+				first = row
+			}
+			if row.TID == nil {
+				continue
+			}
+			tiers = append(tiers, models.PackagingTier{
+				ID: *row.TID, WorkspaceID: *row.TWorkspaceID, ProductID: *row.TProductID,
+				Label: *row.TLabel, UnitsPerPack: *row.TUnitsPerPack, MinPacks: *row.TMinPacks,
+				SortOrder: *row.TSortOrder, CreatedAt: *row.TCreatedAt, UpdatedAt: *row.TUpdatedAt,
+			})
+		case 2:
+			categories = append(categories, models.Category{
+				ID: *row.CID, WorkspaceID: *row.CWorkspaceID, Name: *row.CName, Slug: *row.CSlug,
+				SortOrder: *row.CSortOrder, CreatedAt: *row.CCreatedAt, UpdatedAt: *row.CUpdatedAt,
+			})
+		case 3:
+			images = append(images, models.ProductImage{
+				ID: *row.IID, StoragePath: *row.IStoragePath, ThumbPath: row.IThumbPath, SortOrder: *row.ISortOrder,
+			})
+		}
+	}
+	if first == nil {
 		return web.Fail(&db.NotFoundError{Table: "products"})
 	}
-	product := models.Product{
-		ID: rows[0].PID, WorkspaceID: rows[0].PWorkspaceID, CategoryID: rows[0].PCategoryID,
-		SKU: rows[0].PSKU, Name: rows[0].PName, Description: rows[0].PDescription,
-		StockStatus: rows[0].PStockStatus, Active: rows[0].PActive, SortOrder: rows[0].PSortOrder,
-		CreatedAt: rows[0].PCreatedAt, UpdatedAt: rows[0].PUpdatedAt,
-		PackagingTiers: make([]models.PackagingTier, 0, len(rows)),
-	}
-	for _, row := range rows {
-		if row.TID == nil {
-			continue
+	slices.SortStableFunc(tiers, func(a, b models.PackagingTier) int {
+		if c := cmp.Compare(a.SortOrder, b.SortOrder); c != 0 {
+			return c
 		}
-		product.PackagingTiers = append(product.PackagingTiers, models.PackagingTier{
-			ID: *row.TID, WorkspaceID: *row.TWorkspaceID, ProductID: *row.TProductID,
-			Label: *row.TLabel, UnitsPerPack: *row.TUnitsPerPack, MinPacks: *row.TMinPacks,
-			SortOrder: *row.TSortOrder, CreatedAt: *row.TCreatedAt, UpdatedAt: *row.TUpdatedAt,
-		})
+		return cmp.Compare(a.ID, b.ID)
+	})
+	slices.SortStableFunc(categories, func(a, b models.Category) int {
+		if c := cmp.Compare(a.Name, b.Name); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+	slices.SortStableFunc(images, func(a, b models.ProductImage) int {
+		if c := cmp.Compare(a.SortOrder, b.SortOrder); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+	product := models.Product{
+		ID: *first.PID, WorkspaceID: *first.PWorkspaceID, CategoryID: first.PCategoryID,
+		SKU: *first.PSKU, Name: *first.PName, Description: first.PDescription,
+		StockStatus: *first.PStockStatus, Active: *first.PActive, SortOrder: *first.PSortOrder,
+		CreatedAt: *first.PCreatedAt, UpdatedAt: *first.PUpdatedAt,
+		PackagingTiers: tiers,
 	}
-	return editor(r, access, &product)
+	productImages, err := productimages.New(workspace.ID).ViewsFromRows(r, images)
+	if err != nil {
+		return web.Fail(err)
+	}
+	return inertia.Render("Admin/ProductEditor", inertia.Props{
+		"workspace": workspace, "product": &product, "categories": categories, "images": productImages,
+	})
 }
 
 func Store(r *web.Request) *web.Response {

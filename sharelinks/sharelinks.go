@@ -1,9 +1,11 @@
 // Package sharelinks owns the share-link lifecycle: creating and editing
 // catalog links (/c/{token}), their curated product picks, PIN and expiry
 // rules, soft revocation, and resolving a public token to the link buyers
-// may open. Everything it writes is scoped to one workspace; callers keep
-// deciding who may see a link (models.CatalogLinksVisibleTo, reached
-// through admin.Access.Links) and pass only links inside that scope here.
+// may open. Everything it writes is scoped to one workspace. Revoke also
+// takes the acting member and applies models.CatalogLinksVisibleTo
+// itself, so a rep revokes only their own links; Create and Update still
+// receive links the caller loaded inside that scope (through
+// admin.Access.Links).
 //
 // Like catalogwrite, a Service never opens a transaction itself: callers
 // run its writes inside the transaction that already serializes the
@@ -123,14 +125,26 @@ func (s Service) Update(ctx context.Context, link models.CatalogLink, in Input) 
 	return link, nil
 }
 
-// Revoke soft-revokes a link: it stays in the workspace (history and
-// quote attribution survive) but buyers get a 404. The edit form can
-// reactivate it with Update.
-func (s Service) Revoke(ctx context.Context, link models.CatalogLink) error {
-	if link.WorkspaceID != s.workspaceID {
+// Revoke soft-revokes one link the member may see in a single update:
+// it stays in the workspace (history and quote attribution survive) but
+// buyers get a 404. The edit form can reactivate it with Update.
+//
+// Visibility is models.CatalogLinksVisibleTo(member) within this
+// workspace — every workspace link for an admin, only their own for a
+// rep — so no matching row (another rep's link, another workspace's
+// link, or no such ID) answers ErrLinkNotFound. An already-revoked link
+// still matches: active stays false (updated_at moves), so a repeated
+// revoke succeeds just like the old load-then-update path.
+func (s Service) Revoke(ctx context.Context, member models.WorkspaceMember, linkID int64) error {
+	n, err := s.scoped().Scope(models.CatalogLinksVisibleTo(member)).
+		WhereEq("id", linkID).Update(ctx, db.Values{"active": false})
+	if err != nil {
+		return err
+	}
+	if n == 0 {
 		return ErrLinkNotFound
 	}
-	return model.Update(ctx, &link, db.Values{"active": false})
+	return nil
 }
 
 // Picks lists a link's curated product IDs in pick order.

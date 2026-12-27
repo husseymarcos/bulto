@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -125,6 +126,29 @@ func TestRepCreatesCuratedLinkAndOnlyOwnerManagesIt(t *testing.T) {
 	otherView.Get(fmt.Sprintf("%s/%d/edit", links, link.ID)).AssertNotFound()
 	otherView.PutJSON(fmt.Sprintf("%s/%d", links, link.ID), s.form()).AssertNotFound()
 	otherView.DeleteJSON(fmt.Sprintf("%s/%d", links, link.ID)).AssertNotFound()
+	// The foreign DELETE answered 404 without touching the row.
+	stored, err := model.Find[models.CatalogLink](s.client.Context(), link.ID)
+	if err != nil || !stored.Active {
+		t.Fatalf("stored = %+v, err %v, want untouched and active", stored, err)
+	}
+
+	// A link id from another workspace answers the same 404 under this
+	// workspace's URL and stays untouched.
+	foreignWs := s.client.Create(factories.Workspace)
+	foreignMember := s.client.Create(factories.WorkspaceMember.Recycle(foreignWs))
+	foreignList := s.client.Create(factories.PriceList.Recycle(foreignWs))
+	foreignLink := models.CatalogLink{
+		WorkspaceID: foreignWs.ID, CreatedByMemberID: foreignMember.ID, PriceListID: foreignList.ID,
+		Token: "foreign-workspace-link-token", Title: "Ajena", Scope: models.ScopeFull, Active: true,
+	}
+	if err := model.Create(s.client.Context(), &foreignLink); err != nil {
+		t.Fatal(err)
+	}
+	s.repClient().DeleteJSON(fmt.Sprintf("%s/%d", links, foreignLink.ID)).AssertNotFound()
+	stored, err = model.Find[models.CatalogLink](s.client.Context(), foreignLink.ID)
+	if err != nil || !stored.Active {
+		t.Fatalf("foreign stored = %+v, err %v, want untouched and active", stored, err)
+	}
 
 	s.client.ActingAs(s.admin.User).Get(links).AssertInertia("Admin/Links").
 		AssertProp("links.data.0.title", "Selección para el cliente")
@@ -302,6 +326,9 @@ func TestRepCanRevokeAndReactivateOwnLink(t *testing.T) {
 	rep := s.repClient()
 
 	rep.DeleteJSON(fmt.Sprintf("%s/%d", links, link.ID)).AssertRedirect(links)
+	// Revoking an already-revoked link still succeeds (redirects), like
+	// the old load-then-update no-op did.
+	rep.DeleteJSON(fmt.Sprintf("%s/%d", links, link.ID)).AssertRedirect(links)
 	updated, err := model.Find[models.CatalogLink](s.client.Context(), link.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -324,6 +351,40 @@ func TestRepCanRevokeAndReactivateOwnLink(t *testing.T) {
 		t.Fatal("reactivated link must be active")
 	}
 	s.client.NewBrowser().Get("/c/" + link.Token).AssertOK()
+}
+
+// TestLinkRevokeRunsOneScopedUpdate pins the revoke path to a single
+// catalog_links update: no route-load SELECT. Visibility (workspace, plus
+// owner for reps) rides the UPDATE's WHERE, and 0 rows still answers 404
+// (pinned by TestRepCreatesCuratedLinkAndOnlyOwnerManagesIt).
+func TestLinkRevokeRunsOneScopedUpdate(t *testing.T) {
+	client, stopCapture, startCapture := newClientWithQueryLog(t)
+	workspace := client.Create(factories.Workspace)
+	repMember := client.Create(factories.WorkspaceMember.Recycle(workspace))
+	list := client.Create(factories.PriceList.Recycle(workspace))
+	link := models.CatalogLink{
+		WorkspaceID: workspace.ID, CreatedByMemberID: repMember.ID, PriceListID: list.ID,
+		Token: "revoke-count-token", Title: "Catálogo Sur", Scope: models.ScopeFull, Active: true,
+	}
+	if err := model.Create(client.Context(), &link); err != nil {
+		t.Fatal(err)
+	}
+
+	links := fmt.Sprintf("/admin/%d/links", workspace.ID)
+	startCapture()
+	client.ActingAs(repMember.User).WithoutRedirects().DeleteJSON(fmt.Sprintf("%s/%d", links, link.ID)).AssertRedirect(links)
+	queries := stopCapture()
+
+	if got := countTableSelects(queries, "catalog_links"); got != 0 {
+		t.Errorf("revoke loaded catalog_links %d times, want 0\nqueries:\n%s", got, strings.Join(queries, "\n"))
+	}
+	if got := countTableUpdates(queries, "catalog_links"); got != 1 {
+		t.Errorf("revoke updated catalog_links %d times, want 1\nqueries:\n%s", got, strings.Join(queries, "\n"))
+	}
+	stored, err := model.Find[models.CatalogLink](client.Context(), link.ID)
+	if err != nil || stored.Active {
+		t.Fatalf("stored = %+v, err %v, want revoked", stored, err)
+	}
 }
 
 func TestLockedLinkWithoutLogoUsesFallbackOGImage(t *testing.T) {

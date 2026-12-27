@@ -97,7 +97,7 @@ func Index(r *web.Request) *web.Response {
 	// page needs no second product trip to refetch ids;
 	// ProductsFromRows adds their tiers and prices in one more scan.
 	page, err := query.OrderBy("sort_order").OrderBy("id").
-		Select("id", "category_id", "sku", "name", "description", "stock_status").
+		Select("id", "category_id", "sku", "name", "stock_status").
 		SelectRaw(`(select case when first_image.thumb_path is not null and first_image.thumb_path <> ''
 			then first_image.thumb_path else first_image.storage_path end
 			from product_images as first_image

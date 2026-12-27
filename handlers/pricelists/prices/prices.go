@@ -19,6 +19,15 @@ import (
 	"app/pricelists"
 )
 
+// priceProduct is the prices page's row: the page renders only id, name
+// and sku (photos ride the separate photos map), so the full Product's
+// other fields never ship.
+type priceProduct struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	SKU  string `json:"sku"`
+}
+
 // priceForm accepts one price, per unit or for the whole pack, in major units
 // as typed ("266,80"). Major
 // units are parsed to integer cents in Go; no floating-point money anywhere.
@@ -56,7 +65,9 @@ func Index(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	items := page.Map(func(row products.Row) models.Product { return row.Product })
+	items := page.Map(func(row products.Row) priceProduct {
+		return priceProduct{ID: row.ID, Name: row.Name, SKU: row.SKU}
+	})
 	return inertia.Render("Admin/Prices", inertia.Props{
 		"workspace": workspace, "list": list, "products": items, "prices": prices, "photos": photos, "search": search,
 	})

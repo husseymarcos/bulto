@@ -114,7 +114,7 @@ func Page(r *web.Request, access admin.Access, withCategory bool) (string, *pagi
 		return "", nil, err
 	}
 	rows := query.OrderBy("name").OrderBy("id").
-		Select("id", "workspace_id", "category_id", "sku", "name", "description", "stock_status", "active", "sort_order", "created_at", "updated_at").
+		Select("id", "workspace_id", "category_id", "sku", "name", "stock_status", "active", "sort_order", "created_at", "updated_at").
 		SelectRaw(`(select coalesce(nullif(thumb_path, ''), storage_path)
 			from product_images
 			where product_images.workspace_id = products.workspace_id

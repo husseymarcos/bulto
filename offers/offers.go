@@ -65,11 +65,13 @@ type Tier struct {
 	Hidden         bool    `json:"hidden"`
 }
 
-// Product is one offered product on the buyer page. Description is
-// loaded with the product but the buyer page's cached payload leaves it
-// out (see buyervisit): buyers fetch it on demand through [Offer.Description]
-// and [Offer.Descriptions], so a catalog's descriptions do not delay the
-// first paint. It is omitted from the JSON when nil.
+// Product is one offered product on the buyer page. The buyer product
+// scans ([Offer.Products] and its helpers) never load Description, so
+// it is nil there and omitted from the JSON; buyers fetch it on demand
+// through [Offer.Description] and [Offer.Descriptions], so a catalog's
+// descriptions do not delay the first paint. The field stays for rows
+// built from builder-scanned [ProductRow]s (the member price book),
+// whose scan still selects the column.
 type Product struct {
 	ID          int64   `json:"id"`
 	CategoryID  *int64  `json:"category_id"`
@@ -312,7 +314,9 @@ func pageQuery(ctx context.Context, query string, args ...any) (*sql.Rows, error
 // paginate these rows itself (the price book) and hand the page to
 // [Offer.ProductsFromRows]; the db tags map the builder's columns onto
 // it (id, image_path) when it is scanned as a query result instead of
-// by the manual scans below.
+// by the manual scans below. The manual buyer scans never select
+// description, so Description is nil on their rows; only a builder
+// scan that selects the column (the price book) fills it.
 type ProductRow struct {
 	ProductID   int64 `db:"id"`
 	CategoryID  *int64
@@ -334,7 +338,7 @@ type ProductRow struct {
 func (o Offer) productRows(ctx context.Context) ([]ProductRow, error) {
 	query := `
 		select products.id, products.category_id, products.sku, products.name,
-			products.description, products.stock_status,
+			products.stock_status,
 			case when first_image.thumb_path is not null and first_image.thumb_path <> ''
 				then first_image.thumb_path else first_image.storage_path end,
 			categories.name, categories.sort_order
@@ -379,7 +383,7 @@ func (o Offer) productRowsForIDs(ctx context.Context, ids []int64) ([]ProductRow
 	}
 	query := `
 		select products.id, products.category_id, products.sku, products.name,
-			products.description, products.stock_status,
+			products.stock_status,
 			case when first_image.thumb_path is not null and first_image.thumb_path <> ''
 				then first_image.thumb_path else first_image.storage_path end
 		from products
@@ -405,14 +409,14 @@ func scanProductRows(rows *sql.Rows, withCategory bool) ([]ProductRow, error) {
 	var id int64
 	var categoryID sql.NullInt64
 	var sku, name, stock string
-	var description, imagePath, categoryName sql.NullString
+	var imagePath, categoryName sql.NullString
 	var categorySort sql.NullInt64
 	for rows.Next() {
 		var err error
 		if withCategory {
-			err = rows.Scan(&id, &categoryID, &sku, &name, &description, &stock, &imagePath, &categoryName, &categorySort)
+			err = rows.Scan(&id, &categoryID, &sku, &name, &stock, &imagePath, &categoryName, &categorySort)
 		} else {
-			err = rows.Scan(&id, &categoryID, &sku, &name, &description, &stock, &imagePath)
+			err = rows.Scan(&id, &categoryID, &sku, &name, &stock, &imagePath)
 		}
 		if err != nil {
 			return nil, err
@@ -421,10 +425,6 @@ func scanProductRows(rows *sql.Rows, withCategory bool) ([]ProductRow, error) {
 		if categoryID.Valid {
 			v := categoryID.Int64
 			row.CategoryID = &v
-		}
-		if description.Valid {
-			v := description.String
-			row.Description = &v
 		}
 		if imagePath.Valid {
 			v := imagePath.String

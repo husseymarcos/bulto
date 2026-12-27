@@ -136,6 +136,7 @@ func Index(r *web.Request) *web.Response {
 		from catalog_links l
 		left join products p
 			on p.workspace_id = l.workspace_id and p.active = ?
+			and (l.scope = 'full' or exists (select 1 from catalog_link_products cp where cp.catalog_link_id = l.id and cp.product_id = p.id and cp.workspace_id = p.workspace_id))
 		left join catalog_link_products picks
 			on l.scope <> 'full'
 			and picks.product_id = p.id

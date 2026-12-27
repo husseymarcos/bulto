@@ -7,6 +7,7 @@ package quoteinbox
 import (
 	"cmp"
 	"context"
+	"time"
 
 	"go.laravel.com/db"
 	"go.laravel.com/model"
@@ -159,10 +160,11 @@ type userSummary struct {
 	Name string `json:"name"`
 }
 
-// countsPivot aggregates the visible inbox into the single row Page JOINs
-// for its Counts: per-status sums plus MAX(workspace_id) as the join key
-// (the aggregate always yields one row; its key is NULL exactly when the
-// visible set is empty, so a non-empty page always matches exactly once).
+// countsPivot aggregates the visible inbox into the single row Page drives
+// FROM for its Counts: per-status sums plus MAX(workspace_id) as the join
+// key (the aggregate always yields one row; its key is NULL exactly when
+// the visible set is empty, and the sums are NULL over an empty set, so
+// Page reads zero Counts from the guard row that case produces).
 func (i Inbox) countsPivot() *db.Query {
 	query := db.Table("quote_requests").
 		SelectRaw("max(quote_requests.workspace_id) as workspace_id").
@@ -178,56 +180,82 @@ func (i Inbox) countsPivot() *db.Query {
 
 // Page returns one page of quotes, newest first, with their link and rep,
 // plus the inbox Counts (all statuses, visible scope) read from the same
-// statement's pivot join. An empty status lists them all. When the page
-// is empty the pivot cannot match, so Counts falls back to its own query.
+// statement's pivot. An empty status lists them all. The pivot drives FROM
+// and the page set LEFT JOINs onto it, so the pivot row always survives:
+// when the page is empty (nothing visible, a filter matching none of the
+// member's quotes, or a page past the end) it stands alone as a guard row
+// carrying the Counts with NULL quote columns, filtered out before the
+// paginator is built. The page limit lives inside the page set; the outer
+// query carries none, so it cannot truncate the guard row plus its page.
 func (i Inbox) Page(ctx context.Context, status models.QuoteStatus, page pagination.Page) (*pagination.SimplePaginator[PageQuote], Counts, error) {
-	query := db.Table("quote_requests").WhereEq("quote_requests.workspace_id", i.member.WorkspaceID)
-	if status == "" && i.member.IsAdmin() {
-		query = query.JoinSub(i.pageKeys(page), "page_keys", "quote_requests.id", "=", "page_keys.id")
-	} else {
-		if !i.member.IsAdmin() {
-			query = query.WhereEq("quote_requests.rep_member_id", i.member.ID)
-		}
-		if status != "" {
-			query = query.WhereEq("quote_requests.status", status)
-		}
-		query = query.Limit(max(page.Size, 1) + 1).Offset(page.Offset())
-	}
-	raw, err := query.
-		LeftJoinSub(i.countsPivot(), "counts", "counts.workspace_id", "=", "quote_requests.workspace_id").
+	raw, err := db.TableSub(i.countsPivot(), "counts").
+		LeftJoinSub(i.pageSet(status, page), "page", "page.workspace_id", "=", "counts.workspace_id").
 		LeftJoinOn("catalog_links", func(q *db.Query) *db.Query {
-			return q.WhereColumn("catalog_links.id", "=", "quote_requests.catalog_link_id").
-				WhereColumn("catalog_links.workspace_id", "=", "quote_requests.workspace_id")
+			return q.WhereColumn("catalog_links.id", "=", "page.catalog_link_id").
+				WhereColumn("catalog_links.workspace_id", "=", "page.workspace_id")
 		}).
 		LeftJoinOn("workspace_members", func(q *db.Query) *db.Query {
-			return q.WhereColumn("workspace_members.id", "=", "quote_requests.rep_member_id").
-				WhereColumn("workspace_members.workspace_id", "=", "quote_requests.workspace_id")
+			return q.WhereColumn("workspace_members.id", "=", "page.rep_member_id").
+				WhereColumn("workspace_members.workspace_id", "=", "page.workspace_id")
 		}).
 		LeftJoin("users", "users.id", "=", "workspace_members.user_id").
-		Select("quote_requests.*", "catalog_links.title as link_title", "catalog_links.client_label as link_client_label",
+		Select("page.*", "catalog_links.title as link_title", "catalog_links.client_label as link_client_label",
 			"workspace_members.user_id as rep_user_id", "users.name as rep_user_name",
 			"counts.cnt_new as cnt_new", "counts.cnt_contacted as cnt_contacted", "counts.cnt_closed as cnt_closed").
-		OrderByDesc("quote_requests.created_at").OrderByDesc("quote_requests.id").
-		Get[pageRow](ctx)
+		OrderByDesc("page.created_at").OrderByDesc("page.id").
+		Get[guardRow](ctx)
 	if err != nil {
 		return nil, Counts{}, err
 	}
-	if len(raw) == 0 {
-		counts, err := i.Counts(ctx)
-		return pagination.NewSimple(raw, page).Map(func(row pageRow) PageQuote { return pageQuoteOf(row) }), counts, err
+	// The pivot aggregate always yields one row and the LEFT JOIN keeps
+	// it, so raw is never empty: raw[0] carries the Counts whether it is
+	// a page row or the lone guard row.
+	var counts Counts
+	if len(raw) > 0 {
+		counts = Counts{
+			New:       deref(raw[0].CntNew),
+			Contacted: deref(raw[0].CntContacted),
+			Closed:    deref(raw[0].CntClosed),
+		}
+		counts.All = counts.New + counts.Contacted + counts.Closed
 	}
-	counts := Counts{
-		New:       valueOrZero(raw[0].CntNew),
-		Contacted: valueOrZero(raw[0].CntContacted),
-		Closed:    valueOrZero(raw[0].CntClosed),
+	rows := make([]pageRow, 0, len(raw))
+	for _, row := range raw {
+		if row.ID == nil {
+			continue
+		}
+		rows = append(rows, row.toPageRow())
 	}
-	counts.All = counts.New + counts.Contacted + counts.Closed
-	return pagination.NewSimple(raw, page).Map(pageQuoteOf), counts, nil
+	return pagination.NewSimple(rows, page).Map(pageQuoteOf), counts, nil
 }
 
-func valueOrZero(v *int) int {
+// pageSet is the derived page of quote rows Page LEFT JOINs onto the
+// counts pivot: the visible quotes for one status (all statuses when
+// empty), newest first, bounded to one row past the page inside the
+// subquery. The unfiltered admin page keeps its pageKeys walks, which
+// bound the set the same way.
+func (i Inbox) pageSet(status models.QuoteStatus, page pagination.Page) *db.Query {
+	query := db.Table("quote_requests").
+		Select("quote_requests.*").
+		WhereEq("quote_requests.workspace_id", i.member.WorkspaceID)
+	if status == "" && i.member.IsAdmin() {
+		return query.JoinSub(i.pageKeys(page), "page_keys", "quote_requests.id", "=", "page_keys.id")
+	}
+	if !i.member.IsAdmin() {
+		query = query.WhereEq("quote_requests.rep_member_id", i.member.ID)
+	}
+	if status != "" {
+		query = query.WhereEq("quote_requests.status", status)
+	}
+	return query.
+		OrderByDesc("quote_requests.created_at").OrderByDesc("quote_requests.id").
+		Limit(max(page.Size, 1) + 1).Offset(page.Offset())
+}
+
+func deref[T any](v *T) T {
 	if v == nil {
-		return 0
+		var zero T
+		return zero
 	}
 	return *v
 }
@@ -278,6 +306,65 @@ type pageRow struct {
 	CntNew          *int    `db:"cnt_new"`
 	CntContacted    *int    `db:"cnt_contacted"`
 	CntClosed       *int    `db:"cnt_closed"`
+}
+
+// guardRow is Page's scan shape: a pointer mirror of every quote column
+// plus the link, rep and counts columns pageRow carries. Page drives FROM
+// the counts pivot, so an empty page yields one guard row whose quote
+// columns are all NULL — the non-pointer QuoteRequest in pageRow cannot
+// scan those. The sentinel is a NULL ID; Page filters guard rows out and
+// converts real rows with toPageRow, leaving the hot-path decode
+// (pageRow, pageQuoteOf) unchanged.
+type guardRow struct {
+	ID            *int64                       `db:"id"`
+	WorkspaceID   *int64                       `db:"workspace_id"`
+	CatalogLinkID *int64                       `db:"catalog_link_id"`
+	RepMemberID   *int64                       `db:"rep_member_id"`
+	BuyerName     *string                      `db:"buyer_name"`
+	BuyerPhone    *string                      `db:"buyer_phone"`
+	BuyerNote     *string                      `db:"buyer_note"`
+	Currency      *models.Currency             `db:"currency"`
+	TotalCents    *int64                       `db:"total_cents"`
+	Items         *db.JSON[[]models.QuoteItem] `db:"items_json"`
+	Status        *models.QuoteStatus          `db:"status"`
+	CreatedAt     *time.Time                   `db:"created_at"`
+	UpdatedAt     *time.Time                   `db:"updated_at"`
+
+	LinkTitle       *string `db:"link_title"`
+	LinkClientLabel *string `db:"link_client_label"`
+	RepUserID       *int64  `db:"rep_user_id"`
+	RepUserName     *string `db:"rep_user_name"`
+	CntNew          *int    `db:"cnt_new"`
+	CntContacted    *int    `db:"cnt_contacted"`
+	CntClosed       *int    `db:"cnt_closed"`
+}
+
+// toPageRow converts a real page row (non-NULL ID) into the hot-path shape.
+func (r guardRow) toPageRow() pageRow {
+	return pageRow{
+		QuoteRequest: models.QuoteRequest{
+			ID:            deref(r.ID),
+			WorkspaceID:   deref(r.WorkspaceID),
+			CatalogLinkID: deref(r.CatalogLinkID),
+			RepMemberID:   deref(r.RepMemberID),
+			BuyerName:     deref(r.BuyerName),
+			BuyerPhone:    deref(r.BuyerPhone),
+			BuyerNote:     r.BuyerNote,
+			Currency:      deref(r.Currency),
+			TotalCents:    deref(r.TotalCents),
+			Items:         deref(r.Items),
+			Status:        deref(r.Status),
+			CreatedAt:     deref(r.CreatedAt),
+			UpdatedAt:     deref(r.UpdatedAt),
+		},
+		LinkTitle:       r.LinkTitle,
+		LinkClientLabel: r.LinkClientLabel,
+		RepUserID:       r.RepUserID,
+		RepUserName:     r.RepUserName,
+		CntNew:          r.CntNew,
+		CntContacted:    r.CntContacted,
+		CntClosed:       r.CntClosed,
+	}
 }
 
 // pageKeys bounds the unfiltered admin page before joining the quote details.

@@ -359,6 +359,13 @@ func (s Service) Views(ctx context.Context, product models.Product) ([]View, err
 	if err != nil {
 		return nil, err
 	}
+	return s.ViewsFromRows(ctx, rows)
+}
+
+// ViewsFromRows is Views for photo rows the caller already loaded, in
+// display order: the product editor reads its photos in the same
+// statement as the product, its tiers, and the categories.
+func (s Service) ViewsFromRows(ctx context.Context, rows []models.ProductImage) ([]View, error) {
 	views := make([]View, 0, len(rows))
 	disk := storage.Use("public")
 	for _, row := range rows {

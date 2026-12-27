@@ -122,42 +122,113 @@ func (w Writer) NewBatch(ctx context.Context, priceListID int64, categoryNames, 
 		}
 	}
 	slices.Sort(uniqSKUs)
-	productIDs := make([]int64, 0, len(uniqSKUs))
-	if len(uniqSKUs) > 0 {
-		products, err := getWhereIn(ctx, scoped[models.Product](w.workspaceID), "sku", uniqSKUs)
-		if err != nil {
-			return nil, err
-		}
-		for _, p := range products {
-			b.productsBySKU[p.SKU] = p
-			productIDs = append(productIDs, p.ID)
-		}
-	}
-	slices.Sort(productIDs)
-	tierIDs := make([]int64, 0, len(productIDs))
-	if len(productIDs) > 0 {
-		tiers, err := getWhereIn(ctx, scoped[models.PackagingTier](w.workspaceID).
-			OrderBy("sort_order").OrderBy("id"), "product_id", productIDs)
-		if err != nil {
-			return nil, err
-		}
-		for _, tier := range tiers {
-			b.tiersByProductID[tier.ProductID] = append(b.tiersByProductID[tier.ProductID], tier)
-			tierIDs = append(tierIDs, tier.ID)
-		}
-	}
-	slices.Sort(tierIDs)
-	if len(tierIDs) > 0 {
-		items, err := getWhereIn(ctx, scoped[models.PriceListItem](w.workspaceID).
-			WhereEq("price_list_id", priceListID), "packaging_tier_id", tierIDs)
-		if err != nil {
-			return nil, err
-		}
-		for _, item := range items {
-			b.pricesByTierID[item.PackagingTierID] = item
-		}
+	if err := b.preloadProducts(ctx, uniqSKUs); err != nil {
+		return nil, err
 	}
 	return b, nil
+}
+
+// batchRow is one joined preload row: every column of the product (p_),
+// one of its tiers (t_, null when it has none), and that tier's item in
+// the batch's price list (i_, null when unpriced there). The tables share
+// column names, so the aliases are explicit.
+type batchRow struct {
+	PID          int64              `db:"p_id"`
+	PWorkspaceID int64              `db:"p_workspace_id"`
+	PCategoryID  *int64             `db:"p_category_id"`
+	PSKU         string             `db:"p_sku"`
+	PName        string             `db:"p_name"`
+	PDescription *string            `db:"p_description"`
+	PStockStatus models.StockStatus `db:"p_stock_status"`
+	PActive      bool               `db:"p_active"`
+	PSortOrder   int64              `db:"p_sort_order"`
+	PCreatedAt   time.Time          `db:"p_created_at"`
+	PUpdatedAt   time.Time          `db:"p_updated_at"`
+
+	TID           *int64     `db:"t_id"`
+	TWorkspaceID  *int64     `db:"t_workspace_id"`
+	TProductID    *int64     `db:"t_product_id"`
+	TLabel        *string    `db:"t_label"`
+	TUnitsPerPack *int64     `db:"t_units_per_pack"`
+	TMinPacks     *int64     `db:"t_min_packs"`
+	TSortOrder    *int64     `db:"t_sort_order"`
+	TCreatedAt    *time.Time `db:"t_created_at"`
+	TUpdatedAt    *time.Time `db:"t_updated_at"`
+
+	IID              *int64     `db:"i_id"`
+	IWorkspaceID     *int64     `db:"i_workspace_id"`
+	IPriceListID     *int64     `db:"i_price_list_id"`
+	IPackagingTierID *int64     `db:"i_packaging_tier_id"`
+	IUnitPriceCents  *int64     `db:"i_unit_price_cents"`
+	IPackPriceCents  *int64     `db:"i_pack_price_cents"`
+	ICreatedAt       *time.Time `db:"i_created_at"`
+	IUpdatedAt       *time.Time `db:"i_updated_at"`
+}
+
+// preloadProducts fills productsBySKU, tiersByProductID, and
+// pricesByTierID with one joined scan per SKU chunk, replacing three
+// chunked IN-queries. SKUs are unique per workspace and items unique per
+// (price list, tier), so the join neither multiplies products nor tiers;
+// the qualified tier order keeps each product's tier sequence identical
+// to the old global sort. All three tables are workspace-scoped in the
+// join conditions, as the separate scoped queries were.
+func (b *Batch) preloadProducts(ctx context.Context, uniqSKUs []string) error {
+	for chunk := range slices.Chunk(uniqSKUs, maxBound) {
+		rows, err := db.Table("products").
+			LeftJoinOn("packaging_tiers", func(q *db.Query) *db.Query {
+				return q.WhereColumn("packaging_tiers.product_id", "=", "products.id").
+					WhereColumn("packaging_tiers.workspace_id", "=", "products.workspace_id")
+			}).
+			LeftJoinOn("price_list_items", func(q *db.Query) *db.Query {
+				return q.WhereColumn("price_list_items.packaging_tier_id", "=", "packaging_tiers.id").
+					WhereColumn("price_list_items.workspace_id", "=", "products.workspace_id").
+					WhereEq("price_list_items.price_list_id", b.priceListID)
+			}).
+			WhereEq("products.workspace_id", b.workspaceID).
+			WhereIn("products.sku", chunk).
+			Select("products.id as p_id", "products.workspace_id as p_workspace_id", "products.category_id as p_category_id",
+				"products.sku as p_sku", "products.name as p_name", "products.description as p_description",
+				"products.stock_status as p_stock_status", "products.active as p_active", "products.sort_order as p_sort_order",
+				"products.created_at as p_created_at", "products.updated_at as p_updated_at",
+				"packaging_tiers.id as t_id", "packaging_tiers.workspace_id as t_workspace_id", "packaging_tiers.product_id as t_product_id",
+				"packaging_tiers.label as t_label", "packaging_tiers.units_per_pack as t_units_per_pack", "packaging_tiers.min_packs as t_min_packs",
+				"packaging_tiers.sort_order as t_sort_order", "packaging_tiers.created_at as t_created_at", "packaging_tiers.updated_at as t_updated_at",
+				"price_list_items.id as i_id", "price_list_items.workspace_id as i_workspace_id", "price_list_items.price_list_id as i_price_list_id",
+				"price_list_items.packaging_tier_id as i_packaging_tier_id", "price_list_items.unit_price_cents as i_unit_price_cents",
+				"price_list_items.pack_price_cents as i_pack_price_cents", "price_list_items.created_at as i_created_at", "price_list_items.updated_at as i_updated_at").
+			OrderBy("packaging_tiers.sort_order").OrderBy("packaging_tiers.id").
+			Get[batchRow](ctx)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if _, ok := b.productsBySKU[row.PSKU]; !ok {
+				b.productsBySKU[row.PSKU] = models.Product{
+					ID: row.PID, WorkspaceID: row.PWorkspaceID, CategoryID: row.PCategoryID,
+					SKU: row.PSKU, Name: row.PName, Description: row.PDescription,
+					StockStatus: row.PStockStatus, Active: row.PActive, SortOrder: row.PSortOrder,
+					CreatedAt: row.PCreatedAt, UpdatedAt: row.PUpdatedAt,
+				}
+			}
+			if row.TID == nil {
+				continue
+			}
+			tierID := *row.TID
+			b.tiersByProductID[row.PID] = append(b.tiersByProductID[row.PID], models.PackagingTier{
+				ID: tierID, WorkspaceID: *row.TWorkspaceID, ProductID: *row.TProductID,
+				Label: *row.TLabel, UnitsPerPack: *row.TUnitsPerPack, MinPacks: *row.TMinPacks,
+				SortOrder: *row.TSortOrder, CreatedAt: *row.TCreatedAt, UpdatedAt: *row.TUpdatedAt,
+			})
+			if row.IID != nil {
+				b.pricesByTierID[tierID] = models.PriceListItem{
+					ID: *row.IID, WorkspaceID: *row.IWorkspaceID, PriceListID: *row.IPriceListID,
+					PackagingTierID: *row.IPackagingTierID, UnitPriceCents: *row.IUnitPriceCents,
+					PackPriceCents: row.IPackPriceCents, CreatedAt: *row.ICreatedAt, UpdatedAt: *row.IUpdatedAt,
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // ApplyRows writes rows in order, isolating each row's failure: a row that

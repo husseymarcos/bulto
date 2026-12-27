@@ -1,4 +1,4 @@
-import { Check, List } from 'lucide-react';
+import { Check, List } from './icons';
 import { useEffect, useRef } from 'react';
 import { CloseButton, Sheet, focus } from './Catalog';
 

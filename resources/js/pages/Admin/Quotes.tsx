@@ -1,5 +1,5 @@
 import { Link, useForm, usePage } from '@inertiajs/react';
-import { ChevronDown, Link2, ShoppingCart } from 'lucide-react';
+import { ChevronDown, Link2, ShoppingCart } from '../../components/icons';
 import { useState } from 'react';
 import {
     AdminShell,

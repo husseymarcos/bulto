@@ -92,7 +92,19 @@ func Index(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	page, err := query.OrderBy("sort_order").OrderBy("id").SimplePaginate(r, r.Page(perPage))
+	// Paginate the full offer rows (with each product's first image,
+	// resolved by the same CASE offers selects) in one scan, so the
+	// page needs no second product trip to refetch ids;
+	// ProductsFromRows adds their tiers and prices in one more scan.
+	page, err := query.OrderBy("sort_order").OrderBy("id").
+		Select("id", "category_id", "sku", "name", "stock_status").
+		SelectRaw(`(select case when first_image.thumb_path is not null and first_image.thumb_path <> ''
+			then first_image.thumb_path else first_image.storage_path end
+			from product_images as first_image
+			where first_image.workspace_id = products.workspace_id
+			  and first_image.product_id = products.id
+			order by first_image.sort_order asc, first_image.id asc limit 1) as image_path`).
+		SimplePaginate[offers.ProductRow](r, r.Page(perPage))
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -101,11 +113,7 @@ func Index(r *web.Request) *web.Response {
 		"q":             {filter.Query},
 	})
 
-	ids := make([]int64, 0, len(page.Items()))
-	for _, product := range page.Items() {
-		ids = append(ids, product.ID)
-	}
-	priced, err := offers.ForPriceList(*list).ProductsForIDs(r, ids)
+	priced, err := offers.ForPriceList(*list).ProductsFromRows(r, page.Items())
 	if err != nil {
 		return web.Fail(err)
 	}

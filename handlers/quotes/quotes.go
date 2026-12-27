@@ -42,11 +42,7 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	inbox := quoteinbox.For(access.Member)
-	counts, err := inbox.Counts(r)
-	if err != nil {
-		return web.Fail(err)
-	}
-	quotes, err := inbox.Page(r, filters.Status, r.Page(30))
+	quotes, counts, err := inbox.Page(r, filters.Status, r.Page(30))
 	if err != nil {
 		return web.Fail(err)
 	}

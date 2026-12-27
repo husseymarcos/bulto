@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -125,6 +126,29 @@ func TestRepCreatesCuratedLinkAndOnlyOwnerManagesIt(t *testing.T) {
 	otherView.Get(fmt.Sprintf("%s/%d/edit", links, link.ID)).AssertNotFound()
 	otherView.PutJSON(fmt.Sprintf("%s/%d", links, link.ID), s.form()).AssertNotFound()
 	otherView.DeleteJSON(fmt.Sprintf("%s/%d", links, link.ID)).AssertNotFound()
+	// The foreign DELETE answered 404 without touching the row.
+	stored, err := model.Find[models.CatalogLink](s.client.Context(), link.ID)
+	if err != nil || !stored.Active {
+		t.Fatalf("stored = %+v, err %v, want untouched and active", stored, err)
+	}
+
+	// A link id from another workspace answers the same 404 under this
+	// workspace's URL and stays untouched.
+	foreignWs := s.client.Create(factories.Workspace)
+	foreignMember := s.client.Create(factories.WorkspaceMember.Recycle(foreignWs))
+	foreignList := s.client.Create(factories.PriceList.Recycle(foreignWs))
+	foreignLink := models.CatalogLink{
+		WorkspaceID: foreignWs.ID, CreatedByMemberID: foreignMember.ID, PriceListID: foreignList.ID,
+		Token: "foreign-workspace-link-token", Title: "Ajena", Scope: models.ScopeFull, Active: true,
+	}
+	if err := model.Create(s.client.Context(), &foreignLink); err != nil {
+		t.Fatal(err)
+	}
+	s.repClient().DeleteJSON(fmt.Sprintf("%s/%d", links, foreignLink.ID)).AssertNotFound()
+	stored, err = model.Find[models.CatalogLink](s.client.Context(), foreignLink.ID)
+	if err != nil || !stored.Active {
+		t.Fatalf("foreign stored = %+v, err %v, want untouched and active", stored, err)
+	}
 
 	s.client.ActingAs(s.admin.User).Get(links).AssertInertia("Admin/Links").
 		AssertProp("links.data.0.title", "Selección para el cliente")
@@ -168,6 +192,105 @@ func TestLinkFormValidatesPicksListAndExpiry(t *testing.T) {
 	form["scope"] = "full"
 	form["product_ids"] = []int64{}
 	rep.PostJSON(links, form).AssertRedirect(links)
+}
+
+// countLinkValidationSelects counts the statements a link save reads
+// to validate: selects touching price_lists, products, or
+// catalog_link_products. The one-scalar validation is one such
+// statement however many of the three tables it mentions.
+func countLinkValidationSelects(queries []string) int {
+	n := 0
+	for _, q := range queries {
+		lower := strings.ToLower(strings.TrimSpace(q))
+		if !strings.HasPrefix(lower, "select ") {
+			continue
+		}
+		for _, table := range []string{"price_lists", "products", "catalog_link_products"} {
+			if strings.Contains(lower, "from "+table) || strings.Contains(lower, `from "`+table+`"`) {
+				n++
+				break
+			}
+		}
+	}
+	return n
+}
+
+// TestLinkValidationReadsAsOneScalar pins the create/edit validation
+// read counts: an in-range curated save reads its verdicts in one
+// statement where create used two reads and update three; out-of-range
+// and full-scope saves keep the single price-list read, and a full
+// link's ProductIDs are never bound. An update additionally loads the
+// stored picks once — the order-sensitive unchanged check that lets a
+// no-op save skip the pick rewrite — so its count is 2: the validation
+// scalar plus that read. The service-level 40k-ID case lives in
+// sharelinks_test.go; over HTTP the framework's field limit caps the
+// payload first.
+func TestLinkValidationReadsAsOneScalar(t *testing.T) {
+	client, stopCapture, startCapture := newClientWithQueryLog(t)
+	workspace := client.Create(factories.Workspace)
+	admin := client.Create(factories.WorkspaceMember.Recycle(workspace).State(factories.Admin))
+	client = client.ActingAs(admin.User).WithoutRedirects()
+	list := client.Create(factories.PriceList.Recycle(workspace))
+	ids := make([]int64, 0, 6)
+	for i := range 6 {
+		product := client.Create(factories.Product.Recycle(workspace), func(p *models.Product) {
+			p.SKU = fmt.Sprintf("SKU-SCALAR-%d", i+1)
+			p.Name = fmt.Sprintf("Producto scalar %d", i+1)
+		})
+		ids = append(ids, product.ID)
+	}
+	links := fmt.Sprintf("/admin/%d/links", workspace.ID)
+	form := map[string]any{
+		"title": "Selección", "price_list_id": list.ID, "scope": "curated",
+		"product_ids": ids, "pin": nil, "expires_at": nil, "active": true,
+	}
+
+	startCapture()
+	client.PostJSON(links, form).AssertRedirect(links)
+	createQueries := stopCapture()
+	if got := countLinkValidationSelects(createQueries); got != 1 {
+		t.Fatalf("create validation selects = %d (%v), want 1", got, createQueries)
+	}
+
+	link, err := model.Query[models.CatalogLink]().WhereEq("workspace_id", workspace.ID).Sole(client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	startCapture()
+	client.PutJSON(fmt.Sprintf("%s/%d", links, link.ID), form).AssertRedirect(links)
+	updateQueries := stopCapture()
+	if got := countLinkValidationSelects(updateQueries); got != 2 {
+		t.Fatalf("update validation selects = %d (%v), want 2 (one validation scalar plus one stored-picks read)", got, updateQueries)
+	}
+
+	short := map[string]any{
+		"title": "Selección", "price_list_id": list.ID, "scope": "curated",
+		"product_ids": ids[:4], "pin": nil, "expires_at": nil, "active": true,
+	}
+	startCapture()
+	client.PostJSON(links, short).AssertUnprocessable().AssertInvalid("product_ids")
+	rangeQueries := stopCapture()
+	if got := countLinkValidationSelects(rangeQueries); got != 1 {
+		t.Fatalf("out-of-range validation selects = %d (%v), want the one price-list read", got, rangeQueries)
+	}
+
+	huge := make([]int64, 900)
+	for i := range huge {
+		huge[i] = int64(i + 1)
+	}
+	full := map[string]any{
+		"title": "General", "price_list_id": list.ID, "scope": "full",
+		"product_ids": huge, "pin": nil, "expires_at": nil, "active": true,
+	}
+	startCapture()
+	client.PostJSON(links, full).AssertRedirect(links)
+	fullQueries := stopCapture()
+	if got := countLinkValidationSelects(fullQueries); got != 1 {
+		t.Fatalf("full validation selects = %d (%v), want the one price-list read", got, fullQueries)
+	}
+	if got := countTableSelects(fullQueries, "products"); got != 0 {
+		t.Fatalf("full validation product selects = %d (%v), want 0 (ProductIDs never bound)", got, fullQueries)
+	}
 }
 
 func TestPublicCatalogShowsProductsPricesAndOGTags(t *testing.T) {
@@ -302,6 +425,9 @@ func TestRepCanRevokeAndReactivateOwnLink(t *testing.T) {
 	rep := s.repClient()
 
 	rep.DeleteJSON(fmt.Sprintf("%s/%d", links, link.ID)).AssertRedirect(links)
+	// Revoking an already-revoked link still succeeds (redirects), like
+	// the old load-then-update no-op did.
+	rep.DeleteJSON(fmt.Sprintf("%s/%d", links, link.ID)).AssertRedirect(links)
 	updated, err := model.Find[models.CatalogLink](s.client.Context(), link.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -324,6 +450,40 @@ func TestRepCanRevokeAndReactivateOwnLink(t *testing.T) {
 		t.Fatal("reactivated link must be active")
 	}
 	s.client.NewBrowser().Get("/c/" + link.Token).AssertOK()
+}
+
+// TestLinkRevokeRunsOneScopedUpdate pins the revoke path to a single
+// catalog_links update: no route-load SELECT. Visibility (workspace, plus
+// owner for reps) rides the UPDATE's WHERE, and 0 rows still answers 404
+// (pinned by TestRepCreatesCuratedLinkAndOnlyOwnerManagesIt).
+func TestLinkRevokeRunsOneScopedUpdate(t *testing.T) {
+	client, stopCapture, startCapture := newClientWithQueryLog(t)
+	workspace := client.Create(factories.Workspace)
+	repMember := client.Create(factories.WorkspaceMember.Recycle(workspace))
+	list := client.Create(factories.PriceList.Recycle(workspace))
+	link := models.CatalogLink{
+		WorkspaceID: workspace.ID, CreatedByMemberID: repMember.ID, PriceListID: list.ID,
+		Token: "revoke-count-token", Title: "Catálogo Sur", Scope: models.ScopeFull, Active: true,
+	}
+	if err := model.Create(client.Context(), &link); err != nil {
+		t.Fatal(err)
+	}
+
+	links := fmt.Sprintf("/admin/%d/links", workspace.ID)
+	startCapture()
+	client.ActingAs(repMember.User).WithoutRedirects().DeleteJSON(fmt.Sprintf("%s/%d", links, link.ID)).AssertRedirect(links)
+	queries := stopCapture()
+
+	if got := countTableSelects(queries, "catalog_links"); got != 0 {
+		t.Errorf("revoke loaded catalog_links %d times, want 0\nqueries:\n%s", got, strings.Join(queries, "\n"))
+	}
+	if got := countTableUpdates(queries, "catalog_links"); got != 1 {
+		t.Errorf("revoke updated catalog_links %d times, want 1\nqueries:\n%s", got, strings.Join(queries, "\n"))
+	}
+	stored, err := model.Find[models.CatalogLink](client.Context(), link.ID)
+	if err != nil || stored.Active {
+		t.Fatalf("stored = %+v, err %v, want revoked", stored, err)
+	}
 }
 
 func TestLockedLinkWithoutLogoUsesFallbackOGImage(t *testing.T) {

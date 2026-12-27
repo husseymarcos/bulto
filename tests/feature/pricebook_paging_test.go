@@ -288,3 +288,48 @@ func TestPriceBookEmptyNoListsAndHiddenPrices(t *testing.T) {
 		t.Fatalf("page = %+v, want the tierless second product to have no tiers", data)
 	}
 }
+
+// One page load reads the pricebook tables in three statements — price
+// lists, the paginated full product rows, and their tiers (before, the
+// page paid a fourth to refetch the ids it had just paged). A search
+// adds catalogsearch's Filter scan, for four.
+func TestPriceBookPageReadsEachTableOnce(t *testing.T) {
+	c, stop, start := newClientWithQueryLog(t)
+	ws := c.Create(factories.Workspace)
+	member := c.Create(factories.WorkspaceMember.Recycle(ws))
+	c = c.ActingAs(member.User)
+	list := c.Create(factories.PriceList.Recycle(ws), func(pl *models.PriceList) {
+		pl.ShowPrices = true
+	})
+	first := c.Create(factories.Product.Recycle(ws), func(p *models.Product) {
+		p.SKU, p.Name, p.Active = "PIN-1", "Producto pinned 1", true
+	})
+	c.Create(factories.Product.Recycle(ws), func(p *models.Product) {
+		p.SKU, p.Name, p.Active = "PIN-2", "Producto pinned 2", true
+	})
+	thumb := "products/pinned-thumb.webp"
+	c.Create(factories.ProductImage.For("product", first), func(i *models.ProductImage) {
+		i.StoragePath, i.ThumbPath = "products/pinned.jpg", &thumb
+	})
+	tier := c.Create(factories.PackagingTier.For("product", first))
+	if err := db.Table("price_list_items").Insert(c.Context(), db.Values{
+		"workspace_id": ws.ID, "price_list_id": list.ID,
+		"packaging_tier_id": tier.ID, "unit_price_cents": 1234,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	url := fmt.Sprintf("/admin/%d/price-book?price_list_id=%d", ws.ID, list.ID)
+
+	start()
+	res := c.Get(url).AssertOK().AssertInertia("Admin/PriceBook").
+		AssertProp("products.data.0.thumb_url", "http://example.com/storage/products/pinned-thumb.webp").
+		AssertProp("products.data.0.tiers.0.unit_price_cents", "1234")
+	checkProductQueries(t, stop(), 3)
+	if data := priceBookData(t, res); len(data) != 2 || data[0].ID != first.ID {
+		t.Fatalf("page = %+v, want the 2 pinned products in order", data)
+	}
+
+	start()
+	c.Get(url + "&q=pinned").AssertOK().AssertInertia("Admin/PriceBook")
+	checkProductQueries(t, stop(), 4)
+}

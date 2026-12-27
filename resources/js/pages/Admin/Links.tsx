@@ -1,5 +1,5 @@
 import { Form, Link, router, usePage } from '@inertiajs/react';
-import { Link2, Plus, Tags } from 'lucide-react';
+import { Link2, Plus, Tags } from '../../components/icons';
 import { useEffect, useMemo, useState } from 'react';
 import {
     AdminShell,

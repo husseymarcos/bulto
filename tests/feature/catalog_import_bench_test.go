@@ -1,18 +1,17 @@
 package feature_test
 
 import (
-	"bytes"
 	"fmt"
 	"strings"
 	"testing"
 
-	"github.com/xuri/excelize/v2"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
 	"go.laravel.com/storage"
 
 	"app/catalogimport"
 	"app/database/factories"
+	"app/internal/xlsxtest"
 	"app/models"
 	"app/tests"
 )
@@ -92,23 +91,13 @@ func BenchmarkImportCatalogJobReimport(b *testing.B) {
 
 func buildJobBenchXLSX(b *testing.B, n int, version int) []byte {
 	b.Helper()
-	f := excelize.NewFile()
-	defer f.Close()
-	sheet := f.GetSheetName(0)
-	sw, err := f.NewStreamWriter(sheet)
-	if err != nil {
-		b.Fatal(err)
-	}
-	if err := sw.SetRow("A1", []any{"sku", "name", "description", "category", "stock_status", "active", "tier_label", "units_per_pack", "min_packs", "price"}); err != nil {
-		b.Fatal(err)
+	wb := xlsxtest.New()
+	for col, value := range []string{"sku", "name", "description", "category", "stock_status", "active", "tier_label", "units_per_pack", "min_packs", "price"} {
+		wb.SetCell("Sheet1", xlsxtest.CellName(col+1, 1), value)
 	}
 	cats := []string{"Bazar", "Menaje", "Cocina", "Ferretería", "Limpieza", "Iluminación", "Textil", "Jardín"}
 	for i := 0; i < n; i++ {
-		cell, err := excelize.CoordinatesToCellName(1, i+2)
-		if err != nil {
-			b.Fatal(err)
-		}
-		if err := sw.SetRow(cell, []any{
+		row := []any{
 			fmt.Sprintf("SKU-%06d", i),
 			fmt.Sprintf("Producto %d v%d", i, version),
 			fmt.Sprintf("Desc %d v%d", i, version),
@@ -119,18 +108,12 @@ func buildJobBenchXLSX(b *testing.B, n int, version int) []byte {
 			1,
 			1,
 			fmt.Sprintf("1,%03d.%02d", (i%800)+100+version, i%100),
-		}); err != nil {
-			b.Fatal(err)
+		}
+		for col, value := range row {
+			wb.SetCell("Sheet1", xlsxtest.CellName(col+1, i+2), value)
 		}
 	}
-	if err := sw.Flush(); err != nil {
-		b.Fatal(err)
-	}
-	var buf bytes.Buffer
-	if err := f.Write(&buf); err != nil {
-		b.Fatal(err)
-	}
-	return buf.Bytes()
+	return wb.Bytes()
 }
 
 func BenchmarkImportCatalogSyncConfirm(b *testing.B) {

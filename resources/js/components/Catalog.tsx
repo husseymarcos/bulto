@@ -1,4 +1,4 @@
-import { Minus, Package, Plus, X } from 'lucide-react';
+import { Minus, Package, Plus, X } from './icons';
 import { memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { focusRing } from '../lib/focus';
 import { formatMoney } from '../lib/money';

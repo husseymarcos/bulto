@@ -16,10 +16,10 @@ import (
 	"app/database/schema"
 	"app/database/seeders"
 	"app/internal/sqlite"
+	"app/internal/sqlutil"
 	"app/jobs"
 	"app/listeners"
 	"app/models"
-	"app/quoteinbox"
 	"app/resources"
 	"app/routes"
 	"app/services"
@@ -97,6 +97,31 @@ func share(r *web.Request) (inertia.Props, error) {
 		return member, hasMember
 	}
 
+	// many_workspaces and new_quotes are two badge counts on the same member;
+	// one scalar query answers both, memoized per request like activeMember.
+	// A failed query degrades both to their no-member shapes (false / nil),
+	// exactly as the two separate fail-soft reads did.
+	var (
+		badgesOnce     sync.Once
+		manyWorkspaces bool
+		newQuotes      *int
+	)
+	badges := func(ctx context.Context) {
+		badgesOnce.Do(func() {
+			m, ok := activeMember(ctx)
+			if !ok {
+				return
+			}
+			many, count, err := sharedBadgeCounts(ctx, m)
+			if err != nil {
+				return
+			}
+			manyWorkspaces = many
+			capped := min(count, 100)
+			newQuotes = &capped
+		})
+	}
+
 	return inertia.Props{
 		"name":   config.From(r).App.Name,
 		"status": r.Session().Get("status"),
@@ -108,35 +133,42 @@ func share(r *web.Request) (inertia.Props, error) {
 			return nil, nil
 		}),
 		"many_workspaces": inertia.Func(func(ctx context.Context) (any, error) {
-			m, ok := activeMember(ctx)
-			if !ok {
-				return false, nil
-			}
-			return belongsToManyWorkspaces(ctx, m), nil
+			badges(ctx)
+			return manyWorkspaces, nil
 		}),
 		"new_quotes": inertia.Func(func(ctx context.Context) (any, error) {
-			m, ok := activeMember(ctx)
-			if !ok {
+			badges(ctx)
+			if newQuotes == nil {
 				return nil, nil
 			}
-			count, err := quoteinbox.For(m).UnansweredCapped(ctx, 100)
-			if err != nil {
-				return nil, nil
-			}
-			return count, nil
+			return *newQuotes, nil
 		}),
 	}, nil
 }
 
-// belongsToManyWorkspaces gates the "Empresas" switcher: since m is already a
-// verified active membership in m.WorkspaceID, checking whether any other
-// active workspace exists is equivalent to COUNT(*) > 1 and stops at the first
-// matching row.
-func belongsToManyWorkspaces(ctx context.Context, m models.WorkspaceMember) bool {
-	exists, err := db.Table("workspace_members").
-		WhereEq("user_id", m.UserID).
-		WhereEq("active", true).
-		WhereNe("workspace_id", m.WorkspaceID).
-		Exists(ctx)
-	return err == nil && exists
+// sharedBadgeCounts answers both shared badges in one scalar trip: whether
+// m belongs to any other active workspace (the "Empresas" switcher gate —
+// EXISTS stops at the first matching row) and how many new quotes await m,
+// counted over a LIMIT 101 subquery so the caller caps at 100 without
+// counting the whole inbox. Reps count only their own quotes, mirroring
+// quoteinbox's visible scope.
+func sharedBadgeCounts(ctx context.Context, m models.WorkspaceMember) (many bool, newQuotes int, err error) {
+	const existsPart = `case when exists (
+		select 1 from workspace_members
+		where workspace_members.user_id = ? and workspace_members.active = ?
+			and workspace_members.workspace_id <> ?
+	) then 1 else 0 end`
+	query := `select ` + existsPart + `, (select count(*) from (select 1 from quote_requests
+		where quote_requests.workspace_id = ? and quote_requests.status = ?`
+	args := []any{m.UserID, true, m.WorkspaceID, m.WorkspaceID, string(models.QuoteNew)}
+	if !m.IsAdmin() {
+		query += ` and quote_requests.rep_member_id = ?`
+		args = append(args, m.ID)
+	}
+	query += ` limit 101))`
+	conn := db.From(ctx)
+	var manyRaw, countRaw int64
+	err = conn.QueryRowContext(ctx, sqlutil.RebindPlaceholders(conn.Dialect(), query), args...).
+		Scan(&manyRaw, &countRaw)
+	return manyRaw != 0, int(countRaw), err
 }

@@ -1,4 +1,4 @@
-import { Download, Ellipsis, Share, SquarePlus, X } from 'lucide-react';
+import { Download, Ellipsis, Share, SquarePlus, X } from './icons';
 import { useId, useRef, type RefObject } from 'react';
 import { promptInstall, useInstallMode } from '../lib/install';
 import { Tooltip } from './Tooltip';

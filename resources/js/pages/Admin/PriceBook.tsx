@@ -1,5 +1,5 @@
 import { router } from '@inertiajs/react';
-import { Boxes } from 'lucide-react';
+import { Boxes } from '../../components/icons';
 import { useEffect, useRef, useState } from 'react';
 import { AdminShell, EmptyState, Pagination, adminUrl, type Page, type Workspace } from '../../components/Admin';
 import { ProductImage, stockLabels, type StockStatus } from '../../components/Catalog';

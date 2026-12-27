@@ -15,25 +15,29 @@ import (
 
 // SaveCategory stores a category from the editor, normalizing the
 // submitted slug through Slug like every other slug in the system. A
-// zero-ID category is created; any other is updated in place.
+// zero-ID category is created; any other is updated in place. The write
+// relies on the (workspace_id, slug) unique constraint instead of a
+// pre-check: neither path can trip the (workspace_id, id) unique (create
+// supplies no ID, update writes only name and slug), so a unique
+// violation from the write is a slug conflict. Keeping its own slug
+// cannot conflict with itself.
 func (w Writer) SaveCategory(ctx context.Context, category models.Category, name, slug string) (models.Category, error) {
 	slug = Slug(slug)
-	exists, err := scoped[models.Category](w.workspaceID).WhereEq("slug", slug).WhereNe("id", category.ID).Exists(ctx)
-	if err != nil {
-		return models.Category{}, err
-	}
-	if exists {
-		return models.Category{}, ErrSlugInUse
-	}
 	if category.ID == 0 {
 		category.WorkspaceID = w.workspaceID
 		category.Name, category.Slug = name, slug
 		if err := model.Create(ctx, &category); err != nil {
+			if db.IsUniqueViolation(err) {
+				return models.Category{}, ErrSlugInUse
+			}
 			return models.Category{}, err
 		}
 		return category, nil
 	}
 	if err := model.Update(ctx, &category, db.Values{"name": name, "slug": slug}); err != nil {
+		if db.IsUniqueViolation(err) {
+			return models.Category{}, ErrSlugInUse
+		}
 		return models.Category{}, err
 	}
 	category.Name, category.Slug = name, slug

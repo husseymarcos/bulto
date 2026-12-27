@@ -65,11 +65,13 @@ type Tier struct {
 	Hidden         bool    `json:"hidden"`
 }
 
-// Product is one offered product on the buyer page. Description is
-// loaded with the product but the buyer page's cached payload leaves it
-// out (see buyervisit): buyers fetch it on demand through [Offer.Description]
-// and [Offer.Descriptions], so a catalog's descriptions do not delay the
-// first paint. It is omitted from the JSON when nil.
+// Product is one offered product on the buyer page. The buyer product
+// scans ([Offer.Products] and its helpers) never load Description, so
+// it is nil there and omitted from the JSON; buyers fetch it on demand
+// through [Offer.Description] and [Offer.Descriptions], so a catalog's
+// descriptions do not delay the first paint. The field stays for rows
+// built from builder-scanned [ProductRow]s (the member price book),
+// whose scan still selects the column.
 type Product struct {
 	ID          int64   `json:"id"`
 	CategoryID  *int64  `json:"category_id"`
@@ -79,6 +81,14 @@ type Product struct {
 	StockStatus string  `json:"stock_status"`
 	ThumbURL    *string `json:"thumb_url"`
 	Tiers       []Tier  `json:"tiers"`
+
+	// CategoryName and CategorySortOrder carry the product's category
+	// (workspace-scoped join hit) for callers that list categories beside
+	// the products. They are never serialized: the cached buyer payload
+	// stays byte-identical, and ProductsForIDs leaves both unset.
+	// CategoryName is nil when the product has no (visible) category.
+	CategoryName      *string `json:"-"`
+	CategorySortOrder int64   `json:"-"`
 }
 
 // Products returns the buyer view of this link: offered products in link
@@ -125,17 +135,7 @@ func (o Offer) ProductsForIDs(ctx context.Context, ids []int64) ([]Product, erro
 	if err != nil {
 		return nil, err
 	}
-	if len(rows) == 0 {
-		return []Product{}, nil
-	}
-	if _, err := pricing.ParseCurrency(string(o.priceList.Currency)); err != nil {
-		return nil, err
-	}
-	tiers, prices, err := o.pickedTierRows(ctx, rows)
-	if err != nil {
-		return nil, err
-	}
-	built, err := o.buildProducts(ctx, rows, tiers, prices)
+	built, err := o.ProductsFromRows(ctx, rows)
 	if err != nil {
 		return nil, err
 	}
@@ -152,9 +152,27 @@ func (o Offer) ProductsForIDs(ctx context.Context, ids []int64) ([]Product, erro
 	return ordered, nil
 }
 
+// ProductsFromRows is [Offer.Products] for already-loaded [ProductRow]s,
+// in row order: their shown tiers and prices in one list-bound scan. The
+// price book paginates ProductRows itself, so a page loads its product
+// rows once instead of paging ids and then refetching them.
+func (o Offer) ProductsFromRows(ctx context.Context, rows []ProductRow) ([]Product, error) {
+	if len(rows) == 0 {
+		return []Product{}, nil
+	}
+	if _, err := pricing.ParseCurrency(string(o.priceList.Currency)); err != nil {
+		return nil, err
+	}
+	tiers, prices, err := o.pickedTierRows(ctx, rows)
+	if err != nil {
+		return nil, err
+	}
+	return o.buildProducts(ctx, rows, tiers, prices)
+}
+
 // buildProducts assembles priced products from their rows and the tiers
 // with their prices, dropping tiers a shown list does not price.
-func (o Offer) buildProducts(ctx context.Context, rows []productRow, tiers []tierRow, prices map[int64]pricing.TierPrice) ([]Product, error) {
+func (o Offer) buildProducts(ctx context.Context, rows []ProductRow, tiers []tierRow, prices map[int64]pricing.TierPrice) ([]Product, error) {
 	disk := storage.Use("public")
 	out := make([]Product, 0, len(rows))
 	index := make(map[int64]int, len(rows))
@@ -162,6 +180,7 @@ func (o Offer) buildProducts(ctx context.Context, rows []productRow, tiers []tie
 		product := Product{
 			ID: row.ProductID, CategoryID: row.CategoryID, SKU: row.SKU, Name: row.Name,
 			Description: row.Description, StockStatus: row.StockStatus, Tiers: []Tier{},
+			CategoryName: row.CategoryName, CategorySortOrder: row.CategorySortOrder,
 		}
 		if row.ImagePath != nil {
 			url, err := disk.URL(ctx, *row.ImagePath)
@@ -289,28 +308,40 @@ func pageQuery(ctx context.Context, query string, args ...any) (*sql.Rows, error
 	return conn.QueryContext(ctx, sqlutil.RebindPlaceholders(conn.Dialect(), query), args...)
 }
 
-// productRow is one offered product with its first image's resolved
+// ProductRow is one offered product with its first image's resolved
 // path (the generated thumbnail when it has one, else the original;
-// nil when the product has no image).
-type productRow struct {
-	ProductID   int64
+// nil when the product has no image). It is exported so a caller can
+// paginate these rows itself (the price book) and hand the page to
+// [Offer.ProductsFromRows]; the db tags map the builder's columns onto
+// it (id, image_path) when it is scanned as a query result instead of
+// by the manual scans below. The manual buyer scans never select
+// description, so Description is nil on their rows; only a builder
+// scan that selects the column (the price book) fills it.
+type ProductRow struct {
+	ProductID   int64 `db:"id"`
 	CategoryID  *int64
 	SKU         string
 	Name        string
 	Description *string
 	StockStatus string
 	ImagePath   *string
+	// CategoryName/CategorySortOrder are set only by productRows (the
+	// whole-catalog scan); productRowsForIDs and builder scans leave
+	// both zero.
+	CategoryName      *string `db:"-"`
+	CategorySortOrder int64   `db:"-"`
 }
 
 // productRows loads the offered products with their first images, in
 // link order: by sort order for a full link, by pick order for a
 // curated one.
-func (o Offer) productRows(ctx context.Context) ([]productRow, error) {
+func (o Offer) productRows(ctx context.Context) ([]ProductRow, error) {
 	query := `
 		select products.id, products.category_id, products.sku, products.name,
-			products.description, products.stock_status,
+			products.stock_status,
 			case when first_image.thumb_path is not null and first_image.thumb_path <> ''
-				then first_image.thumb_path else first_image.storage_path end
+				then first_image.thumb_path else first_image.storage_path end,
+			categories.name, categories.sort_order
 		from products`
 	args := []any{}
 	order := " order by products.sort_order asc, products.id asc"
@@ -324,6 +355,8 @@ func (o Offer) productRows(ctx context.Context) ([]productRow, error) {
 		order = " order by picks.sort_order asc, picks.id asc"
 	}
 	query += `
+		left join categories on categories.id = products.category_id
+			and categories.workspace_id = products.workspace_id
 		left join product_images as first_image on first_image.id = (
 			select id from product_images
 			where workspace_id = products.workspace_id and product_id = products.id
@@ -336,12 +369,12 @@ func (o Offer) productRows(ctx context.Context) ([]productRow, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	return scanProductRows(rows)
+	return scanProductRows(rows, true)
 }
 
 // productRowsForIDs loads the given offered products with their first
 // images, as productRows does for a whole full-scope catalog.
-func (o Offer) productRowsForIDs(ctx context.Context, ids []int64) ([]productRow, error) {
+func (o Offer) productRowsForIDs(ctx context.Context, ids []int64) ([]ProductRow, error) {
 	placeholders := make([]string, len(ids))
 	args := []any{o.link.WorkspaceID, true}
 	for i, id := range ids {
@@ -350,7 +383,7 @@ func (o Offer) productRowsForIDs(ctx context.Context, ids []int64) ([]productRow
 	}
 	query := `
 		select products.id, products.category_id, products.sku, products.name,
-			products.description, products.stock_status,
+			products.stock_status,
 			case when first_image.thumb_path is not null and first_image.thumb_path <> ''
 				then first_image.thumb_path else first_image.storage_path end
 		from products
@@ -366,31 +399,41 @@ func (o Offer) productRowsForIDs(ctx context.Context, ids []int64) ([]productRow
 		return nil, err
 	}
 	defer rows.Close()
-	return scanProductRows(rows)
+	return scanProductRows(rows, false)
 }
 
-func scanProductRows(rows *sql.Rows) ([]productRow, error) {
-	out := []productRow{}
+// scanProductRows scans productRows output; withCategory adds the trailing
+// categories.name/sort_order columns the whole-catalog scan selects.
+func scanProductRows(rows *sql.Rows, withCategory bool) ([]ProductRow, error) {
+	out := []ProductRow{}
 	var id int64
 	var categoryID sql.NullInt64
 	var sku, name, stock string
-	var description, imagePath sql.NullString
+	var imagePath, categoryName sql.NullString
+	var categorySort sql.NullInt64
 	for rows.Next() {
-		if err := rows.Scan(&id, &categoryID, &sku, &name, &description, &stock, &imagePath); err != nil {
+		var err error
+		if withCategory {
+			err = rows.Scan(&id, &categoryID, &sku, &name, &stock, &imagePath, &categoryName, &categorySort)
+		} else {
+			err = rows.Scan(&id, &categoryID, &sku, &name, &stock, &imagePath)
+		}
+		if err != nil {
 			return nil, err
 		}
-		row := productRow{ProductID: id, SKU: sku, Name: name, StockStatus: stock}
+		row := ProductRow{ProductID: id, SKU: sku, Name: name, StockStatus: stock}
 		if categoryID.Valid {
 			v := categoryID.Int64
 			row.CategoryID = &v
 		}
-		if description.Valid {
-			v := description.String
-			row.Description = &v
-		}
 		if imagePath.Valid {
 			v := imagePath.String
 			row.ImagePath = &v
+		}
+		if withCategory && categoryName.Valid {
+			v := categoryName.String
+			row.CategoryName = &v
+			row.CategorySortOrder = categorySort.Int64
 		}
 		out = append(out, row)
 	}
@@ -416,7 +459,7 @@ type tierRow struct {
 // active product is offered, so the scan needs no product list — and
 // Products drops tiers of products it does not offer. A curated link
 // binds its few product ids instead.
-func (o Offer) tierRows(ctx context.Context, products []productRow) ([]tierRow, map[int64]pricing.TierPrice, error) {
+func (o Offer) tierRows(ctx context.Context, products []ProductRow) ([]tierRow, map[int64]pricing.TierPrice, error) {
 	if o.link.Scope != models.ScopeFull {
 		return o.pickedTierRows(ctx, products)
 	}
@@ -483,7 +526,7 @@ func (o Offer) scanPricedTiers(ctx context.Context, query string, args ...any) (
 // pickedTierRows is tierRows for a curated link: the picked products'
 // tiers in one list-bound joined query (no price join for a hidden
 // list).
-func (o Offer) pickedTierRows(ctx context.Context, products []productRow) ([]tierRow, map[int64]pricing.TierPrice, error) {
+func (o Offer) pickedTierRows(ctx context.Context, products []ProductRow) ([]tierRow, map[int64]pricing.TierPrice, error) {
 	placeholders := make([]string, len(products))
 	args := []any{}
 	priceColumns := "null as unit_price_cents, null as pack_price_cents"

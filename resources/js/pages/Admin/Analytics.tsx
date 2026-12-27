@@ -1,5 +1,5 @@
 import { Form, Link, usePage } from '@inertiajs/react';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown } from '../../components/icons';
 import { useState } from 'react';
 import { AdminShell, adminUrl, type Shared, type Workspace } from '../../components/Admin';
 import { ComparisonBars, Funnel, TrendChart, type DailyPoint } from '../../components/AnalyticsCharts';

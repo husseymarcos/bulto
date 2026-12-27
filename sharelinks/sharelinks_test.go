@@ -4,9 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"go.laravel.com"
 	"go.laravel.com/db"
 	"go.laravel.com/hash"
 	"go.laravel.com/laraveltest"
@@ -26,9 +30,91 @@ type linkSetup struct {
 	svc       sharelinks.Service
 }
 
+type queryRecorder struct {
+	mu      sync.Mutex
+	active  bool
+	queries []db.ExecutedQuery
+}
+
+func (r *queryRecorder) Install(_ testing.TB, options *laravel.Options) {
+	prev := options.QueryListener
+	options.QueryListener = func(ctx context.Context, q db.ExecutedQuery) {
+		if prev != nil {
+			prev(ctx, q)
+		}
+		r.mu.Lock()
+		if r.active {
+			r.queries = append(r.queries, q)
+		}
+		r.mu.Unlock()
+	}
+}
+
+func (r *queryRecorder) record(fn func()) []db.ExecutedQuery {
+	r.mu.Lock()
+	r.queries = nil
+	r.active = true
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		r.active = false
+		r.mu.Unlock()
+	}()
+	fn()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.queries)
+}
+
+// countPickStatements counts recorded statements against
+// catalog_link_products whose SQL contains verb ("select", "insert" or
+// "delete").
+func countPickStatements(queries []db.ExecutedQuery, verb string) int {
+	count := 0
+	for _, q := range queries {
+		sql := strings.ToLower(q.SQL)
+		if strings.Contains(sql, "catalog_link_products") && strings.Contains(sql, verb) {
+			count++
+		}
+	}
+	return count
+}
+
+// countPicksReads counts recorded statements shaped like Picks():
+// a catalog_link_products SELECT ordered by sort_order. The
+// validation scalars also select from catalog_link_products but
+// never order by sort_order, so they do not count here — unlike
+// countPickStatements, which matches the scalar too.
+func countPicksReads(queries []db.ExecutedQuery) int {
+	count := 0
+	for _, q := range queries {
+		sql := strings.ToLower(q.SQL)
+		if strings.Contains(sql, "catalog_link_products") && strings.Contains(sql, "sort_order") && strings.Contains(sql, "select") {
+			count++
+		}
+	}
+	return count
+}
+
+func logPickQueries(t *testing.T, queries []db.ExecutedQuery) {
+	t.Helper()
+	for i, q := range queries {
+		t.Logf("query[%d]: %s", i, q.SQL)
+	}
+}
+
 func newLinkSetup(t *testing.T) linkSetup {
 	t.Helper()
-	client := tests.New(t)
+	return newLinkSetupForClient(t, tests.New(t))
+}
+
+func newLinkSetupWithRecorder(t *testing.T, rec *queryRecorder) linkSetup {
+	t.Helper()
+	return newLinkSetupForClient(t, tests.New(t, rec))
+}
+
+func newLinkSetupForClient(t *testing.T, client *laraveltest.Client) linkSetup {
+	t.Helper()
 	workspace := client.Create(factories.Workspace)
 	member := client.Create(factories.WorkspaceMember.Recycle(workspace))
 	list := client.Create(factories.PriceList.Recycle(workspace))
@@ -83,6 +169,16 @@ func (s linkSetup) picks(t *testing.T, linkID int64) []int64 {
 		t.Fatal(err)
 	}
 	return got
+}
+
+func (s linkSetup) pickRows(t *testing.T, linkID int64) []models.CatalogLinkProduct {
+	t.Helper()
+	rows, err := model.Query[models.CatalogLinkProduct]().
+		WhereEq("catalog_link_id", linkID).OrderBy("sort_order").OrderBy("id").Get(s.ctx())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows
 }
 
 func assertIDs(t *testing.T, got, want []int64) {
@@ -268,6 +364,277 @@ func TestUpdateReplacesPicksAndScopeSwitchClearsThem(t *testing.T) {
 	assertIDs(t, s.picks(t, curated.ID), ids)
 }
 
+func TestCreateIssuesNoPickDelete(t *testing.T) {
+	rec := &queryRecorder{}
+	s := newLinkSetupWithRecorder(t, rec)
+	products := s.products(t, 5)
+	ids := idsOf(products)
+
+	var curated models.CatalogLink
+	var err error
+	queries := rec.record(func() { curated, err = s.svc.Create(s.ctx(), s.curatedInput(ids)) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countPickStatements(queries, "delete"); got != 0 {
+		t.Errorf("curated create: catalog_link_products DELETEs = %d, want 0", got)
+		logPickQueries(t, queries)
+	}
+	assertIDs(t, s.picks(t, curated.ID), ids)
+
+	queries = rec.record(func() { _, err = s.svc.Create(s.ctx(), s.fullInput()) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countPickStatements(queries, "delete"); got != 0 {
+		t.Errorf("full create: catalog_link_products DELETEs = %d, want 0", got)
+		logPickQueries(t, queries)
+	}
+	if got := countPickStatements(queries, "insert"); got != 0 {
+		t.Errorf("full create: catalog_link_products INSERTs = %d, want 0", got)
+		logPickQueries(t, queries)
+	}
+	// The validation scalar replaces the price-list Exists, so a
+	// full create stays at two statements: scalar + link INSERT.
+	if got := len(queries); got != 2 {
+		t.Errorf("full create: total statements = %d, want 2", got)
+		logPickQueries(t, queries)
+	}
+}
+
+func TestUpdateUnchangedPicksSkipsRewrite(t *testing.T) {
+	rec := &queryRecorder{}
+	s := newLinkSetupWithRecorder(t, rec)
+	products := s.products(t, 5)
+	ids := idsOf(products)
+
+	link, err := s.svc.Create(s.ctx(), s.curatedInput(ids))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := s.pickRows(t, link.ID)
+
+	in := s.curatedInput(ids)
+	in.Title = "Renombrado"
+	queries := rec.record(func() { _, err = s.svc.Update(s.ctx(), link, in) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countPickStatements(queries, "delete"); got != 0 {
+		t.Errorf("rename-only update: catalog_link_products DELETEs = %d, want 0", got)
+		logPickQueries(t, queries)
+	}
+	if got := countPickStatements(queries, "insert"); got != 0 {
+		t.Errorf("rename-only update: catalog_link_products INSERTs = %d, want 0", got)
+		logPickQueries(t, queries)
+	}
+	// Curated path unchanged: validation scalar + row UPDATE + the
+	// Picks read the order-sensitive comparison still needs.
+	if got := len(queries); got != 3 {
+		t.Errorf("rename-only update: total statements = %d, want 3", got)
+		logPickQueries(t, queries)
+	}
+	if got := countPicksReads(queries); got != 1 {
+		t.Errorf("rename-only update: Picks reads = %d, want 1", got)
+		logPickQueries(t, queries)
+	}
+	after := s.pickRows(t, link.ID)
+	if len(after) != len(before) {
+		t.Fatalf("pick rows after rename = %d, want %d", len(after), len(before))
+	}
+	for i := range before {
+		if after[i].ID != before[i].ID || after[i].ProductID != before[i].ProductID || after[i].SortOrder != before[i].SortOrder {
+			t.Fatalf("pick row %d changed across rename-only update: before %+v, after %+v", i, before[i], after[i])
+		}
+	}
+	assertIDs(t, s.picks(t, link.ID), ids)
+
+	// Full to full: both sides empty, so the rewrite is skipped too.
+	full, err := s.svc.Create(s.ctx(), s.fullInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fullIn := s.fullInput()
+	fullIn.Title = "Otro catálogo"
+	queries = rec.record(func() { _, err = s.svc.Update(s.ctx(), full, fullIn) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countPickStatements(queries, "delete"); got != 0 {
+		t.Errorf("full-to-full update: catalog_link_products DELETEs = %d, want 0", got)
+		logPickQueries(t, queries)
+	}
+	if got := countPickStatements(queries, "insert"); got != 0 {
+		t.Errorf("full-to-full update: catalog_link_products INSERTs = %d, want 0", got)
+		logPickQueries(t, queries)
+	}
+	// Stored picks are empty and the payload picks nothing, so the
+	// validation scalar's count replaces the Picks read: scalar +
+	// row UPDATE (was price Exists + row UPDATE + Picks read).
+	if got := len(queries); got != 2 {
+		t.Errorf("full-to-full update: total statements = %d, want 2", got)
+		logPickQueries(t, queries)
+	}
+	if got := countPicksReads(queries); got != 0 {
+		t.Errorf("full-to-full update: Picks reads = %d, want 0", got)
+		logPickQueries(t, queries)
+	}
+	if picks := s.picks(t, full.ID); len(picks) != 0 {
+		t.Fatalf("full link picks = %v, want none", picks)
+	}
+
+	// A no-op full update (fresh row, identical values) still emits
+	// model.Update's expires_at/updated_at write, so the scalar
+	// plus that UPDATE is all that remains (was price Exists + row
+	// UPDATE + Picks read).
+	fresh, err := model.Find[models.CatalogLink](s.ctx(), full.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queries = rec.record(func() { _, err = s.svc.Update(s.ctx(), fresh, fullIn) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(queries); got != 2 {
+		t.Errorf("full no-op update: total statements = %d, want 2", got)
+		logPickQueries(t, queries)
+	}
+	if got := countPicksReads(queries); got != 0 {
+		t.Errorf("full no-op update: Picks reads = %d, want 0", got)
+		logPickQueries(t, queries)
+	}
+	if got := countPickStatements(queries, "delete"); got != 0 {
+		t.Errorf("full no-op update: catalog_link_products DELETEs = %d, want 0", got)
+		logPickQueries(t, queries)
+	}
+}
+
+func TestUpdateReorderedPicksRewritesSortOrder(t *testing.T) {
+	rec := &queryRecorder{}
+	s := newLinkSetupWithRecorder(t, rec)
+	products := s.products(t, 5)
+	ids := idsOf(products)
+
+	link, err := s.svc.Create(s.ctx(), s.curatedInput(ids))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reordered := slices.Clone(ids)
+	slices.Reverse(reordered)
+
+	var updateErr error
+	queries := rec.record(func() { _, updateErr = s.svc.Update(s.ctx(), link, s.curatedInput(reordered)) })
+	if updateErr != nil {
+		t.Fatal(updateErr)
+	}
+	if got := countPickStatements(queries, "delete"); got < 1 {
+		t.Errorf("reorder update: catalog_link_products DELETEs = %d, want >= 1", got)
+		logPickQueries(t, queries)
+	}
+	if got := countPickStatements(queries, "insert"); got < 1 {
+		t.Errorf("reorder update: catalog_link_products INSERTs = %d, want >= 1", got)
+		logPickQueries(t, queries)
+	}
+	rows := s.pickRows(t, link.ID)
+	if len(rows) != len(reordered) {
+		t.Fatalf("pick rows = %d, want %d", len(rows), len(reordered))
+	}
+	for order, row := range rows {
+		if row.ProductID != reordered[order] || row.SortOrder != int64(order) {
+			t.Fatalf("pick row %d = %+v, want product %d order %d", order, row, reordered[order], order)
+		}
+	}
+	assertIDs(t, s.picks(t, link.ID), reordered)
+}
+
+func TestUpdateCuratedToFullStillClearsPicks(t *testing.T) {
+	rec := &queryRecorder{}
+	s := newLinkSetupWithRecorder(t, rec)
+	products := s.products(t, 5)
+	ids := idsOf(products)
+
+	link, err := s.svc.Create(s.ctx(), s.curatedInput(ids))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var updateErr error
+	queries := rec.record(func() { _, updateErr = s.svc.Update(s.ctx(), link, s.fullInput()) })
+	if updateErr != nil {
+		t.Fatal(updateErr)
+	}
+	if got := countPickStatements(queries, "delete"); got < 1 {
+		t.Errorf("curated-to-full update: catalog_link_products DELETEs = %d, want >= 1", got)
+		logPickQueries(t, queries)
+	}
+	// The count is positive, so the DELETE still runs — but the
+	// Picks read is skipped: scalar + row UPDATE + DELETE (was
+	// price Exists + row UPDATE + Picks read + DELETE).
+	if got := len(queries); got != 3 {
+		t.Errorf("curated-to-full update: total statements = %d, want 3", got)
+		logPickQueries(t, queries)
+	}
+	if got := countPicksReads(queries); got != 0 {
+		t.Errorf("curated-to-full update: Picks reads = %d, want 0", got)
+		logPickQueries(t, queries)
+	}
+	if picks := s.picks(t, link.ID); len(picks) != 0 {
+		t.Fatalf("picks after switch to full = %v, want none", picks)
+	}
+	if rows := s.pickRows(t, link.ID); len(rows) != 0 {
+		t.Fatalf("pick rows after switch to full = %v, want none", rows)
+	}
+}
+
+// A full link carrying leftover pick rows (written directly, as a
+// legacy curated save could leave behind) must still clear them on
+// a full-to-full update: the skip keys on the payload scope and the
+// stored count, never on the stored link's scope.
+func TestUpdateFullWithLegacyPicksStillClearsThem(t *testing.T) {
+	rec := &queryRecorder{}
+	s := newLinkSetupWithRecorder(t, rec)
+	products := s.products(t, 2)
+	ids := idsOf(products)
+
+	full, err := s.svc.Create(s.ctx(), s.fullInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := []models.CatalogLinkProduct{
+		{WorkspaceID: s.workspace.ID, CatalogLinkID: full.ID, ProductID: ids[0], SortOrder: 0},
+		{WorkspaceID: s.workspace.ID, CatalogLinkID: full.ID, ProductID: ids[1], SortOrder: 1},
+	}
+	if err := model.InsertMany(s.ctx(), legacy); err != nil {
+		t.Fatal(err)
+	}
+	assertIDs(t, s.picks(t, full.ID), ids)
+
+	// No-op payload (identical values): model.Update still writes
+	// expires_at/updated_at, leaving scalar + row UPDATE + DELETE
+	// (was price Exists + row UPDATE + Picks read + DELETE).
+	queries := rec.record(func() { _, err = s.svc.Update(s.ctx(), full, s.fullInput()) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countPickStatements(queries, "delete"); got < 1 {
+		t.Errorf("legacy full update: catalog_link_products DELETEs = %d, want >= 1", got)
+		logPickQueries(t, queries)
+	}
+	if got := len(queries); got != 3 {
+		t.Errorf("legacy full update: total statements = %d, want 3", got)
+		logPickQueries(t, queries)
+	}
+	if got := countPicksReads(queries); got != 0 {
+		t.Errorf("legacy full update: Picks reads = %d, want 0", got)
+		logPickQueries(t, queries)
+	}
+	if picks := s.picks(t, full.ID); len(picks) != 0 {
+		t.Fatalf("picks after legacy full update = %v, want none", picks)
+	}
+	if rows := s.pickRows(t, full.ID); len(rows) != 0 {
+		t.Fatalf("pick rows after legacy full update = %v, want none", rows)
+	}
+}
+
 func TestUpdateAndRevokeRejectForeignWorkspaceLink(t *testing.T) {
 	s := newLinkSetup(t)
 	foreign := s.client.Create(factories.Workspace)
@@ -283,7 +650,7 @@ func TestUpdateAndRevokeRejectForeignWorkspaceLink(t *testing.T) {
 	if _, err := s.svc.Update(s.ctx(), link, s.fullInput()); !errors.Is(err, sharelinks.ErrLinkNotFound) {
 		t.Fatalf("Update err = %v, want ErrLinkNotFound", err)
 	}
-	if err := s.svc.Revoke(s.ctx(), link); !errors.Is(err, sharelinks.ErrLinkNotFound) {
+	if err := s.svc.Revoke(s.ctx(), s.member, link.ID); !errors.Is(err, sharelinks.ErrLinkNotFound) {
 		t.Fatalf("Revoke err = %v, want ErrLinkNotFound", err)
 	}
 	stored, err := model.Find[models.CatalogLink](s.ctx(), link.ID)
@@ -440,7 +807,7 @@ func TestRevokeSoftRevokesAndUpdateReactivates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.svc.Revoke(s.ctx(), link); err != nil {
+	if err := s.svc.Revoke(s.ctx(), s.member, link.ID); err != nil {
 		t.Fatal(err)
 	}
 	stored, err := model.Find[models.CatalogLink](s.ctx(), link.ID)
@@ -464,6 +831,52 @@ func TestRevokeSoftRevokesAndUpdateReactivates(t *testing.T) {
 	}
 	if _, ok, err := sharelinks.ResolveAvailable(s.ctx(), link.Token); err != nil || !ok {
 		t.Fatalf("reactivated resolve = ok %v, err %v, want available", ok, err)
+	}
+}
+
+func TestRevokeScopesToOwningMember(t *testing.T) {
+	s := newLinkSetup(t)
+	otherRep := s.client.Create(factories.WorkspaceMember.Recycle(s.workspace))
+	admin := s.client.Create(factories.WorkspaceMember.Recycle(s.workspace).State(factories.Admin))
+	link, err := s.svc.Create(s.ctx(), s.fullInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Another rep gets ErrLinkNotFound and the link stays active.
+	if err := s.svc.Revoke(s.ctx(), otherRep, link.ID); !errors.Is(err, sharelinks.ErrLinkNotFound) {
+		t.Fatalf("other rep revoke err = %v, want ErrLinkNotFound", err)
+	}
+	stored, err := model.Find[models.CatalogLink](s.ctx(), link.ID)
+	if err != nil || !stored.Active {
+		t.Fatalf("stored = %+v, err %v, want untouched and active", stored, err)
+	}
+
+	// The owner revokes; a second revoke of the already-revoked link
+	// still succeeds (the single UPDATE matches the row again).
+	if err := s.svc.Revoke(s.ctx(), s.member, link.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.svc.Revoke(s.ctx(), s.member, link.ID); err != nil {
+		t.Fatalf("second revoke err = %v, want nil (already revoked)", err)
+	}
+
+	// An admin may revoke any link in the workspace.
+	second, err := s.svc.Create(s.ctx(), s.fullInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.svc.Revoke(s.ctx(), admin, second.ID); err != nil {
+		t.Fatal(err)
+	}
+	stored, err = model.Find[models.CatalogLink](s.ctx(), second.ID)
+	if err != nil || stored.Active {
+		t.Fatalf("admin-revoked = %+v, err %v, want inactive", stored, err)
+	}
+
+	// A missing ID is the same ErrLinkNotFound, never a silent success.
+	if err := s.svc.Revoke(s.ctx(), s.member, 999_999); !errors.Is(err, sharelinks.ErrLinkNotFound) {
+		t.Fatalf("missing revoke err = %v, want ErrLinkNotFound", err)
 	}
 }
 
@@ -671,6 +1084,47 @@ func TestEnsureDefaultCreatesOnce(t *testing.T) {
 	}
 }
 
+// The SQL expiry filter must match AvailableAt exactly: strictly after
+// now counts, expiring now (or earlier) does not.
+func TestEnsureDefaultExpiryBoundary(t *testing.T) {
+	s := newLinkSetup(t)
+	past, err := s.svc.Create(s.ctx(), s.fullInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := model.Update(s.ctx(), &past, db.Values{"expires_at": time.Now().Add(-time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	boundary, err := s.svc.Create(s.ctx(), s.fullInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := model.Update(s.ctx(), &boundary, db.Values{"expires_at": time.Now().Truncate(time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+	future, err := s.svc.Create(s.ctx(), s.fullInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := model.Update(s.ctx(), &future, db.Values{"expires_at": time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.svc.EnsureDefault(s.ctx(), s.member.ID, s.list.ID)
+	if err != nil || got.ID != future.ID {
+		t.Fatalf("EnsureDefault = %+v, err %v, want the future-expiry link %d", got, err, future.ID)
+	}
+
+	// With no available link left, EnsureDefault creates a fresh one.
+	if err := model.Update(s.ctx(), &future, db.Values{"expires_at": time.Now().Add(-time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	created, err := s.svc.EnsureDefault(s.ctx(), s.member.ID, s.list.ID)
+	if err != nil || created.ID == future.ID || created.Title != "Catálogo general" {
+		t.Fatalf("EnsureDefault after all expired = %+v, err %v, want a new general link", created, err)
+	}
+}
+
 func TestEditingKeepsPicksHiddenSince(t *testing.T) {
 	s := newLinkSetup(t)
 	products := s.products(t, 7)
@@ -717,6 +1171,68 @@ func TestEditingKeepsPicksHiddenSince(t *testing.T) {
 	in.ProductIDs = ids[:5]
 	if _, err := s.svc.Update(s.ctx(), link, in); !errors.Is(err, sharelinks.ErrPicksUnavailable) {
 		t.Fatalf("picking it again while hidden: err = %v, want ErrPicksUnavailable", err)
+	}
+}
+
+// TestLinkValidationPrecedence pins the decode order both read shapes
+// share: price list, then expiry, then the pick rules.
+func TestLinkValidationPrecedence(t *testing.T) {
+	s := newLinkSetup(t)
+	products := s.products(t, 6)
+	ids := idsOf(products)
+	foreignProduct := s.client.Create(factories.Product)
+	foreignList := s.client.Create(factories.PriceList)
+	past := time.Now().Add(-time.Hour).Format(time.RFC3339)
+
+	cases := []struct {
+		name   string
+		mutate func(in *sharelinks.Input)
+		want   error
+	}{
+		{"foreign list beats bad expiry (scalar path)", func(in *sharelinks.Input) {
+			in.PriceListID = foreignList.ID
+			in.ExpiresAt = &past
+		}, sharelinks.ErrPriceListNotFound},
+		{"bad expiry beats unavailable pick (scalar path)", func(in *sharelinks.Input) {
+			in.ProductIDs = append(append([]int64{}, ids[:4]...), foreignProduct.ID)
+			in.ExpiresAt = &past
+		}, sharelinks.ErrInvalidExpiry},
+		{"bad expiry beats out of range (sequential path)", func(in *sharelinks.Input) {
+			in.ProductIDs = ids[:4]
+			in.ExpiresAt = &past
+		}, sharelinks.ErrInvalidExpiry},
+		{"foreign list beats out of range (sequential path)", func(in *sharelinks.Input) {
+			in.PriceListID = foreignList.ID
+			in.ProductIDs = ids[:4]
+		}, sharelinks.ErrPriceListNotFound},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := s.curatedInput(ids[:5])
+			tc.mutate(&in)
+			if _, err := s.svc.Create(s.ctx(), in); !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestFullLinkNeverBindsProductIDs pins that a full-scope payload's
+// ProductIDs are ignored before SQL: 40k IDs would exceed SQLite's
+// variable limit if bound, and the stored link picks nothing.
+func TestFullLinkNeverBindsProductIDs(t *testing.T) {
+	s := newLinkSetup(t)
+	in := s.fullInput()
+	in.ProductIDs = make([]int64, 40_000)
+	for i := range in.ProductIDs {
+		in.ProductIDs[i] = int64(i + 1)
+	}
+	link, err := s.svc.Create(s.ctx(), in)
+	if err != nil {
+		t.Fatalf("full link with 40k ProductIDs err = %v, want nil", err)
+	}
+	if picks := s.picks(t, link.ID); len(picks) != 0 {
+		t.Fatalf("picks = %v, want none for a full link", picks)
 	}
 }
 

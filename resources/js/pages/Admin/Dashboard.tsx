@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Info } from 'lucide-react';
+import { ArrowDown, ArrowUp, Info } from '../../components/icons';
 import { useId, useState, type PointerEvent, type ReactNode } from 'react';
 import { usePage } from '@inertiajs/react';
 import { AdminShell, type Shared, type Workspace } from '../../components/Admin';

@@ -2,13 +2,17 @@ package imaging
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"image"
 	"image/color"
-	stdraw "image/draw"
 	"testing"
-
-	xdraw "golang.org/x/image/draw"
 )
+
+func pixelHash(img *image.RGBA) string {
+	sum := sha256.Sum256(img.Pix)
+	return hex.EncodeToString(sum[:])
+}
 
 func solidImage(w, h int, c color.RGBA) *image.RGBA {
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
@@ -98,20 +102,20 @@ func patternedRGBA(w, h int) *image.RGBA {
 	return img
 }
 
-func TestScaleRGBAMatchesLibrary(t *testing.T) {
+func TestScaleRGBAMatchesFrozenPixels(t *testing.T) {
 	cases := []struct {
 		name     string
 		kernel   scaleKernel
-		library  xdraw.Scaler
 		sw, sh   int
 		dw, dh   int
 		subimage bool
+		wantHash string
 	}{
-		{"catmullRom down", catmullRomKernel, xdraw.CatmullRom, 37, 23, 11, 7, false},
-		{"catmullRom exact quarters", catmullRomKernel, xdraw.CatmullRom, 64, 48, 16, 12, false},
-		{"catmullRom subimage src", catmullRomKernel, xdraw.CatmullRom, 37, 23, 13, 9, true},
-		{"bilinear down", biLinearKernel, xdraw.BiLinear, 101, 67, 33, 22, false},
-		{"bilinear mild down", biLinearKernel, xdraw.BiLinear, 40, 30, 32, 24, false},
+		{"catmullRom down", catmullRomKernel, 37, 23, 11, 7, false, "75ba360adf6647feb5ce4ebb98d14d11212e5fb14794ee1cd10c5e927799fd45"},
+		{"catmullRom exact quarters", catmullRomKernel, 64, 48, 16, 12, false, "004168fe917947917da548a78f30fa3770347091b94896610474a087e4a74067"},
+		{"catmullRom subimage src", catmullRomKernel, 37, 23, 13, 9, true, "43d7f97b77eba3d42d4f7f0ab733773fe5be1bc845ed720fe40e287d7ed46536"},
+		{"bilinear down", biLinearKernel, 101, 67, 33, 22, false, "6632b09507bc78fb3ac271235ecf58f5c95586476b3054eeff69e0169d558d12"},
+		{"bilinear mild down", biLinearKernel, 40, 30, 32, 24, false, "1ea14cfe1d31b45105e346ee2507d5f6245594d09dc49741711186a83ae15a2e"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -124,10 +128,8 @@ func TestScaleRGBAMatchesLibrary(t *testing.T) {
 			}
 			got := image.NewRGBA(image.Rect(0, 0, tc.dw, tc.dh))
 			scaleRGBA(got, src, tc.kernel)
-			want := image.NewRGBA(image.Rect(0, 0, tc.dw, tc.dh))
-			tc.library.Scale(want, want.Bounds(), src, src.Bounds(), xdraw.Src, nil)
-			if !bytes.Equal(got.Pix, want.Pix) {
-				t.Fatalf("scaleRGBA pixels differ from x/image/draw library output")
+			if hash := pixelHash(got); hash != tc.wantHash {
+				t.Fatalf("scaleRGBA hash = %s, want %s", hash, tc.wantHash)
 			}
 		})
 	}
@@ -150,12 +152,9 @@ func TestResizeToWidthLargeYCbCrMatchesSequential(t *testing.T) {
 	}
 	got := resizeToWidth(src, 800).(*image.RGBA)
 
-	ref := image.NewRGBA(image.Rect(0, 0, w, h))
-	stdraw.Draw(ref, ref.Bounds(), src, src.Bounds().Min, stdraw.Src)
-	want := image.NewRGBA(image.Rect(0, 0, 800, 600))
-	xdraw.BiLinear.Scale(want, want.Bounds(), ref, ref.Bounds(), xdraw.Src, nil)
-	if !bytes.Equal(got.Pix, want.Pix) {
-		t.Fatalf("resizeToWidth large YCbCr pixels differ from sequential reference")
+	wantHash := "486ae76a54e2edf30bea3c96150ef96db92fddd9e7bce9049288b0cea2ea7d25"
+	if hash := pixelHash(got); hash != wantHash {
+		t.Fatalf("resizeToWidth large YCbCr hash = %s, want %s", hash, wantHash)
 	}
 }
 
@@ -305,18 +304,18 @@ func TestResizeToWidth420HalvingMatchesReference(t *testing.T) {
 	}
 }
 
-// Opaque sources (the photo case) must scale exactly like the library.
-func TestScaleRGBAOpaqueMatchesLibrary(t *testing.T) {
+// Opaque sources (the photo case) must scale exactly like the frozen output.
+func TestScaleRGBAOpaqueMatchesFrozenPixels(t *testing.T) {
 	cases := []struct {
-		name    string
-		kernel  scaleKernel
-		library xdraw.Scaler
-		sw, sh  int
-		dw, dh  int
+		name     string
+		kernel   scaleKernel
+		sw, sh   int
+		dw, dh   int
+		wantHash string
 	}{
-		{"catmullRom opaque", catmullRomKernel, xdraw.CatmullRom, 257, 193, 128, 96},
-		{"bilinear opaque", biLinearKernel, xdraw.BiLinear, 301, 201, 200, 134},
-		{"bilinear opaque mild", biLinearKernel, xdraw.BiLinear, 40, 30, 32, 24},
+		{"catmullRom opaque", catmullRomKernel, 257, 193, 128, 96, "44f3fc7350a27dd07cd02cd43c4c5942fc116942cb92f954385d7f7f20289cb3"},
+		{"bilinear opaque", biLinearKernel, 301, 201, 200, 134, "bcc9da7e9f788cc680cb8ac4d81d4f9f613f20898aa6b28aad32a7906e3b7ca8"},
+		{"bilinear opaque mild", biLinearKernel, 40, 30, 32, 24, "e14b8091db9129e2c813854a626a20b1cb678395b7a461cedf71b4743b54bf16"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -326,10 +325,8 @@ func TestScaleRGBAOpaqueMatchesLibrary(t *testing.T) {
 			}
 			got := image.NewRGBA(image.Rect(0, 0, tc.dw, tc.dh))
 			scaleRGBA(got, src, tc.kernel)
-			want := image.NewRGBA(image.Rect(0, 0, tc.dw, tc.dh))
-			tc.library.Scale(want, want.Bounds(), src, src.Bounds(), xdraw.Src, nil)
-			if !bytes.Equal(got.Pix, want.Pix) {
-				t.Fatalf("opaque scaleRGBA pixels differ from x/image/draw library output")
+			if hash := pixelHash(got); hash != tc.wantHash {
+				t.Fatalf("opaque scaleRGBA hash = %s, want %s", hash, tc.wantHash)
 			}
 		})
 	}

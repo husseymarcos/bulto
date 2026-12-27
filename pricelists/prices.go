@@ -183,6 +183,99 @@ func (s Service) ProductPrices(ctx context.Context, listID int64, productIDs []i
 	return out, nil
 }
 
+// listTierPriceRow is one folded row of ListAndProductPrices: every
+// price_lists column (l_) plus the tier (t_) and item (i_) columns of
+// one of the page's tiers, null when no tier of the page matches.
+type listTierPriceRow struct {
+	LID          int64           `db:"l_id"`
+	LWorkspaceID int64           `db:"l_workspace_id"`
+	LName        string          `db:"l_name"`
+	LCurrency    models.Currency `db:"l_currency"`
+	LShowPrices  bool            `db:"l_show_prices"`
+	LIsDefault   bool            `db:"l_is_default"`
+	LCreatedAt   time.Time       `db:"l_created_at"`
+	LUpdatedAt   time.Time       `db:"l_updated_at"`
+
+	TID           *int64  `db:"t_id"`
+	TProductID    *int64  `db:"t_product_id"`
+	TLabel        *string `db:"t_label"`
+	TUnitsPerPack *int64  `db:"t_units_per_pack"`
+
+	IUnitPriceCents *int64 `db:"i_unit_price_cents"`
+	IPackPriceCents *int64 `db:"i_pack_price_cents"`
+}
+
+// ListAndProductPrices is ProductPrices plus the list itself, in one
+// trip: the page's tiers and their prices ride the price_lists row
+// instead of following it. The tier and item conditions sit in the
+// JOINs' ON clauses, never in WHERE, so a page whose products have
+// no tiers still returns the list row (and no prices) instead of
+// looking like a missing list; zero rows means no such list in this
+// workspace. An empty page loads the list alone, with no IN ()
+// query. Items are unique per list and tier, so the joins cannot
+// multiply rows.
+func (s Service) ListAndProductPrices(ctx context.Context, listID int64, productIDs []int64) (models.PriceList, map[int64][]TierPrice, error) {
+	out := make(map[int64][]TierPrice, len(productIDs))
+	if len(productIDs) == 0 {
+		list, err := s.scoped().WhereEq("id", listID).First(ctx)
+		if err != nil {
+			return models.PriceList{}, nil, err
+		}
+		return list, out, nil
+	}
+	rows, err := db.Table("price_lists").
+		LeftJoinOn("packaging_tiers", func(q *db.Query) *db.Query {
+			return q.WhereEq("packaging_tiers.workspace_id", s.workspaceID).
+				WhereIn("packaging_tiers.product_id", productIDs)
+		}).
+		LeftJoinOn("price_list_items", func(q *db.Query) *db.Query {
+			return q.WhereColumn("price_list_items.packaging_tier_id", "=", "packaging_tiers.id").
+				WhereEq("price_list_items.workspace_id", s.workspaceID).
+				WhereEq("price_list_items.price_list_id", listID)
+		}).
+		WhereEq("price_lists.id", listID).
+		WhereEq("price_lists.workspace_id", s.workspaceID).
+		Select("price_lists.id as l_id", "price_lists.workspace_id as l_workspace_id", "price_lists.name as l_name",
+			"price_lists.currency as l_currency", "price_lists.show_prices as l_show_prices",
+			"price_lists.is_default as l_is_default", "price_lists.created_at as l_created_at",
+			"price_lists.updated_at as l_updated_at",
+			"packaging_tiers.id as t_id", "packaging_tiers.product_id as t_product_id",
+			"packaging_tiers.label as t_label", "packaging_tiers.units_per_pack as t_units_per_pack",
+			"price_list_items.unit_price_cents as i_unit_price_cents",
+			"price_list_items.pack_price_cents as i_pack_price_cents").
+		OrderBy("packaging_tiers.sort_order").
+		OrderBy("packaging_tiers.id").
+		Get[listTierPriceRow](ctx)
+	if err != nil {
+		return models.PriceList{}, nil, err
+	}
+	if len(rows) == 0 {
+		return models.PriceList{}, nil, &db.NotFoundError{Table: "price_lists"}
+	}
+	first := rows[0]
+	list := models.PriceList{
+		ID: first.LID, WorkspaceID: first.LWorkspaceID, Name: first.LName, Currency: first.LCurrency,
+		ShowPrices: first.LShowPrices, IsDefault: first.LIsDefault,
+		CreatedAt: first.LCreatedAt, UpdatedAt: first.LUpdatedAt,
+	}
+	for _, tier := range rows {
+		if tier.TID == nil {
+			continue
+		}
+		row := TierPrice{ID: *tier.TID, Label: *tier.TLabel, UnitsPerPack: *tier.TUnitsPerPack}
+		if tier.IUnitPriceCents != nil {
+			unit := strconv.FormatInt(*tier.IUnitPriceCents, 10)
+			row.UnitPriceCents = &unit
+			if tier.IPackPriceCents != nil {
+				pack := strconv.FormatInt(*tier.IPackPriceCents, 10)
+				row.PackPriceCents = &pack
+			}
+		}
+		out[*tier.TProductID] = append(out[*tier.TProductID], row)
+	}
+	return list, out, nil
+}
+
 // SetPrice stores one tier's price in one list, in minor units per unit. A nil
 // price clears the tier's price in the list (deleting its item, or doing
 // nothing when there is none). Amounts must pass ValidateCents; the list and

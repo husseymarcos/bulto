@@ -1,5 +1,5 @@
 import { Link } from '@inertiajs/react';
-import { ArrowRight, Check, Copy, MessageCircle } from 'lucide-react';
+import { ArrowRight, Check, Copy, MessageCircle } from '../../components/icons';
 import { useEffect, useState } from 'react';
 import { OnboardingActions, OnboardingLayout } from '../../components/OnboardingLayout';
 import { Button, buttonClass } from '../../components/ui';

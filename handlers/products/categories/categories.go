@@ -5,6 +5,7 @@ import (
 
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
+	"go.laravel.com/storage"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -13,7 +14,6 @@ import (
 	"app/handlers/admin"
 	"app/httperr"
 	"app/models"
-	"app/productimages"
 )
 
 type categoryForm struct {
@@ -39,18 +39,15 @@ type categoryRow struct {
 	CoverURL *string `json:"cover_url"`
 }
 
-type categorySummary struct {
-	CategoryID     int64  `db:"category_id"`
-	Total          int    `db:"total"`
-	CoverProductID *int64 `db:"cover_product_id"`
+// categoryScan is one index row straight from the database: the category
+// plus its product count and its cover photo's path.
+type categoryScan struct {
+	ID       int64
+	Name     string
+	Slug     string
+	Products int     `db:"products_count"`
+	Thumb    *string `db:"thumb_path"`
 }
-
-// The cover comes from the oldest product that has a photo, so it stays put
-// as the catalog grows.
-const coverProduct = `min(case when exists (
-	select 1 from product_images
-	where product_images.workspace_id = products.workspace_id and product_images.product_id = products.id
-) then products.id end) as cover_product_id`
 
 func Index(r *web.Request) *web.Response {
 	access, err := admin.ResolveAdmin(r)
@@ -58,51 +55,42 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	workspace := access.Workspace
-	categories, err := admin.Scoped[models.Category](access).OrderBy("name").OrderBy("id").Get(r)
+	// One query for every card: the count and the cover photo ride along as
+	// correlated subqueries. The cover is the first photo of the oldest
+	// product that has one, so it stays put as the catalog grows; a thumb
+	// path falls back to the storage path exactly as FirstThumbs did.
+	rows, err := db.Table("categories").
+		Select("categories.id", "categories.name", "categories.slug").
+		SelectRaw("(select count(*) from products"+
+			" where products.workspace_id = categories.workspace_id"+
+			" and products.category_id = categories.id) as products_count").
+		SelectRaw(`(select coalesce(nullif(product_images.thumb_path, ''), product_images.storage_path)
+			from product_images
+			join products on products.id = product_images.product_id
+				and products.workspace_id = product_images.workspace_id
+			where product_images.workspace_id = categories.workspace_id
+			  and products.category_id = categories.id
+			order by products.id, product_images.sort_order, product_images.id
+			limit 1) as thumb_path`).
+		WhereEq("categories.workspace_id", workspace.ID).
+		OrderBy("categories.name").OrderBy("categories.id").
+		Get[categoryScan](r)
 	if err != nil {
 		return web.Fail(err)
 	}
-	rows := make([]categoryRow, len(categories))
-	index := make(map[int64]int, len(categories))
-	for i, category := range categories {
-		rows[i] = categoryRow{ID: category.ID, Name: category.Name, Slug: category.Slug}
-		index[category.ID] = i
-	}
-	if len(categories) == 0 {
-		return inertia.Render("Admin/Categories", inertia.Props{"workspace": workspace, "categories": rows})
-	}
-	summaries, err := db.Table("products").
-		Select("category_id").
-		SelectRaw("count(*) as total").
-		SelectRaw(coverProduct).
-		WhereEq("workspace_id", workspace.ID).
-		WhereNotNull("category_id").
-		GroupBy("category_id").
-		Get[categorySummary](r)
-	if err != nil {
-		return web.Fail(err)
-	}
-	covers := make([]int64, 0, len(summaries))
-	for _, summary := range summaries {
-		if summary.CoverProductID != nil {
-			covers = append(covers, *summary.CoverProductID)
+	disk := storage.Use("public")
+	cards := make([]categoryRow, len(rows))
+	for i, row := range rows {
+		cards[i] = categoryRow{ID: row.ID, Name: row.Name, Slug: row.Slug, Products: row.Products}
+		if row.Thumb != nil {
+			url, err := disk.URL(r, *row.Thumb)
+			if err != nil {
+				return web.Fail(err)
+			}
+			cards[i].CoverURL = &url
 		}
 	}
-	thumbs, err := productimages.New(workspace.ID).FirstThumbs(r, covers)
-	if err != nil {
-		return web.Fail(err)
-	}
-	for _, summary := range summaries {
-		i, ok := index[summary.CategoryID]
-		if !ok {
-			continue
-		}
-		rows[i].Products = summary.Total
-		if summary.CoverProductID != nil {
-			rows[i].CoverURL = thumbs[*summary.CoverProductID]
-		}
-	}
-	return inertia.Render("Admin/Categories", inertia.Props{"workspace": workspace, "categories": rows})
+	return inertia.Render("Admin/Categories", inertia.Props{"workspace": workspace, "categories": cards})
 }
 
 func Edit(r *web.Request) *web.Response {

@@ -117,8 +117,10 @@ func TestInlinePriceEditAvoidsDuplicateLookups(t *testing.T) {
 	if got := countTableSelects(insertQueries, "price_lists"); got != 1 {
 		t.Errorf("unit_price insert queried price_lists %d times, want 1\nqueries:\n%s", got, strings.Join(insertQueries, "\n"))
 	}
-	if got := countTableSelects(insertQueries, "packaging_tiers"); got != 1 {
-		t.Errorf("unit_price insert queried packaging_tiers %d times, want 1\nqueries:\n%s", got, strings.Join(insertQueries, "\n"))
+	// The tier rides the single price_lists JOIN statement now, so the
+	// substring counter sees it under price_lists, not packaging_tiers.
+	if got := countTableSelects(insertQueries, "packaging_tiers"); got != 0 {
+		t.Errorf("unit_price insert queried packaging_tiers %d times, want 0 (tier folded into the price_lists join)\nqueries:\n%s", got, strings.Join(insertQueries, "\n"))
 	}
 
 	// 2. Update with pack_price.
@@ -130,8 +132,8 @@ func TestInlinePriceEditAvoidsDuplicateLookups(t *testing.T) {
 	if got := countTableSelects(packQueries, "price_lists"); got != 1 {
 		t.Errorf("pack_price update queried price_lists %d times, want 1\nqueries:\n%s", got, strings.Join(packQueries, "\n"))
 	}
-	if got := countTableSelects(packQueries, "packaging_tiers"); got != 1 {
-		t.Errorf("pack_price update queried packaging_tiers %d times, want 1\nqueries:\n%s", got, strings.Join(packQueries, "\n"))
+	if got := countTableSelects(packQueries, "packaging_tiers"); got != 0 {
+		t.Errorf("pack_price update queried packaging_tiers %d times, want 0 (tier folded into the price_lists join)\nqueries:\n%s", got, strings.Join(packQueries, "\n"))
 	}
 	item, err := model.Query[models.PriceListItem]().
 		WhereEq("workspace_id", workspace.ID).WhereEq("price_list_id", list.ID).WhereEq("packaging_tier_id", tier.ID).
@@ -152,8 +154,8 @@ func TestInlinePriceEditAvoidsDuplicateLookups(t *testing.T) {
 	if got := countTableSelects(clearQueries, "price_lists"); got != 1 {
 		t.Errorf("clear price queried price_lists %d times, want 1\nqueries:\n%s", got, strings.Join(clearQueries, "\n"))
 	}
-	if got := countTableSelects(clearQueries, "packaging_tiers"); got != 1 {
-		t.Errorf("clear price queried packaging_tiers %d times, want 1\nqueries:\n%s", got, strings.Join(clearQueries, "\n"))
+	if got := countTableSelects(clearQueries, "packaging_tiers"); got != 0 {
+		t.Errorf("clear price queried packaging_tiers %d times, want 0 (tier folded into the price_lists join)\nqueries:\n%s", got, strings.Join(clearQueries, "\n"))
 	}
 }
 

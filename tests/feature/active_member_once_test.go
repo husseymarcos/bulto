@@ -29,6 +29,22 @@ func countActiveMemberSelects(queries []string) int {
 	return n
 }
 
+// countJoinSelects counts JOIN selects from one table to another, quoted
+// or not: `from "workspace_members" ... inner join "workspaces"` for the
+// framework builder, bare identifiers for raw SQL.
+func countJoinSelects(queries []string, fromTable, joinTable string) int {
+	n := 0
+	for _, q := range queries {
+		lower := strings.ToLower(q)
+		if strings.HasPrefix(lower, "select ") &&
+			(strings.Contains(lower, "from "+fromTable) || strings.Contains(lower, `from "`+fromTable+`"`)) &&
+			(strings.Contains(lower, "inner join "+joinTable) || strings.Contains(lower, `inner join "`+joinTable+`"`)) {
+			n++
+		}
+	}
+	return n
+}
+
 // Rank 23: the route-workspace membership is resolved once per admin
 // request (in middleware, after the session) and shared by the handler's
 // admin.Resolve and the Inertia share props.
@@ -143,10 +159,11 @@ func TestActiveMemberStashIsPerRequest(t *testing.T) {
 	}
 }
 
-// The setup wizard has no workspace route parameter, so no stash is
-// installed and admin.For falls back to the direct query for the
-// workspace it found itself.
-func TestSetupWizardFallsBackToDirectActiveMemberQuery(t *testing.T) {
+// The setup wizard has no workspace route parameter, so middleware
+// installs no stash. Onboarding Resolve still resolves workspace and
+// membership in exactly one trip: the FirstPendingOnboarding JOIN, whose
+// membership seeds the stash admin.For reads instead of querying again.
+func TestSetupWizardResolvesOnboardingInOneJoin(t *testing.T) {
 	client, stopCapture, startCapture := newClientWithQueryLog(t)
 	workspace := client.Create(factories.Workspace.State(factories.Onboarding))
 	admin := client.Create(factories.WorkspaceMember.Recycle(workspace).State(factories.Admin))
@@ -157,8 +174,12 @@ func TestSetupWizardFallsBackToDirectActiveMemberQuery(t *testing.T) {
 		AssertInertia("Onboarding/Company").
 		AssertProp("workspace.name", workspace.Name)
 	qs := stopCapture()
-	if got := countActiveMemberSelects(qs); got != 1 {
-		t.Errorf("wizard visit ran %d ActiveMember selects, want 1 (For fallback query; no route stash)\nqueries:\n%s",
+	if got := countActiveMemberSelects(qs); got != 0 {
+		t.Errorf("wizard visit ran %d ActiveMember selects, want 0 (JOIN replaces the For fallback query)\nqueries:\n%s",
+			got, strings.Join(qs, "\n"))
+	}
+	if got := countJoinSelects(qs, "workspace_members", "workspaces"); got != 1 {
+		t.Errorf("wizard visit ran %d workspace_members-workspaces JOIN selects, want 1\nqueries:\n%s",
 			got, strings.Join(qs, "\n"))
 	}
 }

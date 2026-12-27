@@ -490,9 +490,14 @@ func TestPageSingleQuery(t *testing.T) {
 		{"rep", rep, "", 1, []int64{q5.ID, q3.ID}, true, repCounts, 1},
 		{"rep second", rep, "", 2, []int64{q1.ID}, false, repCounts, 1},
 		{"rep filtered", rep, models.QuoteNew, 1, []int64{q5.ID, q1.ID}, false, repCounts, 1},
-		// An empty page cannot match the counts pivot, so Page falls back
-		// to the standalone Counts query for that case only.
-		{"empty", emptyRep, "", 1, nil, false, quoteinbox.Counts{}, 2},
+		// Empty pages ride the pivot guard row: still one statement, with
+		// the counts it carries (zero when nothing is visible).
+		{"empty", emptyRep, "", 1, nil, false, quoteinbox.Counts{}, 1},
+		// A status the rep has none of: the page is empty but the counts
+		// are not, all from the same statement.
+		{"rep filtered empty", rep, models.QuoteClosed, 1, nil, false, repCounts, 1},
+		// A page past the end: empty page, real counts, no more pages.
+		{"admin past end", admin, "", 99, nil, false, adminCounts, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var got *pagination.SimplePaginator[quoteinbox.PageQuote]

@@ -80,6 +80,22 @@ func countPickStatements(queries []db.ExecutedQuery, verb string) int {
 	return count
 }
 
+// countPicksReads counts recorded statements shaped like Picks():
+// a catalog_link_products SELECT ordered by sort_order. The
+// validation scalars also select from catalog_link_products but
+// never order by sort_order, so they do not count here — unlike
+// countPickStatements, which matches the scalar too.
+func countPicksReads(queries []db.ExecutedQuery) int {
+	count := 0
+	for _, q := range queries {
+		sql := strings.ToLower(q.SQL)
+		if strings.Contains(sql, "catalog_link_products") && strings.Contains(sql, "sort_order") && strings.Contains(sql, "select") {
+			count++
+		}
+	}
+	return count
+}
+
 func logPickQueries(t *testing.T, queries []db.ExecutedQuery) {
 	t.Helper()
 	for i, q := range queries {
@@ -378,6 +394,12 @@ func TestCreateIssuesNoPickDelete(t *testing.T) {
 		t.Errorf("full create: catalog_link_products INSERTs = %d, want 0", got)
 		logPickQueries(t, queries)
 	}
+	// The validation scalar replaces the price-list Exists, so a
+	// full create stays at two statements: scalar + link INSERT.
+	if got := len(queries); got != 2 {
+		t.Errorf("full create: total statements = %d, want 2", got)
+		logPickQueries(t, queries)
+	}
 }
 
 func TestUpdateUnchangedPicksSkipsRewrite(t *testing.T) {
@@ -404,6 +426,16 @@ func TestUpdateUnchangedPicksSkipsRewrite(t *testing.T) {
 	}
 	if got := countPickStatements(queries, "insert"); got != 0 {
 		t.Errorf("rename-only update: catalog_link_products INSERTs = %d, want 0", got)
+		logPickQueries(t, queries)
+	}
+	// Curated path unchanged: validation scalar + row UPDATE + the
+	// Picks read the order-sensitive comparison still needs.
+	if got := len(queries); got != 3 {
+		t.Errorf("rename-only update: total statements = %d, want 3", got)
+		logPickQueries(t, queries)
+	}
+	if got := countPicksReads(queries); got != 1 {
+		t.Errorf("rename-only update: Picks reads = %d, want 1", got)
 		logPickQueries(t, queries)
 	}
 	after := s.pickRows(t, link.ID)
@@ -436,8 +468,44 @@ func TestUpdateUnchangedPicksSkipsRewrite(t *testing.T) {
 		t.Errorf("full-to-full update: catalog_link_products INSERTs = %d, want 0", got)
 		logPickQueries(t, queries)
 	}
+	// Stored picks are empty and the payload picks nothing, so the
+	// validation scalar's count replaces the Picks read: scalar +
+	// row UPDATE (was price Exists + row UPDATE + Picks read).
+	if got := len(queries); got != 2 {
+		t.Errorf("full-to-full update: total statements = %d, want 2", got)
+		logPickQueries(t, queries)
+	}
+	if got := countPicksReads(queries); got != 0 {
+		t.Errorf("full-to-full update: Picks reads = %d, want 0", got)
+		logPickQueries(t, queries)
+	}
 	if picks := s.picks(t, full.ID); len(picks) != 0 {
 		t.Fatalf("full link picks = %v, want none", picks)
+	}
+
+	// A no-op full update (fresh row, identical values) still emits
+	// model.Update's expires_at/updated_at write, so the scalar
+	// plus that UPDATE is all that remains (was price Exists + row
+	// UPDATE + Picks read).
+	fresh, err := model.Find[models.CatalogLink](s.ctx(), full.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queries = rec.record(func() { _, err = s.svc.Update(s.ctx(), fresh, fullIn) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(queries); got != 2 {
+		t.Errorf("full no-op update: total statements = %d, want 2", got)
+		logPickQueries(t, queries)
+	}
+	if got := countPicksReads(queries); got != 0 {
+		t.Errorf("full no-op update: Picks reads = %d, want 0", got)
+		logPickQueries(t, queries)
+	}
+	if got := countPickStatements(queries, "delete"); got != 0 {
+		t.Errorf("full no-op update: catalog_link_products DELETEs = %d, want 0", got)
+		logPickQueries(t, queries)
 	}
 }
 
@@ -498,11 +566,72 @@ func TestUpdateCuratedToFullStillClearsPicks(t *testing.T) {
 		t.Errorf("curated-to-full update: catalog_link_products DELETEs = %d, want >= 1", got)
 		logPickQueries(t, queries)
 	}
+	// The count is positive, so the DELETE still runs — but the
+	// Picks read is skipped: scalar + row UPDATE + DELETE (was
+	// price Exists + row UPDATE + Picks read + DELETE).
+	if got := len(queries); got != 3 {
+		t.Errorf("curated-to-full update: total statements = %d, want 3", got)
+		logPickQueries(t, queries)
+	}
+	if got := countPicksReads(queries); got != 0 {
+		t.Errorf("curated-to-full update: Picks reads = %d, want 0", got)
+		logPickQueries(t, queries)
+	}
 	if picks := s.picks(t, link.ID); len(picks) != 0 {
 		t.Fatalf("picks after switch to full = %v, want none", picks)
 	}
 	if rows := s.pickRows(t, link.ID); len(rows) != 0 {
 		t.Fatalf("pick rows after switch to full = %v, want none", rows)
+	}
+}
+
+// A full link carrying leftover pick rows (written directly, as a
+// legacy curated save could leave behind) must still clear them on
+// a full-to-full update: the skip keys on the payload scope and the
+// stored count, never on the stored link's scope.
+func TestUpdateFullWithLegacyPicksStillClearsThem(t *testing.T) {
+	rec := &queryRecorder{}
+	s := newLinkSetupWithRecorder(t, rec)
+	products := s.products(t, 2)
+	ids := idsOf(products)
+
+	full, err := s.svc.Create(s.ctx(), s.fullInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := []models.CatalogLinkProduct{
+		{WorkspaceID: s.workspace.ID, CatalogLinkID: full.ID, ProductID: ids[0], SortOrder: 0},
+		{WorkspaceID: s.workspace.ID, CatalogLinkID: full.ID, ProductID: ids[1], SortOrder: 1},
+	}
+	if err := model.InsertMany(s.ctx(), legacy); err != nil {
+		t.Fatal(err)
+	}
+	assertIDs(t, s.picks(t, full.ID), ids)
+
+	// No-op payload (identical values): model.Update still writes
+	// expires_at/updated_at, leaving scalar + row UPDATE + DELETE
+	// (was price Exists + row UPDATE + Picks read + DELETE).
+	queries := rec.record(func() { _, err = s.svc.Update(s.ctx(), full, s.fullInput()) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countPickStatements(queries, "delete"); got < 1 {
+		t.Errorf("legacy full update: catalog_link_products DELETEs = %d, want >= 1", got)
+		logPickQueries(t, queries)
+	}
+	if got := len(queries); got != 3 {
+		t.Errorf("legacy full update: total statements = %d, want 3", got)
+		logPickQueries(t, queries)
+	}
+	if got := countPicksReads(queries); got != 0 {
+		t.Errorf("legacy full update: Picks reads = %d, want 0", got)
+		logPickQueries(t, queries)
+	}
+	if picks := s.picks(t, full.ID); len(picks) != 0 {
+		t.Fatalf("picks after legacy full update = %v, want none", picks)
+	}
+	if rows := s.pickRows(t, full.ID); len(rows) != 0 {
+		t.Fatalf("pick rows after legacy full update = %v, want none", rows)
 	}
 }
 

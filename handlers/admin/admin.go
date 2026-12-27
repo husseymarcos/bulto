@@ -74,9 +74,25 @@ type Access struct {
 }
 
 // Resolve loads the route workspace and the signed-in user's active
-// membership in it. Non-members and inactive members answer 404 so tenants
-// can't probe each other's IDs.
+// membership in it, served from the middleware's one-JOIN stash when it
+// ran and falling back to the route load plus For otherwise (guest, no
+// route workspace). Non-members and inactive members answer 404 so
+// tenants can't probe each other's IDs.
 func Resolve(r *web.Request) (Access, error) {
+	if user := models.CurrentUser(r); user != nil {
+		if workspaceID, err := r.PathInt("workspace"); err == nil {
+			workspace, member, stashErr, ok := models.StashedActiveWorkspace(r, user.ID, workspaceID)
+			if ok {
+				if db.IsNotFound(stashErr) {
+					return Access{}, auth.DenyAsNotFound()
+				}
+				if stashErr != nil {
+					return Access{}, stashErr
+				}
+				return Access{Workspace: workspace, Member: member, userID: user.ID}, nil
+			}
+		}
+	}
 	workspace, err := model.FromRoute[models.Workspace](r, "workspace")
 	if err != nil {
 		return Access{}, err

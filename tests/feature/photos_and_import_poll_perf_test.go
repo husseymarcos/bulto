@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"go.laravel.com/db"
+	"go.laravel.com/webtest"
 
 	"app/database/factories"
 	"app/models"
@@ -168,6 +169,24 @@ func TestAdminImportsPartialReloadSkipsPriceLists(t *testing.T) {
 		t.Errorf("partial reload (imports,status) queried price_lists %d times, want 0\nqueries:\n%s",
 			got, strings.Join(partialQueries, "\n"))
 	}
+}
+
+// Pages ship at most 200 of an import's errors; failed_rows keeps the
+// true count.
+func TestAdminImportShipsAtMost200Errors(t *testing.T) {
+	client := tests.New(t)
+	workspace := client.Create(factories.Workspace)
+	adminMember := client.Create(factories.WorkspaceMember.Recycle(workspace).State(factories.Admin))
+	storeImportWithManyErrors(t, client, workspace, 250)
+
+	client.ActingAs(adminMember.User).
+		Get(fmt.Sprintf("/admin/%d/imports", workspace.ID)).
+		AssertInertia("Admin/Import").
+		AssertProp("imports.data.0.failed_rows", 250).
+		AssertPropMissing("imports.data.0.errors.200").
+		AssertInertiaMatches(func(props *webtest.JSON) {
+			props.Count("imports.data.0.errors", 200)
+		})
 }
 
 func TestOnboardingProductPartialReloadSkipsProductAndCurrency(t *testing.T) {

@@ -807,6 +807,68 @@ func TestEditingKeepsPicksHiddenSince(t *testing.T) {
 	}
 }
 
+// TestLinkValidationPrecedence pins the decode order both read shapes
+// share: price list, then expiry, then the pick rules.
+func TestLinkValidationPrecedence(t *testing.T) {
+	s := newLinkSetup(t)
+	products := s.products(t, 6)
+	ids := idsOf(products)
+	foreignProduct := s.client.Create(factories.Product)
+	foreignList := s.client.Create(factories.PriceList)
+	past := time.Now().Add(-time.Hour).Format(time.RFC3339)
+
+	cases := []struct {
+		name   string
+		mutate func(in *sharelinks.Input)
+		want   error
+	}{
+		{"foreign list beats bad expiry (scalar path)", func(in *sharelinks.Input) {
+			in.PriceListID = foreignList.ID
+			in.ExpiresAt = &past
+		}, sharelinks.ErrPriceListNotFound},
+		{"bad expiry beats unavailable pick (scalar path)", func(in *sharelinks.Input) {
+			in.ProductIDs = append(append([]int64{}, ids[:4]...), foreignProduct.ID)
+			in.ExpiresAt = &past
+		}, sharelinks.ErrInvalidExpiry},
+		{"bad expiry beats out of range (sequential path)", func(in *sharelinks.Input) {
+			in.ProductIDs = ids[:4]
+			in.ExpiresAt = &past
+		}, sharelinks.ErrInvalidExpiry},
+		{"foreign list beats out of range (sequential path)", func(in *sharelinks.Input) {
+			in.PriceListID = foreignList.ID
+			in.ProductIDs = ids[:4]
+		}, sharelinks.ErrPriceListNotFound},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := s.curatedInput(ids[:5])
+			tc.mutate(&in)
+			if _, err := s.svc.Create(s.ctx(), in); !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestFullLinkNeverBindsProductIDs pins that a full-scope payload's
+// ProductIDs are ignored before SQL: 40k IDs would exceed SQLite's
+// variable limit if bound, and the stored link picks nothing.
+func TestFullLinkNeverBindsProductIDs(t *testing.T) {
+	s := newLinkSetup(t)
+	in := s.fullInput()
+	in.ProductIDs = make([]int64, 40_000)
+	for i := range in.ProductIDs {
+		in.ProductIDs[i] = int64(i + 1)
+	}
+	link, err := s.svc.Create(s.ctx(), in)
+	if err != nil {
+		t.Fatalf("full link with 40k ProductIDs err = %v, want nil", err)
+	}
+	if picks := s.picks(t, link.ID); len(picks) != 0 {
+		t.Fatalf("picks = %v, want none for a full link", picks)
+	}
+}
+
 func choiceIDs(choices []sharelinks.Choice) []int64 {
 	ids := make([]int64, 0, len(choices))
 	for _, choice := range choices {

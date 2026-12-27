@@ -84,7 +84,8 @@ func countTableSelects(queries []string, table string) int {
 	needle := "from " + table
 	quoted := `from "` + table + `"`
 	for _, q := range queries {
-		lower := strings.ToLower(q)
+		// Raw SQL literals may be indented, so trim before matching.
+		lower := strings.ToLower(strings.TrimSpace(q))
 		if strings.HasPrefix(lower, "select ") && (strings.Contains(lower, needle) || strings.Contains(lower, quoted)) {
 			n++
 		}

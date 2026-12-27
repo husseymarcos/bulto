@@ -219,9 +219,12 @@ func countLinkValidationSelects(queries []string) int {
 // read counts: an in-range curated save reads its verdicts in one
 // statement where create used two reads and update three; out-of-range
 // and full-scope saves keep the single price-list read, and a full
-// link's ProductIDs are never bound. The service-level 40k-ID case
-// lives in sharelinks_test.go; over HTTP the framework's field limit
-// caps the payload first.
+// link's ProductIDs are never bound. An update additionally loads the
+// stored picks once — the order-sensitive unchanged check that lets a
+// no-op save skip the pick rewrite — so its count is 2: the validation
+// scalar plus that read. The service-level 40k-ID case lives in
+// sharelinks_test.go; over HTTP the framework's field limit caps the
+// payload first.
 func TestLinkValidationReadsAsOneScalar(t *testing.T) {
 	client, stopCapture, startCapture := newClientWithQueryLog(t)
 	workspace := client.Create(factories.Workspace)
@@ -256,8 +259,8 @@ func TestLinkValidationReadsAsOneScalar(t *testing.T) {
 	startCapture()
 	client.PutJSON(fmt.Sprintf("%s/%d", links, link.ID), form).AssertRedirect(links)
 	updateQueries := stopCapture()
-	if got := countLinkValidationSelects(updateQueries); got != 1 {
-		t.Fatalf("update validation selects = %d (%v), want 1", got, updateQueries)
+	if got := countLinkValidationSelects(updateQueries); got != 2 {
+		t.Fatalf("update validation selects = %d (%v), want 2 (one validation scalar plus one stored-picks read)", got, updateQueries)
 	}
 
 	short := map[string]any{

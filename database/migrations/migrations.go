@@ -42,4 +42,5 @@ var All = []db.Migration{
 	{Name: "2026_12_23_100000_add_pack_price_cents_to_price_list_items_table", Run: addPackPriceCentsToPriceListItemsTable},
 	{Name: "2026_12_23_100100_create_import_reviews_table", Run: createImportReviewsTable},
 	{Name: "2026_12_23_100200_add_hide_product_ids_to_catalog_imports_table", Run: addHideProductIDsToCatalogImportsTable},
+	{Name: "2026_12_25_100000_drop_redundant_left_prefix_indexes", Run: dropRedundantLeftPrefixIndexes},
 }

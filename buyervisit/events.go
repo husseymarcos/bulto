@@ -46,14 +46,21 @@ func (v Visit) RecordEvent(ctx context.Context, in EventInput) error {
 		if in.ProductID == nil || *in.ProductID < 1 {
 			return ErrMissingProduct
 		}
-		offered, err := v.Offer.Offers(ctx, *in.ProductID)
+		event.ProductID = in.ProductID
+		// One probe trip answers offered + already-recorded (the atomic
+		// insert below stays authoritative). Not-offered still precedes
+		// the session failure, as the sequential checks ordered them.
+		offered, recorded, err := intent.ProbeProductBeacon(ctx, v.Link, v.Buyer, event)
 		if err != nil {
 			return err
 		}
 		if !offered {
 			return ErrProductNotOffered
 		}
-		event.ProductID = in.ProductID
+		if recorded {
+			return nil
+		}
+		return intent.InsertBeacon(ctx, v.Link, v.Buyer, event)
 	case models.EventSearch:
 		if in.Query != nil {
 			event.Query = *in.Query

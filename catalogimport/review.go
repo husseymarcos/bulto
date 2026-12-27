@@ -115,11 +115,6 @@ func Upload(r *web.Request, member models.WorkspaceMember, priceListID int64, fi
 		_ = storage.Delete(r, storagePath)
 		return models.ImportReview{}, err
 	}
-	previous, err := model.Query[models.ImportReview]().
-		WhereEq("workspace_id", member.WorkspaceID).WhereEq("uploaded_by_member_id", member.ID).Get(r)
-	if err != nil {
-		return models.ImportReview{}, err
-	}
 	if err := model.Create(r, &review); err != nil {
 		_ = storage.Delete(r, storagePath)
 		return models.ImportReview{}, err
@@ -127,10 +122,22 @@ func Upload(r *web.Request, member models.WorkspaceMember, priceListID int64, fi
 	// Only a committed review warms the cache: a request that dies before
 	// this leaves neither a review nor a retained sheet behind.
 	cacheSheet(parsedSheet{path: storagePath, rows: rows, unread: unread})
-	for _, old := range previous {
-		if err := Discard(r, old); err != nil {
-			return models.ImportReview{}, err
-		}
+	// Superseded reviews go in one delete, scoped to this member in this
+	// workspace and excluding the review just created. Matching at delete
+	// time, not from a snapshot taken before the insert, is what keeps two
+	// concurrent uploads from both surviving: the second delete removes
+	// the first upload's review even if it landed after the first began.
+	superseded, err := db.Table("import_reviews").
+		WhereEq("workspace_id", member.WorkspaceID).
+		WhereEq("uploaded_by_member_id", member.ID).
+		WhereNe("id", review.ID).
+		DeleteReturning[[]models.ImportReview](r)
+	if err != nil {
+		return models.ImportReview{}, err
+	}
+	for _, old := range superseded {
+		evictCachedSheet(old.StoragePath)
+		_ = storage.Delete(r, old.StoragePath)
 	}
 	return review, nil
 }

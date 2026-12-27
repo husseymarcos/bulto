@@ -358,3 +358,48 @@ func TestQuoteSubmissionSucceedsWithoutAnyPriorBeacons(t *testing.T) {
 		}
 	}
 }
+
+// Locked precedes missing-product: a locked buyer's product event
+// answers 403 even when it names no product at all.
+func TestBeaconLockedBeatsMissingProduct(t *testing.T) {
+	s := newLinksSetup(t)
+	ctx := s.client.Context()
+	pinHash, err := hash.Make(ctx, "2468")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.createLink(t, func(link *models.CatalogLink) {
+		link.Token = "locked-missing-link"
+		link.PinHash = &pinHash
+	})
+
+	guest := s.client.NewBrowser()
+	guest.Get("/c/locked-missing-link").AssertOK().AssertProp("locked", true)
+	guest.PostJSON("/c/locked-missing-link/events", beacon("product_view", nil)).AssertForbidden()
+}
+
+// Not-offered precedes the session failure: a sessionless product
+// beacon for a product this link does not offer answers the
+// product_id error, not session_hash.
+func TestBeaconNotOfferedBeatsNoSession(t *testing.T) {
+	s := newLinksSetup(t)
+	s.createLink(t, func(link *models.CatalogLink) { link.Token = "full-link" })
+	foreign := s.client.Create(factories.Product)
+
+	guest := s.client.NewBrowser()
+	guest.PostJSON("/c/full-link/events", beacon("product_view", map[string]any{"product_id": foreign.ID})).
+		AssertUnprocessable().AssertInvalid("product_id")
+}
+
+// An unavailable token keeps its 404 ahead of every 422: both a rule
+// failure (unknown event_type) and a bind type failure (product_id
+// sent as a string) lose to the missing link.
+func TestBeaconBadTokenBeatsBadBody(t *testing.T) {
+	s := newLinksSetup(t)
+	s.createLink(t, func(link *models.CatalogLink) { link.Token = "events-link" })
+
+	guest := s.client.NewBrowser()
+	guest.PostJSON("/c/no-such-link/events", beacon("click", nil)).AssertNotFound()
+	guest.PostJSON("/c/no-such-link/events", beacon("product_view", map[string]any{"product_id": "abc"})).
+		AssertNotFound()
+}

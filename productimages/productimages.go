@@ -214,14 +214,23 @@ func (s Service) ReplaceCover(ctx context.Context, product models.Product, uploa
 // RemoveFrom deletes one photo of a product. A photo that is already gone
 // is fine: it names the photo so a repeated save never takes the next one.
 func (s Service) RemoveFrom(ctx context.Context, product models.Product, imageID int64) error {
-	image, err := s.scoped().WhereEq("product_id", product.ID).WhereEq("id", imageID).First(ctx)
+	// One DELETE ... RETURNING: the deleted row comes back for the
+	// after-commit file purge, and no match is the already-gone case.
+	image, err := db.Table("product_images").
+		WhereEq("workspace_id", s.workspaceID).
+		WhereEq("product_id", product.ID).
+		WhereEq("id", imageID).
+		DeleteReturning[models.ProductImage](ctx)
 	if db.IsNotFound(err) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	return s.Remove(ctx, image)
+	return db.AfterCommit(ctx, func(ctx context.Context) error {
+		s.deleteFiles(ctx, []models.ProductImage{image})
+		return nil
+	})
 }
 
 func (s Service) cover(ctx context.Context, productID int64) (models.ProductImage, error) {

@@ -159,9 +159,28 @@ type userSummary struct {
 	Name string `json:"name"`
 }
 
-// Page returns one page of quotes, newest first, with their link and rep. An
-// empty status lists them all.
-func (i Inbox) Page(ctx context.Context, status models.QuoteStatus, page pagination.Page) (*pagination.SimplePaginator[PageQuote], error) {
+// countsPivot aggregates the visible inbox into the single row Page JOINs
+// for its Counts: per-status sums plus MAX(workspace_id) as the join key
+// (the aggregate always yields one row; its key is NULL exactly when the
+// visible set is empty, so a non-empty page always matches exactly once).
+func (i Inbox) countsPivot() *db.Query {
+	query := db.Table("quote_requests").
+		SelectRaw("max(quote_requests.workspace_id) as workspace_id").
+		SelectRaw("sum(case when quote_requests.status = ? then 1 else 0 end) as cnt_new", models.QuoteNew).
+		SelectRaw("sum(case when quote_requests.status = ? then 1 else 0 end) as cnt_contacted", models.QuoteContacted).
+		SelectRaw("sum(case when quote_requests.status = ? then 1 else 0 end) as cnt_closed", models.QuoteClosed).
+		WhereEq("quote_requests.workspace_id", i.member.WorkspaceID)
+	if !i.member.IsAdmin() {
+		query = query.WhereEq("quote_requests.rep_member_id", i.member.ID)
+	}
+	return query
+}
+
+// Page returns one page of quotes, newest first, with their link and rep,
+// plus the inbox Counts (all statuses, visible scope) read from the same
+// statement's pivot join. An empty status lists them all. When the page
+// is empty the pivot cannot match, so Counts falls back to its own query.
+func (i Inbox) Page(ctx context.Context, status models.QuoteStatus, page pagination.Page) (*pagination.SimplePaginator[PageQuote], Counts, error) {
 	query := db.Table("quote_requests").WhereEq("quote_requests.workspace_id", i.member.WorkspaceID)
 	if status == "" && i.member.IsAdmin() {
 		query = query.JoinSub(i.pageKeys(page), "page_keys", "quote_requests.id", "=", "page_keys.id")
@@ -175,6 +194,7 @@ func (i Inbox) Page(ctx context.Context, status models.QuoteStatus, page paginat
 		query = query.Limit(max(page.Size, 1) + 1).Offset(page.Offset())
 	}
 	raw, err := query.
+		LeftJoinSub(i.countsPivot(), "counts", "counts.workspace_id", "=", "quote_requests.workspace_id").
 		LeftJoinOn("catalog_links", func(q *db.Query) *db.Query {
 			return q.WhereColumn("catalog_links.id", "=", "quote_requests.catalog_link_id").
 				WhereColumn("catalog_links.workspace_id", "=", "quote_requests.workspace_id")
@@ -185,25 +205,45 @@ func (i Inbox) Page(ctx context.Context, status models.QuoteStatus, page paginat
 		}).
 		LeftJoin("users", "users.id", "=", "workspace_members.user_id").
 		Select("quote_requests.*", "catalog_links.title as link_title", "catalog_links.client_label as link_client_label",
-			"workspace_members.user_id as rep_user_id", "users.name as rep_user_name").
+			"workspace_members.user_id as rep_user_id", "users.name as rep_user_name",
+			"counts.cnt_new as cnt_new", "counts.cnt_contacted as cnt_contacted", "counts.cnt_closed as cnt_closed").
 		OrderByDesc("quote_requests.created_at").OrderByDesc("quote_requests.id").
 		Get[pageRow](ctx)
 	if err != nil {
-		return nil, err
+		return nil, Counts{}, err
 	}
-	return pagination.NewSimple(raw, page).Map(func(row pageRow) PageQuote {
-		item := PageQuote{Quote: readWithLabel(row.QuoteRequest, row.LinkClientLabel)}
-		if row.LinkTitle != nil {
-			item.CatalogLink = &linkSummary{ID: row.CatalogLinkID, Title: *row.LinkTitle}
+	if len(raw) == 0 {
+		counts, err := i.Counts(ctx)
+		return pagination.NewSimple(raw, page).Map(func(row pageRow) PageQuote { return pageQuoteOf(row) }), counts, err
+	}
+	counts := Counts{
+		New:       valueOrZero(raw[0].CntNew),
+		Contacted: valueOrZero(raw[0].CntContacted),
+		Closed:    valueOrZero(raw[0].CntClosed),
+	}
+	counts.All = counts.New + counts.Contacted + counts.Closed
+	return pagination.NewSimple(raw, page).Map(pageQuoteOf), counts, nil
+}
+
+func valueOrZero(v *int) int {
+	if v == nil {
+		return 0
+	}
+	return *v
+}
+
+func pageQuoteOf(row pageRow) PageQuote {
+	item := PageQuote{Quote: readWithLabel(row.QuoteRequest, row.LinkClientLabel)}
+	if row.LinkTitle != nil {
+		item.CatalogLink = &linkSummary{ID: row.CatalogLinkID, Title: *row.LinkTitle}
+	}
+	if row.RepUserID != nil {
+		item.RepMember = &repSummary{ID: row.RepMemberID}
+		if row.RepUserName != nil {
+			item.RepMember.User = &userSummary{ID: *row.RepUserID, Name: *row.RepUserName}
 		}
-		if row.RepUserID != nil {
-			item.RepMember = &repSummary{ID: row.RepMemberID}
-			if row.RepUserName != nil {
-				item.RepMember.User = &userSummary{ID: *row.RepUserID, Name: *row.RepUserName}
-			}
-		}
-		return item
-	}), nil
+	}
+	return item
 }
 
 func (i Inbox) visible() *model.Builder[models.QuoteRequest] {
@@ -235,6 +275,9 @@ type pageRow struct {
 	LinkClientLabel *string `db:"link_client_label"`
 	RepUserID       *int64  `db:"rep_user_id"`
 	RepUserName     *string `db:"rep_user_name"`
+	CntNew          *int    `db:"cnt_new"`
+	CntContacted    *int    `db:"cnt_contacted"`
+	CntClosed       *int    `db:"cnt_closed"`
 }
 
 // pageKeys bounds the unfiltered admin page before joining the quote details.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"go.laravel.com/db"
 	"go.laravel.com/hash"
@@ -165,4 +166,64 @@ func TestCatalogDescriptionsOnEmptyCatalog(t *testing.T) {
 		t.Fatalf("empty catalog bulk = %q, want []", body)
 	}
 	guest.Get("/c/" + link.Token + "/descriptions/1").AssertNotFound()
+}
+
+// The folded statement must keep the sequential precedence: an
+// unavailable (expired) link answers 404 ahead of the lock, and a
+// locked buyer answers 403 ahead of a bad id or a not-offered product.
+func TestCatalogDescriptionsPrecedenceCombos(t *testing.T) {
+	s := newLinksSetup(t)
+	pinHash, err := hash.Make(s.client.Context(), "2468")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned := s.createLink(t, func(link *models.CatalogLink) { link.PinHash = &pinHash })
+	past := time.Now().Add(-time.Hour)
+	expired := s.createLink(t, func(link *models.CatalogLink) {
+		link.PinHash = &pinHash
+		link.ExpiresAt = &past
+	})
+
+	guest := s.client.NewBrowser().WithHeader("Accept", "application/json")
+
+	guest.Get("/c/" + pinned.Token + "/descriptions/nope").AssertForbidden()
+	guest.Get(fmt.Sprintf("/c/%s/descriptions/%d", pinned.Token, 999_999)).AssertForbidden()
+
+	guest.Get("/c/" + expired.Token + "/descriptions").AssertNotFound()
+	guest.Get(fmt.Sprintf("/c/%s/descriptions/%d", expired.Token, s.products[0].ID)).AssertNotFound()
+	guest.Get("/c/" + expired.Token + "/descriptions/nope").AssertNotFound()
+}
+
+// Each fetch resolves the link and loads descriptions in one
+// statement, where resolving and scanning used to take two trips.
+func TestCatalogDescriptionsOneStatementPerFetch(t *testing.T) {
+	client, stopCapture, startCapture := newClientWithQueryLog(t)
+	workspace := client.Create(factories.Workspace)
+	rep := client.Create(factories.WorkspaceMember.Recycle(workspace))
+	list := client.Create(factories.PriceList.Recycle(workspace))
+	product := client.Create(factories.Product.Recycle(workspace))
+	text := "Descripción contada"
+	if err := model.Update(client.Context(), &product, db.Values{"description": text}); err != nil {
+		t.Fatal(err)
+	}
+	link := models.CatalogLink{
+		WorkspaceID: workspace.ID, CreatedByMemberID: rep.ID, PriceListID: list.ID,
+		Token: "descriptions-one-statement", Title: "Catálogo", Scope: models.ScopeFull, Active: true,
+	}
+	if err := model.Create(client.Context(), &link); err != nil {
+		t.Fatal(err)
+	}
+
+	guest := client.NewBrowser().WithHeader("Accept", "application/json")
+	for _, path := range []string{
+		"/c/descriptions-one-statement/descriptions",
+		fmt.Sprintf("/c/descriptions-one-statement/descriptions/%d", product.ID),
+	} {
+		startCapture()
+		guest.Get(path).AssertOK()
+		queries := stopCapture()
+		if len(queries) != 1 {
+			t.Errorf("%s ran %d queries, want 1:\n%s", path, len(queries), strings.Join(queries, "\n"))
+		}
+	}
 }

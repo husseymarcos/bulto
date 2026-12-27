@@ -19,6 +19,15 @@ import (
 	"app/pricelists"
 )
 
+// priceProduct is the prices page's row: the page renders only id, name
+// and sku (photos ride the separate photos map), so the full Product's
+// other fields never ship.
+type priceProduct struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	SKU  string `json:"sku"`
+}
+
 // priceForm accepts one price, per unit or for the whole pack, in major units
 // as typed ("266,80"). Major
 // units are parsed to integer cents in Go; no floating-point money anywhere.
@@ -27,15 +36,18 @@ type priceForm struct {
 	PackPrice validation.Sometimes[*string] `json:"pack_price"`
 }
 
+// Index loads the page before the list because its product IDs scope
+// the folded list+prices query; a page failure therefore answers
+// before a missing list's 404.
 func Index(r *web.Request) *web.Response {
 	access, err := admin.ResolveAdmin(r)
 	if err != nil {
 		return web.Fail(err)
 	}
 	workspace := access.Workspace
-	list, err := admin.ScopedRoute[models.PriceList](access, r, "list")
+	listID, err := strconv.ParseInt(r.PathValue("list"), 10, 64)
 	if err != nil {
-		return web.Fail(err)
+		return web.Fail(&db.NotFoundError{Table: "price_lists"})
 	}
 	search, page, err := products.Page(r, access, false)
 	if err != nil {
@@ -49,11 +61,13 @@ func Index(r *web.Request) *web.Response {
 			photos[product.ID] = *product.ThumbURL
 		}
 	}
-	prices, err := pricelists.New(workspace.ID).ProductPrices(r, list.ID, productIDs)
+	list, prices, err := pricelists.New(workspace.ID).ListAndProductPrices(r, listID, productIDs)
 	if err != nil {
 		return web.Fail(err)
 	}
-	items := page.Map(func(row products.Row) models.Product { return row.Product })
+	items := page.Map(func(row products.Row) priceProduct {
+		return priceProduct{ID: row.ID, Name: row.Name, SKU: row.SKU}
+	})
 	return inertia.Render("Admin/Prices", inertia.Props{
 		"workspace": workspace, "list": list, "products": items, "prices": prices, "photos": photos, "search": search,
 	})

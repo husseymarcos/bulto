@@ -66,7 +66,15 @@ func TestAdminSearchesProductsByWords(t *testing.T) {
 				AssertProp("products.data.0.sku", want).AssertPropMissing("products.data.1")
 		}
 		client.Get(page+"?q=nada").AssertOK().AssertProp("search", "nada").AssertPropMissing("products.data.0")
-		client.Get(page).AssertProp("search", "").AssertProp("products.data.2.workspace_id", workspace.ID)
+		last := client.Get(page).AssertProp("search", "")
+		if page == base+"/products" {
+			// /products ships full rows, so it pins workspace scoping directly.
+			// The sku/search assertions above already scope both pages; the
+			// prices page ships lean {id,name,sku} rows with no workspace_id.
+			last.AssertProp("products.data.2.workspace_id", workspace.ID)
+		} else {
+			last.AssertPropMissing("products.data.2.workspace_id")
+		}
 	}
 }
 

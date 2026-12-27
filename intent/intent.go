@@ -302,6 +302,102 @@ func ProbeProductBeacon(ctx context.Context, link models.CatalogLink, buyer Buye
 	return true, recorded, nil
 }
 
+// BeaconProbe is the verdict of ProbeBeacon: the available link behind
+// a token (only the subset the beacon path reads — ID, workspace,
+// scope, PIN hash), whether it offers the event's product, whether
+// this session already recorded the signal, and the session or
+// empty-query failure beaconParts found, if any. Found is false when
+// the token names no link buyers may open right now. The caller
+// applies the precedence the sequential checks ordered — quote-submit,
+// locked, missing-product, and not-offered before SessErr, SessErr
+// before Recorded — so the bits mean nothing until those checks pass.
+// The probe is a fast path only; InsertBeacon's atomic NOT EXISTS
+// stays authoritative.
+type BeaconProbe struct {
+	Link     models.CatalogLink
+	Offered  bool
+	Recorded bool
+	SessErr  error
+	Found    bool
+}
+
+type beaconLinkRow struct {
+	LinkID          int64            `db:"link_id"`
+	LinkWorkspaceID int64            `db:"link_workspace_id"`
+	LinkScope       models.LinkScope `db:"link_scope"`
+	LinkPinHash     *string          `db:"link_pin_hash"`
+	OfferedBit      int              `db:"offered_bit"`
+	RecordedBit     int              `db:"recorded_bit"`
+}
+
+// ProbeBeacon resolves token and answers the beacon's pre-insert
+// questions — offered, already recorded — in one SELECT, folding the
+// available-link lookup into the probe. Availability runs in SQL
+// (active, and expiry null or strictly after now — AvailableAt's
+// rule), so an unknown, inactive, or expired token reports Found
+// false. The offered CASE branches on the row's scope in SQL,
+// replicating the offers.Offers Exists pair correlated to the link
+// row; the recorded CASE replicates alreadyRecorded's three shapes
+// (product, search query, null product). With no usable session the
+// recorded bit is computed against an empty hash — which matches no
+// stored event — and discarded by the caller's precedence, as
+// ProbeProductBeacon did.
+func ProbeBeacon(r *web.Request, token string, e Event) (BeaconProbe, error) {
+	buyer := Buyer{SessionHash: sessionHashFromCookie(r)}
+	sessionHash, _, query, sessErr := beaconParts(buyer, e)
+	var productID int64
+	if e.ProductID != nil {
+		productID = *e.ProductID
+	}
+	recordedCond := "ce.product_id is null"
+	recordedArgs := []any{sessionHash, string(e.Type)}
+	switch e.Type {
+	case models.EventProductView, models.EventAddToCart:
+		recordedCond = "ce.product_id = ?"
+		recordedArgs = append(recordedArgs, productID)
+	case models.EventSearch:
+		recordedCond = `ce.product_id is null and json_extract(ce.metadata_json, '$."query"') = ?`
+		recordedArgs = append(recordedArgs, query)
+	}
+	args := append([]any{productID, true, productID, true}, recordedArgs...)
+	args = append(args, token, true, time.Now())
+	row, err := db.SelectOne[beaconLinkRow](r, `
+		select l.id as link_id, l.workspace_id as link_workspace_id,
+			l.scope as link_scope, l.pin_hash as link_pin_hash,
+			(case when l.scope = 'full'
+				then (case when exists (select 1 from products p
+					where p.workspace_id = l.workspace_id and p.id = ? and p.active = ?)
+					then 1 else 0 end)
+				else (case when exists (select 1 from catalog_link_products clp
+					join products p on p.id = clp.product_id
+					where clp.workspace_id = l.workspace_id and clp.catalog_link_id = l.id
+						and clp.product_id = ? and p.workspace_id = l.workspace_id and p.active = ?)
+					then 1 else 0 end)
+			 end) as offered_bit,
+			(case when exists (select 1 from catalog_events ce
+				where ce.workspace_id = l.workspace_id and ce.catalog_link_id = l.id
+					and ce.session_hash = ? and ce.event_type = ? and `+recordedCond+`)
+				then 1 else 0 end) as recorded_bit
+		from catalog_links l
+		where l.token = ? and l.active = ? and (l.expires_at is null or l.expires_at > ?)`, args...)
+	if db.IsNotFound(err) {
+		return BeaconProbe{SessErr: sessErr}, nil
+	}
+	if err != nil {
+		return BeaconProbe{}, err
+	}
+	return BeaconProbe{
+		Link: models.CatalogLink{
+			ID: row.LinkID, WorkspaceID: row.LinkWorkspaceID,
+			Scope: row.LinkScope, PinHash: row.LinkPinHash,
+		},
+		Offered:  row.OfferedBit != 0,
+		Recorded: row.RecordedBit != 0,
+		SessErr:  sessErr,
+		Found:    true,
+	}, nil
+}
+
 // RecordQuote stores one quote_submit event per distinct quoted
 // product, in the caller's transaction, so product-level conversion
 // signals never depend on a browser beacon surviving the WhatsApp

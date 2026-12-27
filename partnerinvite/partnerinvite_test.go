@@ -103,7 +103,7 @@ func TestShowQueryCounts(t *testing.T) {
 	})
 
 	t.Run("ineligible admin without closed quote", func(t *testing.T) {
-		assertShow(t, admin, false, 2)
+		assertShow(t, admin, false, 1)
 	})
 
 	// Close the quote so the workspace becomes eligible.
@@ -123,9 +123,9 @@ func TestShowQueryCounts(t *testing.T) {
 		if !got {
 			t.Fatalf("Show() = false, want true")
 		}
-		// 1 lookup + 1 combined eligibility check + FirstOrCreate (lookup + savepoint + insert + release).
-		if len(queries) != 6 {
-			t.Errorf("Show() ran %d SQL queries, want 6: %v", len(queries), queries)
+		// 1 combined status/eligibility check + FirstOrCreate (lookup + savepoint + insert + release).
+		if len(queries) != 5 {
+			t.Errorf("Show() ran %d SQL queries, want 5: %v", len(queries), queries)
 		}
 		invite, err := model.Query[models.PartnerInvite]().WhereEq("user_id", admin.UserID).Sole(ctx)
 		if err != nil {
@@ -137,12 +137,12 @@ func TestShowQueryCounts(t *testing.T) {
 	})
 
 	t.Run("non-dismissed eligible admin", func(t *testing.T) {
-		assertShow(t, admin, true, 2)
+		assertShow(t, admin, true, 1)
 	})
 
 	t.Run("non-dismissed admin in workspace without team", func(t *testing.T) {
 		// Must not short-circuit to true just because a non-dismissed invite row exists.
-		assertShow(t, soloAdmin, false, 2)
+		assertShow(t, soloAdmin, false, 1)
 	})
 
 	t.Run("non-dismissed admin after losing a rep", func(t *testing.T) {
@@ -154,7 +154,7 @@ func TestShowQueryCounts(t *testing.T) {
 				t.Fatal(err)
 			}
 		}()
-		assertShow(t, admin, false, 2)
+		assertShow(t, admin, false, 1)
 	})
 
 	t.Run("dismissed admin", func(t *testing.T) {

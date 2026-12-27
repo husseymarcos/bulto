@@ -3,8 +3,11 @@ package prices
 import (
 	"context"
 	"errors"
+	"strconv"
+	"time"
 
 	"go.laravel.com/auth"
+	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/validation"
 	"go.laravel.com/web"
@@ -63,11 +66,7 @@ func Update(r *web.Request) *web.Response {
 	}
 	workspace := access.Workspace
 	err = access.Write(r, func(r *web.Request) error {
-		list, err := admin.ScopedRoute[models.PriceList](access, r, "list")
-		if err != nil {
-			return err
-		}
-		tier, err := admin.ScopedRoute[models.PackagingTier](access, r, "tier")
+		list, tier, err := loadListAndTier(r, access)
 		if err != nil {
 			return err
 		}
@@ -87,6 +86,84 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	return web.Back().With("status", "Precio guardado.")
+}
+
+// listTierRow is the joined list+tier scan: every column of both tables
+// under l_/t_ aliases (id, workspace_id, and timestamps collide).
+type listTierRow struct {
+	LID          int64           `db:"l_id"`
+	LWorkspaceID int64           `db:"l_workspace_id"`
+	LName        string          `db:"l_name"`
+	LCurrency    models.Currency `db:"l_currency"`
+	LShowPrices  bool            `db:"l_show_prices"`
+	LIsDefault   bool            `db:"l_is_default"`
+	LCreatedAt   time.Time       `db:"l_created_at"`
+	LUpdatedAt   time.Time       `db:"l_updated_at"`
+
+	TID           *int64     `db:"t_id"`
+	TWorkspaceID  *int64     `db:"t_workspace_id"`
+	TProductID    *int64     `db:"t_product_id"`
+	TLabel        *string    `db:"t_label"`
+	TUnitsPerPack *int64     `db:"t_units_per_pack"`
+	TMinPacks     *int64     `db:"t_min_packs"`
+	TSortOrder    *int64     `db:"t_sort_order"`
+	TCreatedAt    *time.Time `db:"t_created_at"`
+	TUpdatedAt    *time.Time `db:"t_updated_at"`
+}
+
+// loadListAndTier loads the route price list and packaging tier in one
+// trip, with today's 404s: an unparseable or missing list fails as
+// price_lists first, then an unparseable or missing tier as
+// packaging_tiers. Both loads were workspace-scoped only (tiers belong
+// to products, not lists), and the join reproduces exactly that.
+func loadListAndTier(r *web.Request, access admin.Access) (models.PriceList, models.PackagingTier, error) {
+	workspaceID := access.Workspace.ID
+	listID, err := strconv.ParseInt(r.PathValue("list"), 10, 64)
+	if err != nil {
+		return models.PriceList{}, models.PackagingTier{}, &db.NotFoundError{Table: "price_lists"}
+	}
+	tierID, err := strconv.ParseInt(r.PathValue("tier"), 10, 64)
+	if err != nil {
+		return models.PriceList{}, models.PackagingTier{}, &db.NotFoundError{Table: "packaging_tiers"}
+	}
+	rows, err := db.Table("price_lists").
+		LeftJoinOn("packaging_tiers", func(q *db.Query) *db.Query {
+			return q.WhereEq("packaging_tiers.id", tierID).
+				WhereEq("packaging_tiers.workspace_id", workspaceID)
+		}).
+		WhereEq("price_lists.id", listID).
+		WhereEq("price_lists.workspace_id", workspaceID).
+		Select("price_lists.id as l_id", "price_lists.workspace_id as l_workspace_id", "price_lists.name as l_name",
+			"price_lists.currency as l_currency", "price_lists.show_prices as l_show_prices",
+			"price_lists.is_default as l_is_default", "price_lists.created_at as l_created_at",
+			"price_lists.updated_at as l_updated_at",
+			"packaging_tiers.id as t_id", "packaging_tiers.workspace_id as t_workspace_id", "packaging_tiers.product_id as t_product_id",
+			"packaging_tiers.label as t_label", "packaging_tiers.units_per_pack as t_units_per_pack", "packaging_tiers.min_packs as t_min_packs",
+			"packaging_tiers.sort_order as t_sort_order", "packaging_tiers.created_at as t_created_at",
+			"packaging_tiers.updated_at as t_updated_at").
+		Limit(1).
+		Get[listTierRow](r)
+	if err != nil {
+		return models.PriceList{}, models.PackagingTier{}, err
+	}
+	if len(rows) == 0 {
+		return models.PriceList{}, models.PackagingTier{}, &db.NotFoundError{Table: "price_lists"}
+	}
+	row := rows[0]
+	if row.TID == nil {
+		return models.PriceList{}, models.PackagingTier{}, &db.NotFoundError{Table: "packaging_tiers"}
+	}
+	list := models.PriceList{
+		ID: row.LID, WorkspaceID: row.LWorkspaceID, Name: row.LName, Currency: row.LCurrency,
+		ShowPrices: row.LShowPrices, IsDefault: row.LIsDefault,
+		CreatedAt: row.LCreatedAt, UpdatedAt: row.LUpdatedAt,
+	}
+	tier := models.PackagingTier{
+		ID: *row.TID, WorkspaceID: *row.TWorkspaceID, ProductID: *row.TProductID,
+		Label: *row.TLabel, UnitsPerPack: *row.TUnitsPerPack, MinPacks: *row.TMinPacks,
+		SortOrder: *row.TSortOrder, CreatedAt: *row.TCreatedAt, UpdatedAt: *row.TUpdatedAt,
+	}
+	return list, tier, nil
 }
 
 // store saves whichever price was sent: per unit, or the closed one of a pack.

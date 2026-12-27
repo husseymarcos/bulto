@@ -24,7 +24,11 @@ type productDescription struct {
 // Show answers one offered product's description, or 404 when this
 // link does not offer the product.
 func Show(r *web.Request) *web.Response {
-	visit, err := buyervisit.Resolve(r, r.PathValue("token"))
+	// Link-only resolve: RequireUnlocked + Offer.Description need only
+	// link Scope/ID/WorkspaceID. Composite FKs (foreign_keys on) guarantee
+	// workspace/price-list rows exist; member absence never 404s. Offer
+	// ignores priceList here but reads it elsewhere — revisit if needed.
+	visit, err := buyervisit.ResolveLink(r, r.PathValue("token"))
 	if err != nil {
 		return buyervisit.Fail(err)
 	}
@@ -51,7 +55,11 @@ func Show(r *web.Request) *web.Response {
 // Pairs keep each description attached to its product even if the
 // catalog changed since the buyer page loaded.
 func Index(r *web.Request) *web.Response {
-	visit, err := buyervisit.Resolve(r, r.PathValue("token"))
+	// Link-only resolve: RequireUnlocked + Offer.Descriptions need only
+	// link Scope/ID/WorkspaceID. Composite FKs (foreign_keys on) guarantee
+	// workspace/price-list rows exist; member absence never 404s. Offer
+	// ignores priceList here but reads it elsewhere — revisit if needed.
+	visit, err := buyervisit.ResolveLink(r, r.PathValue("token"))
 	if err != nil {
 		return buyervisit.Fail(err)
 	}

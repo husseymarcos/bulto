@@ -148,54 +148,71 @@ func Record(ctx context.Context, link models.CatalogLink, buyer Buyer, e Event) 
 	if e.Type == models.EventQuoteSubmit {
 		return recordQuote(ctx, link, buyer, e)
 	}
-	sessionHash := buyer.SessionHash
-	if sessionHash == "" {
-		if e.SessionToken == nil || !validSuppliedSession(*e.SessionToken) {
-			return ErrNoSession
-		}
-		sessionHash = hashSession(*e.SessionToken)
-	}
-	var productID *int64
-	metadata := map[string]string{}
-	switch e.Type {
-	case models.EventProductView, models.EventAddToCart:
-		productID = e.ProductID
-	case models.EventSearch:
-		query := normalizeQuery(e.Query)
-		if query == "" {
-			return ErrEmptyQuery
-		}
-		metadata["query"] = query
+	sessionHash, productID, query, err := beaconParts(buyer, e)
+	if err != nil {
+		return err
 	}
 	// Most beacons are duplicates, and a duplicate costs one read: if
 	// this session already recorded the same signal, succeed without
 	// touching the writer. The check is only a fast path, never the
 	// authority — it can miss a racing tab or read a stale replica —
 	// so the insert below re-decides atomically.
-	if recorded, err := alreadyRecorded(ctx, link, sessionHash, e.Type, productID, metadata["query"]); err != nil || recorded {
+	if recorded, err := alreadyRecorded(ctx, link, sessionHash, e.Type, productID, query); err != nil || recorded {
 		return err
 	}
-	// One atomic statement inserts the event only when this session has
-	// not recorded the same signal yet: same link and workspace, same
-	// type, same product (or none), and for searches the same normalized
-	// query. It runs on the writer outside any transaction, and SQLite
-	// serializes writers, so concurrent tabs cannot both pass the
-	// NOT EXISTS; the row lands together with its rollup triggers or
-	// not at all. A racing duplicate inserts nothing and succeeds.
+	return insertBeacon(ctx, link, sessionHash, e.Type, productID, query)
+}
+
+// beaconParts resolves everything about a beacon event that needs no
+// database trip: the session hash (buyer cookie, or the validated
+// fallback token), the dedup product, and the normalized search query.
+func beaconParts(buyer Buyer, e Event) (sessionHash string, productID *int64, query string, err error) {
+	sessionHash = buyer.SessionHash
+	if sessionHash == "" {
+		if e.SessionToken == nil || !validSuppliedSession(*e.SessionToken) {
+			return "", nil, "", ErrNoSession
+		}
+		sessionHash = hashSession(*e.SessionToken)
+	}
+	switch e.Type {
+	case models.EventProductView, models.EventAddToCart:
+		productID = e.ProductID
+	case models.EventSearch:
+		query = normalizeQuery(e.Query)
+		if query == "" {
+			return "", nil, "", ErrEmptyQuery
+		}
+	}
+	return sessionHash, productID, query, nil
+}
+
+// insertBeacon is the authoritative half of dedup: one atomic statement
+// inserts the event only when this session has not recorded the same
+// signal yet — same link and workspace, same type, same product (or
+// none), and for searches the same normalized query. It runs on the
+// writer outside any transaction, and SQLite serializes writers, so
+// concurrent tabs cannot both pass the NOT EXISTS; the row lands
+// together with its rollup triggers or not at all. A racing duplicate
+// inserts nothing and succeeds.
+func insertBeacon(ctx context.Context, link models.CatalogLink, sessionHash string, eventType models.EventType, productID *int64, query string) error {
+	metadata := map[string]string{}
+	if eventType == models.EventSearch {
+		metadata["query"] = query
+	}
 	condition := "product_id is null"
-	dedup := []any{link.WorkspaceID, link.ID, sessionHash, string(e.Type)}
+	dedup := []any{link.WorkspaceID, link.ID, sessionHash, string(eventType)}
 	var productArg any
 	if productID != nil {
 		condition = "product_id = ?"
 		dedup = append(dedup, *productID)
 		productArg = *productID
 	}
-	if e.Type == models.EventSearch {
+	if eventType == models.EventSearch {
 		condition += ` and json_extract(metadata_json, '$."query"') = ?`
-		dedup = append(dedup, metadata["query"])
+		dedup = append(dedup, query)
 	}
 	args := []any{
-		link.WorkspaceID, link.ID, productArg, string(e.Type), sessionHash,
+		link.WorkspaceID, link.ID, productArg, string(eventType), sessionHash,
 		db.JSON[map[string]string]{V: metadata}, time.Now().UTC(),
 	}
 	_, err := db.Exec(ctx, `insert into catalog_events
@@ -220,6 +237,69 @@ func Record(ctx context.Context, link models.CatalogLink, buyer Buyer, e Event) 
 		return err
 	}
 	return nil
+}
+
+// InsertBeacon stores a beacon event whose dedup probe already ran (see
+// ProbeProductBeacon): it re-resolves the pure-Go session parts and goes
+// straight to the authoritative atomic insert.
+func InsertBeacon(ctx context.Context, link models.CatalogLink, buyer Buyer, e Event) error {
+	sessionHash, productID, query, err := beaconParts(buyer, e)
+	if err != nil {
+		return err
+	}
+	return insertBeacon(ctx, link, sessionHash, e.Type, productID, query)
+}
+
+// ProbeProductBeacon answers, in one scalar trip, the two questions a
+// product beacon needs before recording: whether this link offers the
+// product (full-scope active product, or a curated pick on an active
+// product — the offers.Offers rule) and whether this session already
+// recorded the signal. Verdict bits: 1 = offered, 2 = already recorded.
+//
+// Error precedence matches the sequential checks it replaces: an
+// infrastructure failure returns err; a product that is not offered
+// reports offered=false with a nil error (the caller answers
+// not-offered before any session failure); ErrNoSession surfaces only
+// for an offered product. With no usable session the recorded bit is
+// computed against an empty hash — which matches no stored event — and
+// discarded by that precedence. e must be a product event with a
+// product ID. The probe is a fast path only; InsertBeacon's atomic
+// NOT EXISTS stays authoritative.
+func ProbeProductBeacon(ctx context.Context, link models.CatalogLink, buyer Buyer, e Event) (offered, recorded bool, err error) {
+	sessionHash, _, _, sessErr := beaconParts(buyer, e)
+	productID := *e.ProductID
+	recordedCase := `(case when exists (select 1 from catalog_events
+		where workspace_id = ? and catalog_link_id = ? and session_hash = ? and event_type = ? and product_id = ?)
+		then 2 else 0 end)`
+	recordedArgs := []any{link.WorkspaceID, link.ID, sessionHash, string(e.Type), productID}
+	var verdict int
+	if link.Scope != models.ScopeFull {
+		verdict, err = db.SelectOne[int](ctx, `
+			select (case when exists (select 1 from catalog_link_products
+				join products on products.id = catalog_link_products.product_id
+				where catalog_link_products.workspace_id = ? and catalog_link_products.catalog_link_id = ?
+					and catalog_link_products.product_id = ? and products.workspace_id = ? and products.active = ?)
+				then 1 else 0 end) + `+recordedCase,
+			append([]any{link.WorkspaceID, link.ID, productID, link.WorkspaceID, true}, recordedArgs...)...)
+	} else {
+		verdict, err = db.SelectOne[int](ctx, `
+			select (case when exists (select 1 from products
+				where workspace_id = ? and id = ? and active = ?) then 1 else 0 end)
+				+ `+recordedCase,
+			append([]any{link.WorkspaceID, productID, true}, recordedArgs...)...)
+	}
+	if err != nil {
+		return false, false, err
+	}
+	offered = verdict&1 != 0
+	recorded = verdict&2 != 0
+	if !offered {
+		return false, recorded, nil
+	}
+	if sessErr != nil {
+		return true, recorded, sessErr
+	}
+	return true, recorded, nil
 }
 
 // RecordQuote stores one quote_submit event per distinct quoted

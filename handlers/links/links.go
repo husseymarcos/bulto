@@ -3,8 +3,10 @@ package links
 import (
 	"context"
 	"errors"
+	"strconv"
 	"sync"
 
+	"go.laravel.com/auth"
 	"go.laravel.com/db"
 	"go.laravel.com/hash"
 	"go.laravel.com/inertia"
@@ -133,20 +135,28 @@ func Edit(r *web.Request) *web.Response {
 
 // Destroy revokes the link through the sharelinks module: it stays in the
 // workspace (history and quote attribution survive) but buyers get a 404.
-// The edit form can reactivate it.
+// The edit form can reactivate it. Revoke scopes its single update to the
+// links this member may see, so another rep's (or workspace's) link
+// answers 404 with no load first.
 func Destroy(r *web.Request) *web.Response {
 	access, err := admin.Resolve(r)
 	if err != nil {
 		return web.Fail(err)
 	}
+	linkID, err := strconv.ParseInt(r.PathValue("link"), 10, 64)
+	if err != nil {
+		return web.Fail(&db.NotFoundError{Table: "catalog_links"})
+	}
 	workspace := access.Workspace
 	links := sharelinks.New(workspace.ID)
 	err = access.Transaction(r, func(r *web.Request) error {
-		link, err := access.LinkFromRoute(r, "link")
-		if err != nil {
+		if err := links.Revoke(r, access.Member, linkID); err != nil {
+			if errors.Is(err, sharelinks.ErrLinkNotFound) {
+				return auth.DenyAsNotFound()
+			}
 			return err
 		}
-		return links.Revoke(r, link)
+		return nil
 	})
 	if err != nil {
 		return web.Fail(err)

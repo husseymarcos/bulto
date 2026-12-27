@@ -255,7 +255,7 @@ func TestPublicCatalogCacheInvalidatesOnMutations(t *testing.T) {
 		AssertProp("products.0.name", "Producto 6")
 
 	// 9. Share link revoke immediately answers 404 despite warm cache.
-	if err := sharelinks.New(s.workspace.ID).Revoke(ctx, link); err != nil {
+	if err := sharelinks.New(s.workspace.ID).Revoke(ctx, s.rep, link.ID); err != nil {
 		t.Fatal(err)
 	}
 	guest.Get("/c/" + link.Token).AssertNotFound()

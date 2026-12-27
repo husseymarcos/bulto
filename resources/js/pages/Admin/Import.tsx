@@ -195,6 +195,11 @@ function ImportRow({ imp, list }: { imp: CatalogImport; list: string }) {
                             </summary>
                             <div className="grid gap-2 pt-1">
                                 {messages}
+                                {errors.length < imp.failed_rows && (
+                                    <p className="text-sm text-neutral-400">
+                                        …y {imp.failed_rows - errors.length} más
+                                    </p>
+                                )}
                                 <p className="text-sm text-neutral-400">
                                     Corregilas en tu archivo y volvé a subirlo: no se duplica nada.
                                 </p>

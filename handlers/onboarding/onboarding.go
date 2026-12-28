@@ -35,7 +35,7 @@ func Resolve(r *web.Request) (admin.Access, error) {
 	// Wizard routes carry no {workspace} parameter, so middleware never
 	// stashed this membership; seed the stash with the JOIN's result so
 	// admin.For serves it instead of querying again.
-	ctx := models.WithActiveMember(r.Context(), user.ID, workspace.ID, member, nil)
+	ctx := models.WithActiveWorkspaceMember(r.Context(), user.ID, workspace.ID, workspace, member, nil)
 	return admin.For(r.WithContext(ctx), workspace)
 }
 

@@ -17,7 +17,7 @@ if [ -n "$staged_go" ]; then
     GOFLAGS="$(go env GOFLAGS) -trimpath"
     export GOFLAGS
     scripts/heavy go vet ./...
-    scripts/heavy go test ./tests
+    scripts/heavy go test ./...
 fi
 
 if [ -n "$staged_fe" ]; then

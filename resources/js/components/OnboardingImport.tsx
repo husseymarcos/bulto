@@ -101,7 +101,7 @@ function Outcome({ latest, working }: { latest: WizardImport; working: boolean }
                             </li>
                         ))}
                     </ul>
-                    {errors.length > shownErrors && <p>Y {errors.length - shownErrors} más.</p>}
+                    {errors.length > shownErrors && <p>Y {latest.failed_rows - shownErrors} más.</p>}
                     {latest.failed_rows > 0 && <p>Corregilas en tu archivo y volvé a subirlo: no se duplica nada.</p>}
                 </div>
             )}

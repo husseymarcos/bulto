@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"errors"
+	"time"
 
 	"go.laravel.com/auth"
 	"go.laravel.com/db"
@@ -20,15 +21,48 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(auth.Deny("Iniciá sesión para administrar una empresa."))
 	}
 
-	memberships, err := model.Query[models.WorkspaceMember]().
-		WhereEq("user_id", user.ID).WhereEq("active", true).
-		With("workspace").OrderBy("id").Get(r)
+	// One LEFT JOIN reads the memberships with their workspaces in a
+	// single trip, replacing the members query plus the With("workspace")
+	// eager load. The workspace columns are pointers: a membership whose
+	// workspace is gone reads NULLs (the FK prevents that, and the
+	// branches below still skip it). Slug stays unselected; nothing here
+	// reads it.
+	type membershipRow struct {
+		MemberID      int64       `db:"member_id"`
+		WorkspaceID   int64       `db:"workspace_id"`
+		Role          models.Role `db:"role"`
+		WSID          *int64      `db:"ws_id"`
+		WSName        *string     `db:"ws_name"`
+		WSOnboardedAt *time.Time  `db:"ws_onboarded_at"`
+		WSLogoPath    *string     `db:"ws_logo_path"`
+		WSLogoWidth   *int64      `db:"ws_logo_width"`
+		WSLogoHeight  *int64      `db:"ws_logo_height"`
+	}
+	memberships, err := db.Table("workspace_members").
+		LeftJoinOn("workspaces", func(q *db.Query) *db.Query {
+			return q.WhereColumn("workspaces.id", "=", "workspace_members.workspace_id")
+		}).
+		WhereEq("workspace_members.user_id", user.ID).
+		WhereEq("workspace_members.active", true).
+		Select(
+			"workspace_members.id as member_id",
+			"workspace_members.workspace_id as workspace_id",
+			"workspace_members.role as role",
+			"workspaces.id as ws_id",
+			"workspaces.name as ws_name",
+			"workspaces.onboarded_at as ws_onboarded_at",
+			"workspaces.logo_path as ws_logo_path",
+			"workspaces.logo_width as ws_logo_width",
+			"workspaces.logo_height as ws_logo_height",
+		).
+		OrderBy("workspace_members.id").
+		Get[membershipRow](r)
 	if err != nil {
 		return web.Fail(err)
 	}
 	if len(memberships) == 1 {
 		only := memberships[0]
-		if only.IsAdmin() && only.Workspace != nil && only.Workspace.OnboardedAt == nil {
+		if only.Role == models.RoleAdmin && only.WSID != nil && only.WSOnboardedAt == nil {
 			return web.RedirectRoute("onboarding.company")
 		}
 		return web.RedirectRoute("admin.dashboard", "workspace", only.WorkspaceID)
@@ -36,15 +70,19 @@ func Index(r *web.Request) *web.Response {
 
 	companies := make([]company, 0, len(memberships))
 	for _, membership := range memberships {
-		if membership.Workspace == nil {
+		if membership.WSID == nil {
 			continue
 		}
-		logo, err := companylogo.For(r, *membership.Workspace)
+		workspace := models.Workspace{
+			ID: *membership.WSID, Name: *membership.WSName,
+			LogoPath: membership.WSLogoPath, LogoWidth: membership.WSLogoWidth, LogoHeight: membership.WSLogoHeight,
+		}
+		logo, err := companylogo.For(r, workspace)
 		if err != nil {
 			return web.Fail(err)
 		}
 		companies = append(companies, company{
-			ID: membership.Workspace.ID, Name: membership.Workspace.Name, Role: membership.Role, Logo: logo,
+			ID: workspace.ID, Name: workspace.Name, Role: membership.Role, Logo: logo,
 		})
 	}
 	return inertia.Render("Admin/Workspaces", inertia.Props{
@@ -74,9 +112,25 @@ type Access struct {
 }
 
 // Resolve loads the route workspace and the signed-in user's active
-// membership in it. Non-members and inactive members answer 404 so tenants
-// can't probe each other's IDs.
+// membership in it, served from the middleware's one-JOIN stash when it
+// ran and falling back to the route load plus For otherwise (guest, no
+// route workspace). Non-members and inactive members answer 404 so
+// tenants can't probe each other's IDs.
 func Resolve(r *web.Request) (Access, error) {
+	if user := models.CurrentUser(r); user != nil {
+		if workspaceID, err := r.PathInt("workspace"); err == nil {
+			workspace, member, stashErr, ok := models.StashedActiveWorkspace(r, user.ID, workspaceID)
+			if ok {
+				if db.IsNotFound(stashErr) {
+					return Access{}, auth.DenyAsNotFound()
+				}
+				if stashErr != nil {
+					return Access{}, stashErr
+				}
+				return Access{Workspace: workspace, Member: member, userID: user.ID}, nil
+			}
+		}
+	}
 	workspace, err := model.FromRoute[models.Workspace](r, "workspace")
 	if err != nil {
 		return Access{}, err

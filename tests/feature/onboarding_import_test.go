@@ -12,6 +12,7 @@ import (
 	"go.laravel.com/webtest"
 
 	"app/database/factories"
+	"app/internal/spreadsheet"
 	"app/models"
 	"app/tests"
 )
@@ -64,6 +65,21 @@ func TestAFailedWizardImportIsReportedAndCannotSkipAhead(t *testing.T) {
 	client.Get("/bienvenida/enlace").AssertRedirect("/bienvenida/producto")
 }
 
+// Pages ship at most 200 of an import's errors; failed_rows keeps the
+// true count.
+func TestTheWizardImportShipsAtMost200Errors(t *testing.T) {
+	client, workspace := wizardImportSetup(t)
+	storeImportWithManyErrors(t, client, workspace, 250)
+
+	client.Get("/bienvenida/producto").AssertInertia("Onboarding/Product").
+		AssertProp("import.failed_rows", 250).
+		AssertProp("import.errors.199.row", 200).
+		AssertPropMissing("import.errors.200").
+		AssertInertiaMatches(func(props *webtest.JSON) {
+			props.Count("import.errors", 200)
+		})
+}
+
 func TestTypingAProductAfterAnImportLeavesImportedOnesAlone(t *testing.T) {
 	client, workspace := wizardImportSetup(t)
 
@@ -113,6 +129,29 @@ func storeImport(t *testing.T, client *laraveltest.Client, workspace models.Work
 	if err := model.Create(ctx, &models.CatalogImport{
 		WorkspaceID: workspace.ID, PriceListID: list.ID, ImportedByMemberID: member.ID,
 		Filename: "lista.csv", StoragePath: "imports/lista.csv", Status: status, ImportedRows: imported,
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// storeImportWithManyErrors stores a completed import whose every row was
+// rejected, so both import pages must trim what they ship.
+func storeImportWithManyErrors(t *testing.T, client *laraveltest.Client, workspace models.Workspace, failed int64) {
+	t.Helper()
+	ctx := client.Context()
+	member, err := model.Query[models.WorkspaceMember]().WhereEq("workspace_id", workspace.ID).First(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := client.Create(factories.PriceList.Recycle(workspace), func(l *models.PriceList) { l.IsDefault = true })
+	errs := make([]spreadsheet.RowError, failed)
+	for i := range errs {
+		errs[i] = spreadsheet.RowError{Row: int64(i + 1), Message: fmt.Sprintf("error %d", i+1)}
+	}
+	if err := model.Create(ctx, &models.CatalogImport{
+		WorkspaceID: workspace.ID, PriceListID: list.ID, ImportedByMemberID: member.ID,
+		Filename: "lista.csv", StoragePath: "imports/lista.csv", Status: models.ImportCompleted,
+		TotalRows: failed, FailedRows: failed, Errors: db.NewJSON(errs),
 	}); err != nil {
 		t.Fatal(err)
 	}

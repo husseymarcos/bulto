@@ -16,6 +16,11 @@ import (
 	"app/models"
 )
 
+// maxShippedErrors caps the errors shipped per import. FailedRows always
+// carries the true count, and errors_json in the database stays complete:
+// this trims only what the page carries.
+const maxShippedErrors = 200
+
 type importForm struct {
 	ReviewID    int64  `json:"review_id"`
 	Version     string `json:"version"`
@@ -39,6 +44,13 @@ func Index(r *web.Request) *web.Response {
 		OrderByDesc("created_at").OrderByDesc("id").SimplePaginate(r, r.Page(30))
 	if err != nil {
 		return web.Fail(err)
+	}
+	// Items returns the paginator's own slice, so trimming each import here
+	// bounds the wire without touching what is stored.
+	for i := range imports.Items() {
+		if errs := imports.Items()[i].Errors.V; len(errs) > maxShippedErrors {
+			imports.Items()[i].Errors.V = errs[:maxShippedErrors]
+		}
 	}
 	return inertia.Render("Admin/Import", inertia.Props{
 		"workspace": workspace,

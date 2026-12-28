@@ -21,6 +21,11 @@ import (
 	"app/setup"
 )
 
+// maxShippedErrors caps the errors shipped per import. FailedRows always
+// carries the true count, and errors_json in the database stays complete:
+// this trims only what the page carries.
+const maxShippedErrors = 200
+
 type productForm struct {
 	Name      string `json:"name"`
 	SKU       string `json:"sku"`
@@ -109,6 +114,9 @@ func Create(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 	if err == nil {
+		if errs := latest.Errors.V; len(errs) > maxShippedErrors {
+			latest.Errors.V = errs[:maxShippedErrors]
+		}
 		props["import"] = latest
 	}
 	return inertia.Render("Onboarding/Product", props)
